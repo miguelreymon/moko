@@ -1,0 +1,199 @@
+export type MotionAction =
+  | 'MOVE_LEFT'
+  | 'MOVE_RIGHT'
+  | 'JUMP'
+  | 'DUCK'
+  | 'PUNCH'
+  | 'HANDS_UP'
+  | 'FREEZE'
+  | 'RUN_IN_PLACE';
+
+export type LanePosition = 'MOVE_LEFT' | 'CENTER' | 'MOVE_RIGHT';
+
+export const SUPPORTED_ACTIONS: MotionAction[] = [
+  'MOVE_LEFT',
+  'MOVE_RIGHT',
+  'JUMP',
+  'DUCK',
+  'PUNCH',
+  'HANDS_UP',
+  'FREEZE',
+  'RUN_IN_PLACE',
+];
+
+export interface VideoCue {
+  id: string;
+  triggerMs: number;
+  action: MotionAction;
+  title: string;
+}
+
+export type CueRuntimeStatus = 'pending' | 'completed' | 'skipped';
+
+export interface CueWithStatus extends VideoCue {
+  status: CueRuntimeStatus;
+}
+
+export interface MiniSkeletonPoint {
+  x: number;
+  y: number;
+  v: number;
+}
+
+export interface Player2Telemetry {
+  calibrated: boolean;
+  calibrationProgress: number;
+  activeActions: MotionAction[];
+  primaryAction: MotionAction | 'IDLE';
+  skeleton?: MiniSkeletonPoint[];
+}
+
+export interface TelemetryPacket {
+  ts: number;
+  playerSlot?: 1 | 2;
+  calibrated: boolean;
+  calibrationProgress: number; // 0..1
+  lane: LanePosition;
+  activeActions: MotionAction[];
+  primaryAction: MotionAction | 'IDLE';
+  energy: number;
+  // Compact 11-point subset [nose(0), lShoulder(11), rShoulder(12), lElbow(13), rElbow(14), lWrist(15), rWrist(16), lHip(23), rHip(24), lKnee(25), rKnee(26)]
+  skeleton?: MiniSkeletonPoint[];
+  p2?: Player2Telemetry;
+}
+
+export interface RoomPresence {
+  roomCode: string;
+  tvConnected: boolean;
+  mobileConnected: boolean;
+}
+
+export type ClientRole = 'tv' | 'mobile';
+
+export type GameId = 'speed-run-3d' | 'jump-contest' | 'cartoon-jump' | 'youtube-runner';
+
+export interface GameStateSnapshot {
+  game: GameId;
+  status: 'READY' | 'PLAYING' | 'FINISHED';
+  jumps: number;
+  jumpsP2?: number;
+  remainingSec: number;
+  durationSec: number;
+}
+
+export type WsOutgoingMessage =
+  | { type: 'join'; role: ClientRole; roomCode?: string }
+  | { type: 'telemetry'; roomCode: string; payload: TelemetryPacket }
+  | { type: 'recalibrate'; roomCode: string }
+  | { type: 'game_state'; roomCode: string; payload: GameStateSnapshot };
+
+export type WsIncomingMessage =
+  | { type: 'joined'; role: ClientRole; roomCode: string; presence: RoomPresence }
+  | { type: 'presence'; presence: RoomPresence }
+  | { type: 'telemetry'; payload: TelemetryPacket }
+  | { type: 'recalibrate' }
+  | { type: 'game_state'; payload: GameStateSnapshot }
+  | { type: 'error'; message: string };
+
+export interface AnalyzeYouTubeResponse {
+  videoId: string;
+  title: string;
+  author: string;
+  durationMs: number;
+  hasTranscript: boolean;
+  source: 'anthropic' | 'gemini' | 'transcript-parser' | 'preset';
+  cues: VideoCue[];
+}
+
+export interface PresetVideo {
+  videoId: string;
+  title: string;
+  subtitle: string;
+  durationMs: number;
+  cues: VideoCue[];
+}
+
+export interface ActionDisplayMeta {
+  action: MotionAction;
+  label: string;
+  shortLabel: string;
+  waitingText: string;
+  emoji: string;
+  accentHex: string;
+  badgeClass: string;
+}
+
+export const ACTION_META: Record<MotionAction, ActionDisplayMeta> = {
+  MOVE_LEFT: {
+    action: 'MOVE_LEFT',
+    label: '¡A la Izquierda!',
+    shortLabel: 'Izquierda',
+    waitingText: 'Esperando paso a la izquierda...',
+    emoji: '⬅️',
+    accentHex: '#38bdf8',
+    badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
+  },
+  MOVE_RIGHT: {
+    action: 'MOVE_RIGHT',
+    label: '¡A la Derecha!',
+    shortLabel: 'Derecha',
+    waitingText: 'Esperando paso a la derecha...',
+    emoji: '➡️',
+    accentHex: '#38bdf8',
+    badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
+  },
+  JUMP: {
+    action: 'JUMP',
+    label: '¡SALTA!',
+    shortLabel: 'Salta',
+    waitingText: 'Esperando tu salto...',
+    emoji: '🦘',
+    accentHex: '#fbbf24',
+    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
+  },
+  DUCK: {
+    action: 'DUCK',
+    label: '¡AGÁCHATE!',
+    shortLabel: 'Agáchate',
+    waitingText: 'Esperando que te agaches...',
+    emoji: '🦆',
+    accentHex: '#a78bfa',
+    badgeClass: 'bg-violet-500/20 text-violet-300 border-violet-400/40',
+  },
+  PUNCH: {
+    action: 'PUNCH',
+    label: '¡PUÑETAZO!',
+    shortLabel: 'Puño',
+    waitingText: 'Esperando tu puñetazo...',
+    emoji: '🥊',
+    accentHex: '#fb7185',
+    badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-400/40',
+  },
+  HANDS_UP: {
+    action: 'HANDS_UP',
+    label: '¡MANOS ARRIBA!',
+    shortLabel: 'Manos arriba',
+    waitingText: 'Esperando manos arriba...',
+    emoji: '🙌',
+    accentHex: '#34d399',
+    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+  },
+  FREEZE: {
+    action: 'FREEZE',
+    label: '¡ESTATUA (FREEZE)!',
+    shortLabel: 'Freeze',
+    waitingText: 'Quédate quieto como estatua...',
+    emoji: '🧊',
+    accentHex: '#22d3ee',
+    badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
+  },
+  RUN_IN_PLACE: {
+    action: 'RUN_IN_PLACE',
+    label: '¡CORRE EN EL SITIO!',
+    shortLabel: 'Corre',
+    waitingText: '¡A correr en el sitio!...',
+    emoji: '🏃',
+    accentHex: '#4ade80',
+    badgeClass: 'bg-green-500/20 text-green-300 border-green-400/40',
+  },
+};

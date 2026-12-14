@@ -1,0 +1,225 @@
+class SoundEffectsEngine {
+  private ctx: AudioContext | null = null;
+  private muted = false;
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  private getCtx(): AudioContext | null {
+    if (this.muted || typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private playTone(
+    freq: number,
+    durationSec: number,
+    type: OscillatorType = 'sine',
+    gainVal = 0.14,
+    delaySec = 0,
+  ): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime + delaySec;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(gainVal, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + durationSec);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + durationSec + 0.02);
+  }
+
+  public playUpcoming(): void {
+    this.playTone(523.25, 0.1, 'triangle', 0.1);
+  }
+
+  public playHit(): void {
+    this.playTone(587.33, 0.12, 'triangle', 0.15, 0);
+    this.playTone(880, 0.18, 'triangle', 0.16, 0.08);
+  }
+
+  public playPausePrompt(): void {
+    this.playTone(440, 0.14, 'sine', 0.15, 0);
+    this.playTone(349.23, 0.22, 'sine', 0.15, 0.12);
+  }
+
+  public playResumeSuccess(): void {
+    this.playTone(523.25, 0.1, 'triangle', 0.15, 0);
+    this.playTone(659.25, 0.1, 'triangle', 0.15, 0.08);
+    this.playTone(1046.5, 0.22, 'triangle', 0.16, 0.16);
+  }
+
+  public playJumpBoing(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(260, start);
+    osc.frequency.exponentialRampToValueAtTime(640, start + 0.16);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.22);
+  }
+
+  public playRoundFinish(): void {
+    this.playTone(523.25, 0.12, 'triangle', 0.15, 0);
+    this.playTone(659.25, 0.12, 'triangle', 0.15, 0.1);
+    this.playTone(783.99, 0.12, 'triangle', 0.15, 0.2);
+    this.playTone(1046.5, 0.3, 'triangle', 0.18, 0.3);
+  }
+
+  public playFunnyJumpP1(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, start);
+    osc.frequency.exponentialRampToValueAtTime(680, start + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(510, start + 0.2);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.24);
+  }
+
+  public playFunnyJumpP2(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(300, start);
+    osc.frequency.exponentialRampToValueAtTime(840, start + 0.13);
+    osc.frequency.exponentialRampToValueAtTime(640, start + 0.19);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.17, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.21);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.23);
+  }
+
+  public playSmokePoof(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(160, start);
+    osc.frequency.exponentialRampToValueAtTime(75, start + 0.1);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.12);
+  }
+
+  public playGiggleMilestone(): void {
+    // Silly bubbly cartoon trill every 5 jumps
+    this.playTone(587.33, 0.07, 'sine', 0.13, 0);
+    this.playTone(783.99, 0.07, 'sine', 0.13, 0.06);
+    this.playTone(987.77, 0.07, 'sine', 0.13, 0.12);
+    this.playTone(1174.66, 0.12, 'triangle', 0.15, 0.18);
+  }
+
+  public playCountdownTick(): void {
+    this.playTone(880, 0.05, 'sine', 0.08, 0);
+  }
+
+  public playCoinCollect(): void {
+    this.playTone(987.77, 0.07, 'triangle', 0.14, 0);
+    this.playTone(1318.51, 0.14, 'triangle', 0.15, 0.055);
+  }
+
+  public playBoostPad(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(240, start);
+    osc.frequency.exponentialRampToValueAtTime(920, start + 0.24);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.11, start + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.26);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.28);
+  }
+
+  public playSpringBoing(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, start);
+    osc.frequency.exponentialRampToValueAtTime(880, start + 0.22);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.19, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.26);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.28);
+  }
+
+  public playObstacleBonk(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, start);
+    osc.frequency.exponentialRampToValueAtTime(75, start + 0.18);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.2, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.22);
+  }
+}
+
+export const soundFx = new SoundEffectsEngine();

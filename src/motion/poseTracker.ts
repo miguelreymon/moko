@@ -1,0 +1,321 @@
+import {
+  FilesetResolver,
+  PoseLandmarker,
+  type NormalizedLandmark,
+} from '@mediapipe/tasks-vision';
+import type { TelemetryPacket } from '../types/game';
+import { FullBodyMotionDetector } from './FullBodyMotionDetector';
+
+const LOCAL_WASM_URL = '/mediapipe-wasm';
+const CDN_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
+const LOCAL_MODEL_URL = '/api/mediapipe/pose_landmarker_lite.task';
+const CDN_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const SKELETON_CONNECTIONS: Array<[number, number]> = [
+  [11, 12],
+  [11, 13],
+  [13, 15],
+  [12, 14],
+  [14, 16],
+  [11, 23],
+  [12, 24],
+  [23, 24],
+  [23, 25],
+  [24, 26],
+];
+
+const landmarkerCache = new Map<number, Promise<PoseLandmarker>>();
+
+async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
+  const existing = landmarkerCache.get(numPoses);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    let vision;
+    try {
+      vision = await FilesetResolver.forVisionTasks(LOCAL_WASM_URL);
+    } catch {
+      vision = await FilesetResolver.forVisionTasks(CDN_WASM_URL);
+    }
+
+    const createWithModel = async (modelAssetPath: string, delegate: 'GPU' | 'CPU') =>
+      PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath,
+          delegate,
+        },
+        runningMode: 'VIDEO',
+        numPoses,
+        minPoseDetectionConfidence: 0.42,
+        minPosePresenceConfidence: 0.42,
+        minTrackingConfidence: 0.42,
+      });
+
+    try {
+      return await createWithModel(LOCAL_MODEL_URL, 'GPU');
+    } catch {
+      try {
+        return await createWithModel(LOCAL_MODEL_URL, 'CPU');
+      } catch {
+        try {
+          return await createWithModel(CDN_MODEL_URL, 'GPU');
+        } catch {
+          return await createWithModel(CDN_MODEL_URL, 'CPU');
+        }
+      }
+    }
+  })().catch((err) => {
+    landmarkerCache.delete(numPoses);
+    throw err;
+  });
+
+  landmarkerCache.set(numPoses, promise);
+  return promise;
+}
+
+export function mirrorLandmarks(landmarks: NormalizedLandmark[]): NormalizedLandmark[] {
+  return landmarks.map((lm) => ({
+    ...lm,
+    x: 1 - lm.x,
+  }));
+}
+
+function drawSkeletonOnCtx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  landmarks: NormalizedLandmark[] | undefined,
+  activeColor: string,
+  headColor: string,
+): void {
+  if (!landmarks || landmarks.length < 27) return;
+
+  ctx.lineWidth = Math.max(3, width * 0.008);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = activeColor;
+
+  for (const [a, b] of SKELETON_CONNECTIONS) {
+    const p1 = landmarks[a];
+    const p2 = landmarks[b];
+    if ((p1?.visibility ?? 0) < 0.25 || (p2?.visibility ?? 0) < 0.25) continue;
+    ctx.beginPath();
+    ctx.moveTo(p1.x * width, p1.y * height);
+    ctx.lineTo(p2.x * width, p2.y * height);
+    ctx.stroke();
+  }
+
+  for (const idx of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26]) {
+    const p = landmarks[idx];
+    if ((p?.visibility ?? 0) < 0.25) continue;
+    ctx.fillStyle = idx === 0 ? headColor : '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p.x * width, p.y * height, idx === 0 ? 7 : 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function getPoseCenterX(landmarks: NormalizedLandmark[]): number {
+  const ls = landmarks[11];
+  const rs = landmarks[12];
+  if (ls && rs) return (ls.x + rs.x) / 2;
+  return landmarks[0]?.x ?? 0.5;
+}
+
+export interface PoseSessionController {
+  stop: () => void;
+  recalibrate: () => void;
+}
+
+export async function startPoseTrackingSession(options: {
+  videoEl: HTMLVideoElement;
+  canvasEl: HTMLCanvasElement | null;
+  maxPoses?: 1 | 2;
+  playerSlot?: 1 | 2;
+  onTelemetry: (packet: TelemetryPacket) => void;
+  onFps?: (fps: number) => void;
+  onReady?: () => void;
+  onError?: (message: string) => void;
+}): Promise<PoseSessionController> {
+  const {
+    videoEl,
+    canvasEl,
+    maxPoses = 1,
+    playerSlot = 1,
+    onTelemetry,
+    onFps,
+    onReady,
+    onError,
+  } = options;
+
+  let stream: MediaStream | null = null;
+  let rafId: number | null = null;
+  let stopped = false;
+
+  const detectorP1 = new FullBodyMotionDetector();
+  const detectorP2 = new FullBodyMotionDetector();
+
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Tu navegador no permite acceso a la cámara (usa HTTPS o localhost).');
+    }
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: 'user',
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        frameRate: { ideal: 30, max: 30 },
+      },
+      audio: false,
+    });
+
+    if (stopped) {
+      stream.getTracks().forEach((t) => t.stop());
+      return { stop: () => {}, recalibrate: () => {} };
+    }
+
+    videoEl.srcObject = stream;
+    videoEl.playsInline = true;
+    videoEl.muted = true;
+    await videoEl.play();
+
+    const landmarker = await getPoseLandmarker(maxPoses);
+    if (stopped) {
+      stream.getTracks().forEach((t) => t.stop());
+      return { stop: () => {}, recalibrate: () => {} };
+    }
+
+    onReady?.();
+
+    let lastVideoTime = -1;
+    let lastSendMs = 0;
+    let frameCount = 0;
+    let fpsWindowStart = performance.now();
+
+    const tick = () => {
+      if (stopped) return;
+
+      const now = performance.now();
+      if (
+        videoEl.readyState >= 2 &&
+        videoEl.videoWidth > 0 &&
+        videoEl.currentTime !== lastVideoTime &&
+        now - lastSendMs >= 28
+      ) {
+        lastVideoTime = videoEl.currentTime;
+        lastSendMs = now;
+
+        const result = landmarker.detectForVideo(videoEl, now);
+        const rawPoses = (result.landmarks ?? []).map((p) => mirrorLandmarks(p));
+        const tsNow = Date.now();
+
+        let p1Landmarks: NormalizedLandmark[] | undefined;
+        let p2Landmarks: NormalizedLandmark[] | undefined;
+
+        if (maxPoses === 1) {
+          p1Landmarks = rawPoses[0];
+        } else {
+          // Split left (< 0.5) = P1 Blue, right (>= 0.5) = P2 Red
+          for (const pose of rawPoses) {
+            const cx = getPoseCenterX(pose);
+            if (cx < 0.5 && !p1Landmarks) {
+              p1Landmarks = pose;
+            } else if (cx >= 0.5 && !p2Landmarks) {
+              p2Landmarks = pose;
+            }
+          }
+        }
+
+        const p1Packet = detectorP1.process(p1Landmarks, tsNow);
+        p1Packet.playerSlot = playerSlot;
+
+        if (maxPoses === 2) {
+          const p2Packet = detectorP2.process(p2Landmarks, tsNow);
+          p1Packet.p2 = {
+            calibrated: p2Packet.calibrated,
+            calibrationProgress: p2Packet.calibrationProgress,
+            activeActions: p2Packet.activeActions,
+            primaryAction: p2Packet.primaryAction,
+            skeleton: p2Packet.skeleton,
+          };
+        }
+
+        if (canvasEl) {
+          if (
+            canvasEl.width !== videoEl.videoWidth ||
+            canvasEl.height !== videoEl.videoHeight
+          ) {
+            canvasEl.width = videoEl.videoWidth;
+            canvasEl.height = videoEl.videoHeight;
+          }
+          const ctx = canvasEl.getContext('2d');
+          if (ctx) {
+            ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+            if (maxPoses === 2) {
+              // Subtle center split guide
+              ctx.save();
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+              ctx.lineWidth = 2;
+              ctx.setLineDash([8, 8]);
+              ctx.beginPath();
+              ctx.moveTo(canvasEl.width / 2, 0);
+              ctx.lineTo(canvasEl.width / 2, canvasEl.height);
+              ctx.stroke();
+              ctx.restore();
+
+              drawSkeletonOnCtx(ctx, canvasEl.width, canvasEl.height, p1Landmarks, '#38bdf8', '#60a5fa');
+              drawSkeletonOnCtx(ctx, canvasEl.width, canvasEl.height, p2Landmarks, '#fb7185', '#f87171');
+            } else {
+              const color =
+                playerSlot === 2
+                  ? '#fb7185'
+                  : p1Packet.primaryAction === 'IDLE'
+                    ? '#34d399'
+                    : p1Packet.primaryAction === 'JUMP'
+                      ? '#fbbf24'
+                      : '#38bdf8';
+              drawSkeletonOnCtx(ctx, canvasEl.width, canvasEl.height, p1Landmarks, color, '#fbbf24');
+            }
+          }
+        }
+
+        onTelemetry(p1Packet);
+
+        frameCount++;
+        if (now - fpsWindowStart >= 1000) {
+          onFps?.(Math.round((frameCount * 1000) / (now - fpsWindowStart)));
+          frameCount = 0;
+          fpsWindowStart = now;
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'No se pudo iniciar la cámara o el detector MediaPipe.';
+    onError?.(msg);
+  }
+
+  return {
+    stop: () => {
+      stopped = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      if (videoEl.srcObject) {
+        videoEl.srcObject = null;
+      }
+    },
+    recalibrate: () => {
+      detectorP1.resetCalibration();
+      detectorP2.resetCalibration();
+    },
+  };
+}

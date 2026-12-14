@@ -1,0 +1,252 @@
+import { useState } from 'react';
+import { MonitorPlay, Smartphone, Tv } from 'lucide-react';
+import { MobileControllerMode } from './components/MobileControllerMode';
+import { SingleScreenMode } from './components/SingleScreenMode';
+import { TvScreenMode } from './components/TvScreenMode';
+import type { GameId } from './types/game';
+
+type AppMode = 'home' | 'tv' | 'mobile' | 'single';
+
+function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
+  if (typeof window === 'undefined') {
+    return { mode: 'home', room: '', game: 'speed-run-3d' };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const m = params.get('mode');
+  const room = params.get('room') ?? '';
+  const g = params.get('game');
+  const game: GameId =
+    g === 'youtube-runner'
+      ? 'youtube-runner'
+      : g === 'cartoon-jump'
+        ? 'cartoon-jump'
+        : g === 'jump-contest'
+          ? 'jump-contest'
+          : 'speed-run-3d';
+  if (m === 'tv' || m === 'mobile' || m === 'single') {
+    return { mode: m, room, game };
+  }
+  return { mode: 'home', room, game };
+}
+
+export default function App() {
+  const initial = readInitialRoute();
+  const [mode, setMode] = useState<AppMode>(initial.mode);
+  const [selectedGame, setSelectedGame] = useState<GameId>(initial.game);
+  const [initialRoom] = useState(initial.room);
+
+  const goHome = () => {
+    setMode('home');
+    if (window.location.search) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  };
+
+  if (mode === 'tv') {
+    return <TvScreenMode initialGame={selectedGame} onBack={goHome} />;
+  }
+
+  if (mode === 'mobile') {
+    return <MobileControllerMode initialRoomCode={initialRoom} onBack={goHome} />;
+  }
+
+  if (mode === 'single') {
+    return <SingleScreenMode initialGame={selectedGame} onBack={goHome} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-50 flex flex-col">
+      {/* Clean 3-zone top bar */}
+      <header className="border-b border-slate-800/80 px-6 py-4 flex items-center justify-between gap-8 max-w-[1200px] w-full mx-auto">
+        <span className="font-display text-xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0">
+          SaltaPlay
+        </span>
+
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
+          <button
+            type="button"
+            onClick={() => setMode('tv')}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Pantalla TV
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('mobile')}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Cámara Móvil
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('single')}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Modo 1 Pantalla
+          </button>
+        </nav>
+
+        <button
+          type="button"
+          onClick={() => setMode('single')}
+          className="px-4 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Probar ahora
+        </button>
+      </header>
+
+      <main className="flex-1 w-full max-w-[1200px] mx-auto px-6 py-8 sm:py-12 flex flex-col justify-center gap-8">
+        <section className="max-w-3xl space-y-4">
+          <p className="text-xs font-semibold text-emerald-400">
+            Juegos de movimiento en el navegador · TV + Móvil en tiempo real
+          </p>
+          <h1
+            className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.08]"
+            style={{ textWrap: 'balance' }}
+          >
+            Salta frente a la cámara y controla la aventura en la TV
+          </h1>
+          <p className="text-base text-slate-300 leading-relaxed">
+            Elige el juego para 1 o 2 niños y decide cómo jugar: conecta el móvil como cámara
+            para verlo en la Smart TV o pruébalo todo directamente en una sola pantalla.
+          </p>
+
+          {/* Active Game Picker */}
+          <div className="pt-2 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSelectedGame('speed-run-3d')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'speed-run-3d'
+                  ? 'bg-[#0055FF] text-white border-sky-300 shadow-[0_0_20px_rgba(0,85,255,0.45)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              1. Speed Run 3D (Estilo Fall Guys)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('jump-contest')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'jump-contest'
+                  ? 'bg-sky-400 text-slate-950 border-sky-300'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              2. Concurso de Saltos (2D)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('cartoon-jump')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'cartoon-jump'
+                  ? 'bg-amber-400 text-slate-950 border-amber-300'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              3. ¡Salta en el charco!
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('youtube-runner')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'youtube-runner'
+                  ? 'bg-emerald-400 text-slate-950 border-emerald-300'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              4. Brain Break con YouTube
+            </button>
+          </div>
+        </section>
+
+        {/* 3 Mode Selection Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+          <button
+            type="button"
+            onClick={() => setMode('tv')}
+            className="group text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-400/60 rounded-3xl p-6 flex flex-col justify-between gap-6 transition-all cursor-pointer"
+          >
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <Tv className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-emerald-400">
+                  Opción 1 · Salón o aula
+                </div>
+                <h2 className="font-display text-2xl font-bold text-white mt-1">
+                  Pantalla TV
+                </h2>
+                <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                  Abre este modo en la Smart TV o portátil. Muestra el concurso animado o el
+                  vídeo de YouTube y genera el QR para conectar la cámara del móvil.
+                </p>
+              </div>
+            </div>
+
+            <div className="text-sm font-bold text-emerald-400 group-hover:translate-x-1 transition-transform">
+              Abrir en la TV →
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMode('mobile')}
+            className="group text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-400/60 rounded-3xl p-6 flex flex-col justify-between gap-6 transition-all cursor-pointer"
+          >
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+                <Smartphone className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-amber-300">
+                  Opción 2 · Controlador WASM
+                </div>
+                <h2 className="font-display text-2xl font-bold text-white mt-1">
+                  Cámara Móvil
+                </h2>
+                <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                  Abre este modo en el navegador del móvil frente a 1 o 2 niños. Detecta los
+                  saltos en tiempo real y los envía a la TV al instante.
+                </p>
+              </div>
+            </div>
+
+            <div className="text-sm font-bold text-amber-300 group-hover:translate-x-1 transition-transform">
+              Conectar cámara móvil →
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMode('single')}
+            className="group text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-sky-400/60 rounded-3xl p-6 flex flex-col justify-between gap-6 transition-all cursor-pointer"
+          >
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center text-sky-300">
+                <MonitorPlay className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-sky-300">
+                  Opción 3 · Pruebas rápidas
+                </div>
+                <h2 className="font-display text-2xl font-bold text-white mt-1">
+                  Modo 1 Pantalla
+                </h2>
+                <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                  Todo en una sola ventana: el concurso de saltos (1 o 2 jugadores) junto a tu
+                  webcam para jugar al instante.
+                </p>
+              </div>
+            </div>
+
+            <div className="text-sm font-bold text-sky-300 group-hover:translate-x-1 transition-transform">
+              Jugar en 1 pantalla →
+            </div>
+          </button>
+        </section>
+      </main>
+    </div>
+  );
+}

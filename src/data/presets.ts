@@ -1,0 +1,46 @@
+import type { PresetVideo } from '../types/game';
+
+export const PRESET_VIDEOS: PresetVideo[] = [
+  {
+    videoId: 'Va8KjI-mIDI',
+    title: 'The Grinch Run — Brain Break',
+    subtitle: 'Carrera navideña con saltos, esquives y turbo · Reflex Run',
+    durationMs: 210_000,
+    cues: [
+      { id: 'gr-1', triggerMs: 8000, action: 'RUN_IN_PLACE', title: '¡Calentamiento! Corre en el sitio' },
+      { id: 'gr-2', triggerMs: 15500, action: 'JUMP', title: '¡Salta el regalo gigante!' },
+      { id: 'gr-3', triggerMs: 23000, action: 'MOVE_LEFT', title: '¡Esquiva a la izquierda!' },
+      { id: 'gr-4', triggerMs: 30500, action: 'DUCK', title: '¡Agáchate bajo el trineo!' },
+      { id: 'gr-5', triggerMs: 38000, action: 'MOVE_RIGHT', title: '¡Pasa al carril derecho!' },
+      { id: 'gr-6', triggerMs: 46000, action: 'JUMP', title: '¡Salto doble sobre la nieve!' },
+      { id: 'gr-7', triggerMs: 54000, action: 'FREEZE', title: '¡Estatua! Que no te vea el Grinch' },
+      { id: 'gr-8', triggerMs: 63000, action: 'PUNCH', title: '¡Rompe la caja de hielo!' },
+      { id: 'gr-9', triggerMs: 72000, action: 'RUN_IN_PLACE', title: '¡Sprint final por la ciudad!' },
+      { id: 'gr-10', triggerMs: 82000, action: 'HANDS_UP', title: '¡Manos arriba para celebrar!' },
+      { id: 'gr-11', triggerMs: 92000, action: 'DUCK', title: '¡Agáchate en la cueva!' },
+      { id: 'gr-12', triggerMs: 102000, action: 'JUMP', title: '¡Salta el barranco!' },
+      { id: 'gr-13', triggerMs: 114000, action: 'FREEZE', title: '¡Estatua rápida!' },
+      { id: 'gr-14', triggerMs: 126000, action: 'HANDS_UP', title: '¡Victoria navideña!' },
+    ],
+  },
+  {
+    videoId: 'n-cgxmSFET8',
+    title: 'Super Mario Run — Brain Break',
+    subtitle: 'Aventura en el Reino Champiñón · P.E. with Mr. G',
+    durationMs: 240_000,
+    cues: [
+      { id: 'mr-1', triggerMs: 7500, action: 'RUN_IN_PLACE', title: '¡Corre con Mario!' },
+      { id: 'mr-2', triggerMs: 15000, action: 'JUMP', title: '¡Golpea el bloque ?' },
+      { id: 'mr-3', triggerMs: 22500, action: 'DUCK', title: '¡Agáchate ante el Bullet Bill!' },
+      { id: 'mr-4', triggerMs: 30000, action: 'MOVE_RIGHT', title: '¡Ve a la derecha a por monedas!' },
+      { id: 'mr-5', triggerMs: 38000, action: 'JUMP', title: '¡Salta al Goomba!' },
+      { id: 'mr-6', triggerMs: 46500, action: 'MOVE_LEFT', title: '¡Esquiva a la izquierda!' },
+      { id: 'mr-7', triggerMs: 55000, action: 'PUNCH', title: '¡Puñetazo al caparazón!' },
+      { id: 'mr-8', triggerMs: 64000, action: 'FREEZE', title: '¡Estatua ante el Boo!' },
+      { id: 'mr-9', triggerMs: 73000, action: 'RUN_IN_PLACE', title: '¡Turbo estrella! Corre rápido' },
+      { id: 'mr-10', triggerMs: 84000, action: 'DUCK', title: '¡Agáchate bajo la tubería!' },
+      { id: 'mr-11', triggerMs: 95000, action: 'JUMP', title: '¡Salta al banderín final!' },
+      { id: 'mr-12', triggerMs: 108000, action: 'HANDS_UP', title: '¡Super Estrella! Manos arriba' },
+    ],
+  },
+];
