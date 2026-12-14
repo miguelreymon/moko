@@ -72,6 +72,7 @@ async function startServer() {
       port: PORT,
       lanIps: getLanIpv4Addresses(),
       origin: `${protocol}://${host}`,
+      wsAvailable: true,
     });
   });
 

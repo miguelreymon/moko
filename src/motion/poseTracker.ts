@@ -324,12 +324,12 @@ export async function startPoseTrackingSession(options: {
         }
         const isStationary =
           sig === prevEmitSig &&
-          maxSkelDelta < 0.0045 &&
+          maxSkelDelta < 0.002 &&
           p1Packet.calibrated &&
           p1Packet.primaryAction === 'IDLE' &&
           (!p1Packet.p2 || p1Packet.p2.primaryAction === 'IDLE');
 
-        if (!isStationary || now - lastTelemetryEmitMs >= 180) {
+        if (!isStationary || now - lastTelemetryEmitMs >= 100) {
           lastTelemetryEmitMs = now;
           prevEmitSig = sig;
           if (p1Packet.skeleton) {

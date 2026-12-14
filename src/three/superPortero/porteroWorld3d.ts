@@ -538,8 +538,7 @@ export class PorteroWorld3D {
     }
 
     // Procedural Textures
-    const maxAniso =
-      cfg.isTv || cfg.isSoftwareGl ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.grassTex = makeGrassPitchTexture();
     this.grassTex.anisotropy = maxAniso;
     this.adMokoTex = makeMokoAdBoardTexture('moko');

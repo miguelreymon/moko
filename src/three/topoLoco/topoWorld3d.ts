@@ -312,10 +312,7 @@ export class TopoLocoWorld3D {
 
   private buildMeadowWorld(): void {
     const grassTex = this.trackTex(makeMeadowGrassTexture());
-    grassTex.anisotropy =
-      this.renderCfg.isTv || this.renderCfg.isSoftwareGl
-        ? 1
-        : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    grassTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     const woodTex = this.trackTex(makeWoodPlankTexture());
 
     // 1. Wide Rolling Meadow Mound

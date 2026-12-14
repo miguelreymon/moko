@@ -12,5 +12,6 @@ export default function handler(req: IncomingMessage, res: VercelResponse) {
     port: 443,
     lanIps: [],
     origin: host ? `${proto}://${host}` : '',
+    wsAvailable: false,
   });
 }

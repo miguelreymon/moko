@@ -230,9 +230,26 @@ export function TvScreenMode({
         }
       },
       onTelemetry: (packet) => {
+        setPresence((prev) => {
+          if (prev.mobileConnected) return prev;
+          const snap: GameStateSnapshot = lastSnapshotRef.current ?? {
+            game: activeGameRef.current,
+            status: 'READY',
+            jumps: 0,
+            remainingSec: 0,
+            durationSec: 0,
+            playerCount: playerCountRef.current,
+          };
+          client.sendGameState(snap);
+          setShowPairingModal(false);
+          return { ...prev, tvConnected: true, mobileConnected: true };
+        });
         liveTelemetryBus.publishTelemetry(packet);
       },
       onPreviewFrame: (dataUrl) => {
+        setPresence((prev) =>
+          prev.mobileConnected ? prev : { ...prev, tvConnected: true, mobileConnected: true },
+        );
         liveTelemetryBus.publishPreviewFrame(dataUrl);
       },
     });

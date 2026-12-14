@@ -37,9 +37,9 @@ export function disposeRegisteredResources(): void {
 function ensurePageHideHook(): void {
   if (hooksInstalled || typeof window === 'undefined') return;
   hooksInstalled = true;
-  // pagehide fires on navigation/close and prevents Smart TV browsers from
-  // retaining dead WebGL contexts or heavy scenes inside bfcache RAM.
+  // pagehide/beforeunload fire on navigation/close so Smart TVs free WebGL/WebRTC/WS cleanly
   window.addEventListener('pagehide', disposeRegisteredResources);
+  window.addEventListener('beforeunload', disposeRegisteredResources);
 }
 
 /**

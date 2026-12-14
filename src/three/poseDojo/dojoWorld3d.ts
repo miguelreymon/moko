@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { getThreeRenderConfig } from '../../utils/tvPerformance';
 
 export interface DojoWorld3D {
   root: THREE.Group;
@@ -236,11 +235,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     return t;
   };
 
-  const renderCfg = getThreeRenderConfig();
-  const maxAniso =
-    renderCfg.isTv || renderCfg.isSoftwareGl
-      ? 1
-      : renderer.capabilities.getMaxAnisotropy();
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const { colorMap: woodColor, roughnessMap: woodRough } = makeWoodPlankTextures(maxAniso);
   trackTex(woodColor);
   trackTex(woodRough);

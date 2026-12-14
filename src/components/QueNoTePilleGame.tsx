@@ -296,8 +296,8 @@ export function QueNoTePilleGame({
     let lastHudS2 = 0;
     let lastHudH1 = 3;
     let lastHudH2 = 3;
-    const tier = getPerformanceTier();
-    const maxDpr = tier === 'tv-low' ? 1 : 1.5;
+    const _tier = getPerformanceTier();
+    const maxDpr = _tier === 'high' ? 2 : 2;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);

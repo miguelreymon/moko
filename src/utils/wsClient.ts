@@ -21,6 +21,48 @@ export interface RoomSocketCallbacks {
 
 const PEER_PREFIX = 'saltaplay-tv-v1-';
 
+const PEER_ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
+};
+
+let cachedWsAvailability: boolean | null = null;
+let wsProbePromise: Promise<boolean | null> | null = null;
+
+async function probeWsAvailability(): Promise<boolean | null> {
+  if (cachedWsAvailability !== null) return cachedWsAvailability;
+  if (wsProbePromise) return wsProbePromise;
+
+  wsProbePromise = (async () => {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? window.setTimeout(() => controller.abort(), 1800) : null;
+      const res = await fetch('/api/network-info', {
+        signal: controller?.signal,
+        cache: 'no-store',
+      });
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = (await res.json()) as { wsAvailable?: boolean };
+        if (typeof data.wsAvailable === 'boolean') {
+          cachedWsAvailability = data.wsAvailable;
+          return cachedWsAvailability;
+        }
+      }
+    } catch {
+      // Ignore network probe error and allow WS attempt with safe fallback timeout
+    }
+    return null;
+  })().finally(() => {
+    wsProbePromise = null;
+  });
+
+  return wsProbePromise;
+}
+
 export class RoomWebSocketClient {
   private ws: WebSocket | null = null;
   private peer: Peer | null = null;
@@ -29,10 +71,14 @@ export class RoomWebSocketClient {
 
   private reconnectTimer: number | null = null;
   private wsFallbackTimer: number | null = null;
+  private connOpenTimer: number | null = null;
   private closedManually = false;
   private activeRoomCode: string | undefined;
+  private readonly hasExplicitRoomCode: boolean;
   private mode: 'ws' | 'p2p' = 'ws';
   private wsEverOpened = false;
+  private wsConfirmedByServer = false;
+  private tvIdRetryCount = 0;
 
   constructor(
     private role: ClientRole,
@@ -40,6 +86,23 @@ export class RoomWebSocketClient {
     private callbacks: RoomSocketCallbacks,
   ) {
     this.activeRoomCode = roomCode;
+    this.hasExplicitRoomCode = Boolean(roomCode && /^\d{4}$/.test(roomCode));
+    void this.initTransport();
+  }
+
+  private async initTransport(): Promise<void> {
+    const wsAvail = await probeWsAvailability();
+    if (this.closedManually) return;
+
+    if (wsAvail === false) {
+      this.startP2pFallback();
+      return;
+    }
+
+    if (wsAvail === true) {
+      this.wsConfirmedByServer = true;
+    }
+
     this.connectWebSocket();
   }
 
@@ -48,36 +111,63 @@ export class RoomWebSocketClient {
     return `${proto}//${window.location.host}/ws`;
   }
 
+  private clearTimers(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.wsFallbackTimer !== null) {
+      window.clearTimeout(this.wsFallbackTimer);
+      this.wsFallbackTimer = null;
+    }
+    if (this.connOpenTimer !== null) {
+      window.clearTimeout(this.connOpenTimer);
+      this.connOpenTimer = null;
+    }
+  }
+
   private connectWebSocket(): void {
     if (this.closedManually) return;
     this.mode = 'ws';
 
-    // If WebSocket doesn't open within 2000ms (e.g. Vercel serverless hosting), switch to P2P WebRTC
+    // Only auto-fallback to P2P when server didn't confirm WS support,
+    // and use a generous window so slow Smart TVs or mobile WASM downloads never split-brain.
     if (this.wsFallbackTimer !== null) {
       window.clearTimeout(this.wsFallbackTimer);
+      this.wsFallbackTimer = null;
     }
-    this.wsFallbackTimer = window.setTimeout(() => {
-      if (!this.wsEverOpened && !this.closedManually) {
-        try {
-          this.ws?.close();
-        } catch {
-          // Ignore
+    if (!this.wsConfirmedByServer) {
+      this.wsFallbackTimer = window.setTimeout(() => {
+        if (!this.wsEverOpened && !this.closedManually && !this.wsConfirmedByServer) {
+          try {
+            this.ws?.close();
+          } catch {
+            // Ignore
+          }
+          this.ws = null;
+          this.startP2pFallback();
         }
-        this.ws = null;
-        this.startP2pFallback();
-      }
-    }, 2000);
+      }, 4500);
+    }
 
     let ws: WebSocket;
     try {
       ws = new WebSocket(this.getWsUrl());
     } catch {
-      this.startP2pFallback();
+      if (!this.wsConfirmedByServer) {
+        this.startP2pFallback();
+      } else {
+        this.reconnectTimer = window.setTimeout(() => this.connectWebSocket(), 1500);
+      }
       return;
     }
     this.ws = ws;
 
     ws.onopen = () => {
+      if (this.closedManually || this.mode !== 'ws') {
+        ws.close();
+        return;
+      }
       this.wsEverOpened = true;
       if (this.wsFallbackTimer !== null) {
         window.clearTimeout(this.wsFallbackTimer);
@@ -106,10 +196,10 @@ export class RoomWebSocketClient {
       this.callbacks.onConnectionChange?.(false, 'ws');
       if (this.closedManually) return;
 
-      if (!this.wsEverOpened) {
+      if (!this.wsEverOpened && !this.wsConfirmedByServer) {
         this.startP2pFallback();
       } else {
-        this.reconnectTimer = window.setTimeout(() => this.connectWebSocket(), 1500);
+        this.reconnectTimer = window.setTimeout(() => this.connectWebSocket(), 1200);
       }
     };
 
@@ -118,13 +208,52 @@ export class RoomWebSocketClient {
     };
   }
 
+  private hasOpenPeerConn(): boolean {
+    for (const c of this.peerConns) {
+      if (c.open) return true;
+    }
+    return false;
+  }
+
+  private pruneClosedPeerConns(): void {
+    for (const c of Array.from(this.peerConns)) {
+      const closed = (c as DataConnection & { _closed?: boolean })._closed;
+      if (closed) {
+        this.peerConns.delete(c);
+      }
+    }
+  }
+
+  private scheduleMobileP2pRetry(delayMs: number): void {
+    if (this.closedManually) return;
+    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+    if (this.connOpenTimer !== null) {
+      window.clearTimeout(this.connOpenTimer);
+      this.connOpenTimer = null;
+    }
+    this.reconnectTimer = window.setTimeout(() => {
+      if (this.closedManually) return;
+      try {
+        this.mobileConn?.close();
+      } catch {
+        // Ignore
+      }
+      this.mobileConn = null;
+      try {
+        this.peer?.destroy();
+      } catch {
+        // Ignore
+      }
+      this.peer = null;
+      this.mode = 'ws';
+      this.startP2pFallback();
+    }, delayMs);
+  }
+
   private startP2pFallback(): void {
     if (this.closedManually || this.mode === 'p2p') return;
     this.mode = 'p2p';
-    if (this.wsFallbackTimer !== null) {
-      window.clearTimeout(this.wsFallbackTimer);
-      this.wsFallbackTimer = null;
-    }
+    this.clearTimers();
 
     if (typeof RTCPeerConnection === 'undefined') {
       this.callbacks.onConnectionChange?.(false, 'ws');
@@ -143,6 +272,7 @@ export class RoomWebSocketClient {
       try {
         peer = new Peer(`${PEER_PREFIX}${code}`, {
           debug: 0,
+          config: PEER_ICE_CONFIG,
         });
       } catch {
         this.callbacks.onError?.('No se pudo abrir la sala P2P en este navegador.');
@@ -150,31 +280,49 @@ export class RoomWebSocketClient {
       }
       this.peer = peer;
 
+      const emitTvPresence = (forceMobileConnected?: boolean) => {
+        this.pruneClosedPeerConns();
+        const mobileConnected = forceMobileConnected ?? (this.hasOpenPeerConn() || this.peerConns.size > 0);
+        const presence: RoomPresence = {
+          roomCode: code,
+          tvConnected: true,
+          mobileConnected,
+        };
+        this.callbacks.onPresence?.(presence);
+        for (const c of this.peerConns) {
+          if (c.open) {
+            try {
+              c.send({ type: 'presence', presence });
+            } catch {
+              // Ignore
+            }
+          }
+        }
+      };
+
       peer.on('open', () => {
         if (this.closedManually) return;
+        this.tvIdRetryCount = 0;
         this.callbacks.onConnectionChange?.(true, 'p2p');
         const presence: RoomPresence = {
           roomCode: code,
           tvConnected: true,
-          mobileConnected: this.peerConns.size > 0,
+          mobileConnected: this.hasOpenPeerConn(),
         };
         this.callbacks.onJoined?.(code, presence);
       });
 
       peer.on('connection', (conn) => {
         this.peerConns.add(conn);
-        const notifyPresence = () => {
-          const presence: RoomPresence = {
-            roomCode: code,
-            tvConnected: true,
-            mobileConnected: this.peerConns.size > 0,
-          };
-          this.callbacks.onPresence?.(presence);
+
+        const markOpen = () => {
+          emitTvPresence(true);
         };
 
-        conn.on('open', () => {
-          notifyPresence();
-        });
+        if (conn.open) {
+          markOpen();
+        }
+        conn.on('open', markOpen);
 
         conn.on('data', (raw) => {
           try {
@@ -194,14 +342,45 @@ export class RoomWebSocketClient {
 
         conn.on('close', () => {
           this.peerConns.delete(conn);
-          notifyPresence();
+          emitTvPresence();
         });
+
+        conn.on('error', () => {
+          this.peerConns.delete(conn);
+          emitTvPresence();
+        });
+      });
+
+      peer.on('disconnected', () => {
+        if (!this.closedManually && !peer.destroyed) {
+          try {
+            peer.reconnect();
+          } catch {
+            // Ignore
+          }
+        }
       });
 
       peer.on('error', (err) => {
         if (err.type === 'unavailable-id') {
-          // Retry with a fresh 4-digit code if room ID is already taken on PeerServer
-          peer.destroy();
+          try {
+            peer.destroy();
+          } catch {
+            // Ignore
+          }
+          this.peer = null;
+          // When TV reloaded with an explicit paired roomCode, preserve it while PeerServer drops the old socket!
+          if (this.hasExplicitRoomCode && this.tvIdRetryCount < 6) {
+            this.tvIdRetryCount += 1;
+            this.reconnectTimer = window.setTimeout(() => {
+              if (!this.closedManually) {
+                this.mode = 'ws';
+                this.startP2pFallback();
+              }
+            }, 900);
+            return;
+          }
+          this.tvIdRetryCount = 0;
           this.activeRoomCode = String(Math.floor(1000 + Math.random() * 9000));
           this.mode = 'ws';
           this.startP2pFallback();
@@ -219,7 +398,10 @@ export class RoomWebSocketClient {
 
       let peer: Peer;
       try {
-        peer = new Peer({ debug: 0 });
+        peer = new Peer({
+          debug: 0,
+          config: PEER_ICE_CONFIG,
+        });
       } catch {
         this.callbacks.onError?.('Este navegador no pudo iniciar la conexión P2P.');
         return;
@@ -228,10 +410,25 @@ export class RoomWebSocketClient {
 
       peer.on('open', () => {
         if (this.closedManually) return;
-        const conn = peer.connect(`${PEER_PREFIX}${code}`, { reliable: false });
+        const conn = peer.connect(`${PEER_PREFIX}${code}`, {
+          reliable: true,
+          serialization: 'json',
+        });
         this.mobileConn = conn;
 
+        // Retry automatically if ICE/WebRTC handshake stalls while TV is reloading
+        if (this.connOpenTimer !== null) window.clearTimeout(this.connOpenTimer);
+        this.connOpenTimer = window.setTimeout(() => {
+          if (!this.closedManually && !conn.open) {
+            this.scheduleMobileP2pRetry(600);
+          }
+        }, 4500);
+
         conn.on('open', () => {
+          if (this.connOpenTimer !== null) {
+            window.clearTimeout(this.connOpenTimer);
+            this.connOpenTimer = null;
+          }
           this.callbacks.onConnectionChange?.(true, 'p2p');
           const presence: RoomPresence = {
             roomCode: code,
@@ -261,32 +458,29 @@ export class RoomWebSocketClient {
             tvConnected: false,
             mobileConnected: true,
           });
-          if (!this.closedManually) {
-            if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = window.setTimeout(() => {
-              if (!this.closedManually) {
-                this.peer?.destroy();
-                this.peer = null;
-                this.mode = 'ws';
-                this.startP2pFallback();
-              }
-            }, 900);
-          }
+          this.scheduleMobileP2pRetry(900);
         });
+
+        conn.on('error', () => {
+          this.callbacks.onConnectionChange?.(false, 'p2p');
+          this.scheduleMobileP2pRetry(1000);
+        });
+      });
+
+      peer.on('disconnected', () => {
+        if (!this.closedManually && !peer.destroyed) {
+          try {
+            peer.reconnect();
+          } catch {
+            // Ignore
+          }
+        }
       });
 
       peer.on('error', () => {
         this.callbacks.onConnectionChange?.(false, 'p2p');
         if (!this.closedManually) {
-          if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
-          this.reconnectTimer = window.setTimeout(() => {
-            if (!this.closedManually) {
-              this.peer?.destroy();
-              this.peer = null;
-              this.mode = 'ws';
-              this.startP2pFallback();
-            }
-          }, 1200);
+          this.scheduleMobileP2pRetry(1100);
         } else {
           this.callbacks.onError?.(
             `No se encontró la sala ${code}. Comprueba que la pantalla TV esté abierta.`,
@@ -319,7 +513,7 @@ export class RoomWebSocketClient {
     if (!this.activeRoomCode) return;
 
     if (this.mode === 'ws') {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount <= 4096) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount <= 32_768) {
         const msg: WsOutgoingMessage = {
           type: 'telemetry',
           roomCode: this.activeRoomCode,
@@ -329,7 +523,7 @@ export class RoomWebSocketClient {
       }
     } else if (this.mobileConn && this.mobileConn.open) {
       const dc = (this.mobileConn as DataConnection & { dataChannel?: RTCDataChannel }).dataChannel;
-      if (!dc || dc.bufferedAmount <= 8192) {
+      if (!dc || dc.bufferedAmount <= 32_768) {
         const msg: WsOutgoingMessage = {
           type: 'telemetry',
           roomCode: this.activeRoomCode,
@@ -344,7 +538,7 @@ export class RoomWebSocketClient {
     if (!this.activeRoomCode) return;
 
     if (this.mode === 'ws') {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 24_000) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 65_536) {
         const msg: WsOutgoingMessage = {
           type: 'preview_frame',
           roomCode: this.activeRoomCode,
@@ -354,7 +548,7 @@ export class RoomWebSocketClient {
       }
     } else if (this.mobileConn && this.mobileConn.open) {
       const dc = (this.mobileConn as DataConnection & { dataChannel?: RTCDataChannel }).dataChannel;
-      if (!dc || dc.bufferedAmount < 32_768) {
+      if (!dc || dc.bufferedAmount < 65_536) {
         const msg: WsOutgoingMessage = {
           type: 'preview_frame',
           roomCode: this.activeRoomCode,
@@ -402,8 +596,7 @@ export class RoomWebSocketClient {
 
   public disconnect(): void {
     this.closedManually = true;
-    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
-    if (this.wsFallbackTimer !== null) window.clearTimeout(this.wsFallbackTimer);
+    this.clearTimers();
     this.ws?.close();
     this.ws = null;
     this.mobileConn?.close();
@@ -412,6 +605,11 @@ export class RoomWebSocketClient {
       conn.close();
     }
     this.peerConns.clear();
+    try {
+      this.peer?.disconnect();
+    } catch {
+      // Ignore
+    }
     this.peer?.destroy();
     this.peer = null;
   }

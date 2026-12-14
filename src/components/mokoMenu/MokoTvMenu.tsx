@@ -186,6 +186,232 @@ function MokoBlueHandCursor({
   );
 }
 
+function getMenuGazeOffset(focusedIdx: number): { x: number; y: number } {
+  switch (focusedIdx) {
+    case 0:
+      return { x: -4, y: 2.5 };
+    case 1:
+      return { x: 0, y: 3 };
+    case 2:
+      return { x: 3.5, y: 2.5 };
+    case 3:
+      return { x: -4, y: 4 };
+    case 4:
+      return { x: 0, y: 4.5 };
+    case 5:
+      return { x: 3.5, y: 4 };
+    case 6:
+    case 7:
+    case 8:
+      return { x: 5.5, y: 1.5 };
+    default:
+      return { x: 0, y: 0 };
+  }
+}
+
+function MokoMenuMascotEyes({
+  focusedIdx,
+  excited,
+}: {
+  focusedIdx: number;
+  excited: boolean;
+}) {
+  const gaze = getMenuGazeOffset(focusedIdx);
+  const gazeTransform = excited
+    ? 'translate3d(0px, -2px, 0)'
+    : `translate3d(${gaze.x}px, ${gaze.y}px, 0)`;
+
+  return (
+    <>
+      {/* Blue Spiky Mascot: full-coverage animated eyes matching original drawing */}
+      <svg
+        viewBox="716 140 184 114"
+        className="pointer-events-none absolute z-[3]"
+        style={{
+          left: `${(716 / ART_W) * 100}%`,
+          top: `${(140 / ART_H) * 100}%`,
+          width: `${(184 / ART_W) * 100}%`,
+          height: `${(114 / ART_H) * 100}%`,
+        }}
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id="mokoBlueEyePatch" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#0246FA" stopOpacity="1" />
+            <stop offset="93%" stopColor="#0246FA" stopOpacity="1" />
+            <stop offset="100%" stopColor="#0246FA" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="mokoBlueScleraGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="72%" stopColor="#FFFDFC" />
+            <stop offset="100%" stopColor="#FBE5DE" />
+          </linearGradient>
+          <clipPath id="mokoBlueEyeClipL">
+            <ellipse cx="766" cy="203.5" rx="41.5" ry="39.5" transform="rotate(-7 766 203.5)" />
+          </clipPath>
+          <clipPath id="mokoBlueEyeClipR">
+            <ellipse cx="852" cy="183.5" rx="37.5" ry="36" transform="rotate(-7 852 183.5)" />
+          </clipPath>
+        </defs>
+
+        {/* Full-coverage skin patches (stop cleanly above mouth at y=220 on R) */}
+        <ellipse
+          cx="766"
+          cy="203.5"
+          rx="44.5"
+          ry="42"
+          transform="rotate(-7 766 203.5)"
+          fill="url(#mokoBlueEyePatch)"
+        />
+        <ellipse
+          cx="852"
+          cy="183.5"
+          rx="39.5"
+          ry="37.5"
+          transform="rotate(-7 852 183.5)"
+          fill="url(#mokoBlueEyePatch)"
+        />
+
+        {/* Blue Left Eye */}
+        <g clipPath="url(#mokoBlueEyeClipL)">
+          <ellipse
+            cx="766"
+            cy="203.5"
+            rx="41.5"
+            ry="39.5"
+            transform="rotate(-7 766 203.5)"
+            fill="url(#mokoBlueScleraGrad)"
+          />
+          <g style={{ transform: gazeTransform, transition: 'transform 220ms ease-out' }}>
+            <g className="moko-eye-pupil-anim">
+              <circle cx="776" cy="204" r="22.5" fill="#0B0E17" />
+            </g>
+          </g>
+          <rect x="720" y="158" width="94" height="90" fill="#0246FA" className="moko-eyelid-anim" />
+        </g>
+
+        {/* Blue Right Eye */}
+        <g clipPath="url(#mokoBlueEyeClipR)">
+          <ellipse
+            cx="852"
+            cy="183.5"
+            rx="37.5"
+            ry="36"
+            transform="rotate(-7 852 183.5)"
+            fill="url(#mokoBlueScleraGrad)"
+          />
+          <g style={{ transform: gazeTransform, transition: 'transform 220ms ease-out' }}>
+            <g className="moko-eye-pupil-anim">
+              <circle cx="843" cy="188" r="21.5" fill="#0B0E17" />
+            </g>
+          </g>
+          <rect x="810" y="142" width="84" height="82" fill="#044DFB" className="moko-eyelid-anim" />
+        </g>
+      </svg>
+
+      {/* Red Cloud Mascot: full-coverage animated eyes matching original drawing */}
+      <svg
+        viewBox="1046 138 162 92"
+        className="pointer-events-none absolute z-[3]"
+        style={{
+          left: `${(1046 / ART_W) * 100}%`,
+          top: `${(138 / ART_H) * 100}%`,
+          width: `${(162 / ART_W) * 100}%`,
+          height: `${(92 / ART_H) * 100}%`,
+        }}
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id="mokoRedEyePatch" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#FC3C20" stopOpacity="1" />
+            <stop offset="93%" stopColor="#FC3C20" stopOpacity="1" />
+            <stop offset="100%" stopColor="#FC3C20" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="mokoRedScleraGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="68%" stopColor="#FFFDFB" />
+            <stop offset="100%" stopColor="#FDE4D8" />
+          </linearGradient>
+          <clipPath id="mokoRedEyeClipL">
+            <ellipse cx="1087" cy="177.5" rx="33.5" ry="32" transform="rotate(8 1087 177.5)" />
+          </clipPath>
+          <clipPath id="mokoRedEyeClipR">
+            <ellipse cx="1162" cy="189.5" rx="38" ry="32" transform="rotate(8 1162 189.5)" />
+          </clipPath>
+        </defs>
+
+        {/* Full-coverage skin patches covering 100% of static sclera edges */}
+        <ellipse
+          cx="1087"
+          cy="177.5"
+          rx="35.5"
+          ry="33.5"
+          transform="rotate(8 1087 177.5)"
+          fill="url(#mokoRedEyePatch)"
+        />
+        <ellipse
+          cx="1162"
+          cy="189.5"
+          rx="40"
+          ry="34"
+          transform="rotate(8 1162 189.5)"
+          fill="url(#mokoRedEyePatch)"
+        />
+
+        {/* Red Left Eye */}
+        <g clipPath="url(#mokoRedEyeClipL)">
+          <ellipse
+            cx="1087"
+            cy="177.5"
+            rx="33.5"
+            ry="32"
+            transform="rotate(8 1087 177.5)"
+            fill="url(#mokoRedScleraGrad)"
+          />
+          <g style={{ transform: gazeTransform, transition: 'transform 220ms ease-out' }}>
+            <g className="moko-eye-pupil-anim moko-eye-wander-stagger">
+              <circle cx="1096" cy="180" r="19.5" fill="#0B0E17" />
+            </g>
+          </g>
+          <rect
+            x="1048"
+            y="140"
+            width="78"
+            height="74"
+            fill="#FC3C20"
+            className="moko-eyelid-anim moko-blink-stagger"
+          />
+        </g>
+
+        {/* Red Right Eye */}
+        <g clipPath="url(#mokoRedEyeClipR)">
+          <ellipse
+            cx="1162"
+            cy="189.5"
+            rx="38"
+            ry="32"
+            transform="rotate(8 1162 189.5)"
+            fill="url(#mokoRedScleraGrad)"
+          />
+          <g style={{ transform: gazeTransform, transition: 'transform 220ms ease-out' }}>
+            <g className="moko-eye-pupil-anim moko-eye-wander-stagger">
+              <circle cx="1154" cy="191" r="19.5" fill="#0B0E17" />
+            </g>
+          </g>
+          <rect
+            x="1120"
+            y="152"
+            width="84"
+            height="74"
+            fill="#FC3A1E"
+            className="moko-eyelid-anim moko-blink-stagger"
+          />
+        </g>
+      </svg>
+    </>
+  );
+}
+
 export function MokoTvMenu({
   roomCode,
   transport,
@@ -593,6 +819,7 @@ export function MokoTvMenu({
   return (
     <div className="w-screen h-screen bg-[#061529] flex items-center justify-center overflow-hidden select-none">
       <div className="moko-stage shadow-2xl">
+        <MokoMenuMascotEyes focusedIdx={focusedIdx} excited={pressedIdx !== null} />
         {STAGE_ITEMS.map((item, idx) => {
           const isSelected = item.kind !== 'cloud' && focusedIdx === idx;
           const isPressed = isSelected && pressedIdx === idx;

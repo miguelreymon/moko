@@ -372,7 +372,7 @@ export function FloorIsLava3DGame({
     scene.add(sunLight);
 
     // Arena & Same Speed Run 3D Characters
-    const world = buildLavaArenaWorld({ isLowPerf: cfg.isTv || cfg.isSoftwareGl });
+    const world = buildLavaArenaWorld({ isLowPerf: false });
     worldRef.current = world;
     scene.add(world.group);
 

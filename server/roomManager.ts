@@ -133,6 +133,9 @@ export class RoomManager {
     });
 
     ws.on('message', (raw) => {
+      const incomingMeta = this.clientMeta.get(ws);
+      if (incomingMeta) incomingMeta.isAlive = true;
+
       let data: WsOutgoingMessage;
       try {
         data = JSON.parse(raw.toString()) as WsOutgoingMessage;

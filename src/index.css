@@ -78,7 +78,9 @@
   .moko-btn,
   .moko-cloud,
   .moko-tile.is-sel::after,
-  .moko-item.is-sel {
+  .moko-item.is-sel,
+  .moko-eye-pupil-anim,
+  .moko-eyelid-anim {
     animation: none !important;
   }
 }
@@ -230,34 +232,60 @@ button[data-hand-hover="true"]:not(.moko-item) {
   }
 }
 
-/* Smart TV lightweight compositor profile (disables costly blur shadows, filters & idle loops) */
-.is-smart-tv .moko-btn,
-.is-smart-tv .moko-cloud,
-.is-smart-tv .animate-pulse-ring,
-.is-smart-tv .animate-float-bounce {
-  animation: none !important;
+/* Lightweight GPU-composited eye & blink animations for Moko menu mascots */
+.moko-eye-pupil-anim {
+  will-change: transform;
+  animation: moko-eye-wander 7.2s ease-in-out infinite;
 }
 
-.is-smart-tv .moko-item {
-  transition: transform 0.12s ease-out;
+.moko-eye-wander-stagger {
+  animation-delay: -2.4s;
 }
 
-.is-smart-tv .moko-item.is-sel {
-  filter: none;
-  transform: scale(1.05);
+.moko-eyelid-anim {
+  will-change: transform;
+  transform: translate3d(0, -108%, 0);
+  animation: moko-blink-lid 4.4s ease-in-out infinite;
 }
 
-.is-smart-tv .moko-item.is-sel::before {
-  animation: none !important;
-  box-shadow: none;
-  border: 0.45em solid #fde047;
-  outline: 0.25em solid #ffffff;
+.moko-blink-stagger {
+  animation-delay: -1.9s;
+  animation-duration: 5.1s;
 }
 
-.is-smart-tv .moko-tile.is-sel::after {
-  display: none;
+@keyframes moko-eye-wander {
+  0%,
+  18% {
+    transform: translate3d(0, 0, 0);
+  }
+  26%,
+  42% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  50%,
+  66% {
+    transform: translate3d(4px, 2px, 0);
+  }
+  74%,
+  88% {
+    transform: translate3d(0, -3px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-.is-smart-tv button[data-hand-hover="true"]:not(.moko-item) {
-  filter: none;
+@keyframes moko-blink-lid {
+  0%,
+  91% {
+    transform: translate3d(0, -108%, 0);
+  }
+  95% {
+    transform: translate3d(0, 0%, 0);
+  }
+  99%,
+  100% {
+    transform: translate3d(0, -108%, 0);
+  }
 }
+
