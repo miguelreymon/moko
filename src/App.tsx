@@ -242,8 +242,8 @@ export default function App() {
                   Cámara Móvil
                 </h2>
                 <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                  Abre este modo en el navegador del móvil frente a 1 o 2 niños. Detecta los
-                  saltos en tiempo real y los envía a la TV al instante.
+                  Abre este modo con el móvil en horizontal frente a 1 o 2 niños. Detecta sus
+                  movimientos en tiempo real y los envía a la TV al instante.
                 </p>
               </div>
             </div>

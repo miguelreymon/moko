@@ -82,7 +82,7 @@ export function CalibrationGateOverlay({
 
         <div className="text-left">
           <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-            Calibración vertical
+            Calibración inicial
           </div>
           <h3 className={`font-display text-base sm:text-lg font-extrabold leading-tight ${guidance.accent}`}>
             {cameraReady ? guidance.title : 'Activando cámara...'}
@@ -104,7 +104,7 @@ export function CalibrationGateOverlay({
           />
         </div>
         <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-300">
-          <span>Modo vertical simple</span>
+          <span>De pie y recto frente a la cámara</span>
           <span>{progressPct}%</span>
         </div>
       </div>
