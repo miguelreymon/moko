@@ -5,23 +5,35 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {lowerCssForSmartTv} from './vite-smarttv-css';
 
+const smartTvPostcssPlugin = {
+  postcssPlugin: 'smart-tv-css-compat',
+  OnceExit(
+    root: {toString: () => string; source?: {input?: {file?: string}}},
+    helpers: {
+      postcss: {parse: (css: string, opts?: {from?: string}) => unknown};
+      result: {root: unknown};
+    },
+  ) {
+    const file = root.source?.input?.file ?? 'style.css';
+    if (file.includes('/.vite/')) return;
+    const lowered = lowerCssForSmartTv(root.toString(), file, false);
+    helpers.result.root = helpers.postcss.parse(lowered, {from: file});
+  },
+};
+
 export default defineConfig(() => {
   return {
+    css: {
+      postcss: {
+        plugins: [smartTvPostcssPlugin as never],
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),
       {
-        name: 'smart-tv-css-compat',
-        enforce: 'post',
-        transform(code: string, id: string) {
-          if (id.includes('.css') && !id.includes('/.vite/')) {
-            return {
-              code: lowerCssForSmartTv(code, id, false),
-              map: null,
-            };
-          }
-          return null;
-        },
+        name: 'smart-tv-css-compat-build',
+        apply: 'build',
         generateBundle(_options, bundle) {
           for (const [fileName, asset] of Object.entries(bundle)) {
             if (fileName.endsWith('.css') && asset.type === 'asset') {
