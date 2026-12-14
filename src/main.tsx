@@ -97,6 +97,8 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundary
   }
 }
 
+(window as Window & { __MOKO_BOOTED__?: boolean }).__MOKO_BOOTED__ = true;
+
 createRoot(document.getElementById('root')!).render(
   <RootErrorBoundary>
     <App />

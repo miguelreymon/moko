@@ -37,8 +37,10 @@ import {
   saveStoredPlayerCount,
 } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useRealLoadProgress } from '../utils/loadingProgress';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
+import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
 
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
@@ -149,6 +151,21 @@ export function SingleScreenMode({
   const wasCalibratedRef = useRef(false);
   const lastUiPushMsRef = useRef(0);
   const lastUiActionRef = useRef<string>('IDLE');
+
+  const [stageChunkLoaded, setStageChunkLoaded] = useState(false);
+  const [stageSceneReady, setStageSceneReady] = useState(false);
+  useEffect(() => {
+    setStageChunkLoaded(false);
+    setStageSceneReady(false);
+  }, [activeGame]);
+  const markStageChunkLoaded = useCallback(() => setStageChunkLoaded(true), []);
+  const markStageSceneReady = useCallback(() => setStageSceneReady(true), []);
+  const stageLoad = useRealLoadProgress({
+    isChunkLoaded: stageChunkLoaded,
+    isSceneReady: stageSceneReady,
+    resetKey: activeGame,
+    inheritBoot: true,
+  });
 
   useEffect(() => {
     soundFx.setMuted(muted);
@@ -708,14 +725,12 @@ export function SingleScreenMode({
           }
         >
           {/* Game Stage (fills 100% of screen in Fullscreen Play) */}
-          <div className={isFullscreenPlay ? 'w-full h-full' : 'w-full'}>
-            <Suspense
-              fallback={
-                <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
-                  Limpiando memoria y cargando juego...
-                </div>
-              }
-            >
+          <div className={isFullscreenPlay ? 'relative w-full h-full' : 'relative w-full'}>
+            <Suspense fallback={null}>
+              <MountReadyBeacon
+                onChunkMounted={markStageChunkLoaded}
+                onSceneReady={markStageSceneReady}
+              />
               {activeGame === 'fruit-catcher' ? (
                 <CazafrutasGame
                   telemetryP1={null}
@@ -846,6 +861,15 @@ export function SingleScreenMode({
                 </div>
               )}
             </Suspense>
+
+            {!stageLoad.dismissed && (
+              <MokoLoadingScreen
+                variant={isFullscreenPlay ? 'fullscreen' : 'contained'}
+                progress={stageLoad.progress}
+                fadingOut={stageLoad.fadingOut}
+                className={isFullscreenPlay ? 'z-[60]' : '!absolute inset-0 z-40 rounded-3xl'}
+              />
+            )}
           </div>
 
           {/* Camera Preview: Full-center Vertical Calibration Gate BEFORE start, then tiny non-intrusive PiP corner box! */}

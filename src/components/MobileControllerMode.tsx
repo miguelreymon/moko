@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, RefreshCw, Smartphone, Wifi, WifiOff } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Smartphone, Wifi, WifiOff } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import {
   startPoseTrackingSession,
@@ -12,7 +12,9 @@ import {
   type TelemetryPacket,
 } from '../types/game';
 import { RoomWebSocketClient } from '../utils/wsClient';
+import { useRealLoadProgress } from '../utils/loadingProgress';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
+import { MokoLoadingScreen } from './MokoLoadingScreen';
 
 interface MobileControllerModeProps {
   initialRoomCode?: string;
@@ -42,6 +44,13 @@ export function MobileControllerMode({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPacket | null>(null);
   const [fps, setFps] = useState(0);
+  const cameraLoad = useRealLoadProgress({
+    isChunkLoaded: true,
+    isSceneReady: cameraReady,
+    resetKey: joinedRoom ?? 'none',
+    inheritBoot: false,
+    disabled: Boolean(cameraError) || !joinedRoom,
+  });
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -389,13 +398,14 @@ export function MobileControllerMode({
       </div>
 
       {/* Camera boot or error overlay */}
-      {!cameraReady && !cameraError && (
-        <div className="absolute inset-0 z-30 bg-slate-950/90 flex flex-col items-center justify-center gap-2 p-4 text-center">
-          <Camera className="w-10 h-10 text-emerald-400" />
-          <p className="text-sm font-semibold text-white">
-            Cargando cámara horizontal e IA corporal...
-          </p>
-        </div>
+      {!cameraLoad.dismissed && !cameraError && (
+        <MokoLoadingScreen
+          variant="contained"
+          progress={cameraLoad.progress}
+          fadingOut={cameraLoad.fadingOut}
+          subtitle="Cargando cámara horizontal e IA corporal..."
+          className="!absolute inset-0 z-30"
+        />
       )}
 
       {cameraError && (

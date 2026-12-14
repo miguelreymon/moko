@@ -50,9 +50,11 @@ import {
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { applySmartTvOptimizations } from '../utils/tvPerformance';
+import { useRealLoadProgress } from '../utils/loadingProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
+import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
 import type { TournamentCup } from './TorneosHubGame';
 
 const MokoTvMenu = lazy(() =>
@@ -173,6 +175,26 @@ export function TvScreenMode({
   const [gamePaused, setGamePaused] = useState(false);
   const [gameInstanceKey, setGameInstanceKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const [stageChunkLoaded, setStageChunkLoaded] = useState(false);
+  const [stageSceneReady, setStageSceneReady] = useState(false);
+  const loadResetKey = `${tvView}-${activeGame}-${gameInstanceKey}`;
+
+  useEffect(() => {
+    setStageChunkLoaded(false);
+    setStageSceneReady(false);
+  }, [loadResetKey]);
+
+  const markStageChunkLoaded = useCallback(() => setStageChunkLoaded(true), []);
+  const markStageSceneReady = useCallback(() => setStageSceneReady(true), []);
+
+  const stageLoad = useRealLoadProgress({
+    isChunkLoaded: stageChunkLoaded,
+    isSceneReady: stageSceneReady,
+    resetKey: loadResetKey,
+    inheritBoot: gameInstanceKey === 0,
+    disabled: tvView === 'playing' && activeGame === 'youtube-runner',
+  });
 
   const [roomCode, setRoomCode] = useState<string>(
     () => (initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode() || '----'),
@@ -629,13 +651,11 @@ export function TvScreenMode({
   if (tvView === 'menu') {
     return (
       <div ref={stageRef}>
-        <Suspense
-          fallback={
-            <div className="w-screen h-screen bg-[#061529] flex items-center justify-center text-white font-display font-bold text-lg">
-              Cargando menú Moko...
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
+          <MountReadyBeacon
+            onChunkMounted={markStageChunkLoaded}
+            onSceneReady={markStageSceneReady}
+          />
           <MokoTvMenu
             roomCode={roomCode}
             transport={transport}
@@ -656,8 +676,15 @@ export function TvScreenMode({
           />
         </Suspense>
 
-        {/* Startup distraction-free QR popup (only QR code) */}
-        {showStartupQr && !presence.mobileConnected && (
+        {!stageLoad.dismissed && (
+          <MokoLoadingScreen
+            progress={stageLoad.progress}
+            fadingOut={stageLoad.fadingOut}
+          />
+        )}
+
+        {/* Startup distraction-free QR popup (only QR code, after loading completes) */}
+        {stageLoad.dismissed && showStartupQr && !presence.mobileConnected && (
           <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
             <div className="relative bg-white rounded-[32px] p-5 sm:p-6 border-4 border-[#93C5FD] shadow-2xl flex items-center justify-center">
               <button
@@ -688,6 +715,9 @@ export function TvScreenMode({
 
   const isFullscreenGameStage = activeGame !== 'youtube-runner';
 
+  const effectivePaused =
+    gamePaused || showGameSettings || showPairingModal || !stageLoad.dismissed;
+
   if (isFullscreenGameStage) {
     return (
       <div
@@ -695,13 +725,11 @@ export function TvScreenMode({
         className="relative w-screen h-dvh min-h-screen bg-slate-950 text-slate-50 overflow-hidden"
       >
         <div key={gameInstanceKey} className="absolute inset-0 w-full h-full">
-          <Suspense
-            fallback={
-              <div className="w-full h-full bg-[#061529] flex items-center justify-center text-lg font-extrabold text-white">
-                Limpiando memoria y cargando juego...
-              </div>
-            }
-          >
+          <Suspense fallback={null}>
+            <MountReadyBeacon
+              onChunkMounted={markStageChunkLoaded}
+              onSceneReady={markStageSceneReady}
+            />
             {activeGame === 'speed-run-3d' ? (
               <SpeedRun3DGame
                 telemetryP1={null}
@@ -709,7 +737,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'pose-dojo-3d' ? (
@@ -719,7 +747,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'pose-dojo-2d' ? (
@@ -730,7 +758,7 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo3D={() => handleLaunchGame('pose-dojo-3d')}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'ar-blocks' ? (
@@ -740,7 +768,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'fruit-catcher' ? (
@@ -751,7 +779,7 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo3D={() => handleLaunchGame('fruit-catcher-3d')}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'fruit-catcher-3d' ? (
@@ -762,7 +790,7 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo2D={() => handleLaunchGame('fruit-catcher')}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'super-goalkeeper' ? (
@@ -772,7 +800,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'topo-loco' ? (
@@ -782,7 +810,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'dont-get-caught' ? (
@@ -792,7 +820,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'moko-dance' ? (
@@ -802,7 +830,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'moko-disco' ? (
@@ -813,7 +841,7 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo3D={() => handleLaunchGame('moko-dance')}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'tournaments' ? (
@@ -829,7 +857,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'monky-jump' ? (
@@ -839,7 +867,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : activeGame === 'jump-contest' ? (
@@ -849,19 +877,26 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             ) : (
               <CartoonJumpGame
                 telemetry={null}
                 onGameStateChange={handleGameStateChange}
-                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                externalPaused={effectivePaused}
                 fullscreenLayout
               />
             )}
           </Suspense>
         </div>
+
+        {!stageLoad.dismissed && (
+          <MokoLoadingScreen
+            progress={stageLoad.progress}
+            fadingOut={stageLoad.fadingOut}
+          />
+        )}
 
         {/* Active Tournament Round Banner */}
         {cupSession && (
@@ -1269,7 +1304,7 @@ export function TvScreenMode({
       </header>
 
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-4 space-y-4">
-        <Suspense fallback={<div className="min-h-[420px]" />}>
+        <Suspense fallback={<MokoLoadingScreen variant="contained" className="min-h-[420px] rounded-3xl" />}>
           <VideoLoaderBar
             activeVideoId={videoId}
             activeTitle={videoTitle}

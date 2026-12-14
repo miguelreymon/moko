@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { MokoLoadingScreen } from './components/MokoLoadingScreen';
 import type { GameId } from './types/game';
 import {
   buildTvUrl,
@@ -111,21 +112,7 @@ export default function App() {
     );
   };
 
-  const suspenseFallback = (
-    <div
-      style={{
-        minHeight: '100vh',
-        backgroundColor: '#090d16',
-        color: '#f8fafc',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontFamily: 'system-ui, sans-serif',
-      }}
-    >
-      Cargando Moko...
-    </div>
-  );
+  const suspenseFallback = <MokoLoadingScreen />;
 
   if (initial.mode === 'mobile') {
     return (

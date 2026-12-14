@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Play } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { useRealLoadProgress } from '../utils/loadingProgress';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from '../utils/youtube';
+import { MokoLoadingScreen } from './MokoLoadingScreen';
 
 interface YouTubePlayerBoxProps {
   videoId: string;
@@ -20,6 +22,13 @@ export function YouTubePlayerBox({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
+  const ytLoad = useRealLoadProgress({
+    isChunkLoaded: true,
+    isSceneReady: isReady,
+    resetKey: videoId,
+    inheritBoot: false,
+    disabled: Boolean(embedError),
+  });
 
   const onPlayingChangeRef = useRef(onPlayingChange);
   onPlayingChangeRef.current = onPlayingChange;
@@ -111,13 +120,14 @@ export function YouTubePlayerBox({
     <div className={`relative w-full h-full bg-black overflow-hidden ${className}`}>
       <div ref={containerRef} className="w-full h-full" />
 
-      {!isReady && !embedError && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-slate-300 gap-3 pointer-events-none">
-          <div className="w-12 h-12 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center">
-            <Play className="w-5 h-5 text-emerald-400" />
-          </div>
-          <p className="text-sm font-medium">Cargando reproductor de YouTube...</p>
-        </div>
+      {!ytLoad.dismissed && !embedError && (
+        <MokoLoadingScreen
+          variant="contained"
+          progress={ytLoad.progress}
+          fadingOut={ytLoad.fadingOut}
+          subtitle="Cargando reproductor de YouTube..."
+          className="!absolute inset-0 pointer-events-none"
+        />
       )}
 
       {embedError && (
