@@ -411,7 +411,7 @@ export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenM
         {/* Main TV Stage */}
         <div
           ref={stageRef}
-          className={`relative w-full rounded-3xl overflow-hidden shadow-2xl ${
+          className={`relative w-full min-h-[420px] lg:min-h-[540px] rounded-3xl overflow-hidden shadow-2xl ${
             isFullscreen ? 'h-screen rounded-none flex items-center justify-center bg-slate-950' : ''
           }`}
         >

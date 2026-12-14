@@ -3,12 +3,37 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {lowerCssForSmartTv} from './vite-smarttv-css';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'smart-tv-css-compat',
+        enforce: 'post',
+        transform(code: string, id: string) {
+          if (id.includes('.css') && !id.includes('/.vite/')) {
+            return {
+              code: lowerCssForSmartTv(code, id, false),
+              map: null,
+            };
+          }
+          return null;
+        },
+        generateBundle(_options, bundle) {
+          for (const [fileName, asset] of Object.entries(bundle)) {
+            if (fileName.endsWith('.css') && asset.type === 'asset') {
+              const raw =
+                typeof asset.source === 'string'
+                  ? asset.source
+                  : Buffer.from(asset.source).toString('utf8');
+              asset.source = lowerCssForSmartTv(raw, fileName, true);
+            }
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -39,7 +64,7 @@ export default defineConfig(() => {
       },
     },
     build: {
-      target: ['es2019', 'chrome79', 'safari13'],
+      target: ['es2019', 'chrome68', 'safari12'],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

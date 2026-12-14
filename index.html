@@ -16,6 +16,7 @@
   <body style="margin:0;background-color:#090d16;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif" class="bg-slate-950 text-slate-50 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
     <div id="root"></div>
     <script>
+      window.globalThis = window.globalThis || window;
       (function () {
         var shown = false;
         function showBootFallback(msg) {
