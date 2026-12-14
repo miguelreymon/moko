@@ -50,6 +50,9 @@ const SpeedRun3DGame = lazy(() =>
 const FloorIsLava3DGame = lazy(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
+const Cazafrutas3DGame = lazy(() =>
+  import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
+);
 
 interface TvScreenModeProps {
   initialGame?: GameId;
@@ -471,8 +474,27 @@ export function TvScreenMode({
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
+              onSwitchTo3D={() => handleLaunchGame('fruit-catcher-3d')}
               fullscreenLayout
             />
+          ) : activeGame === 'fruit-catcher-3d' ? (
+            <Suspense
+              fallback={
+                <div className="w-full h-full bg-sky-400 flex items-center justify-center text-lg font-extrabold text-white">
+                  Cargando Cazafrutas 3D...
+                </div>
+              }
+            >
+              <Cazafrutas3DGame
+                telemetryP1={telemetryP1}
+                telemetryP2={telemetryP2}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                onSwitchTo2D={() => handleLaunchGame('fruit-catcher')}
+                fullscreenLayout
+              />
+            </Suspense>
           ) : activeGame === 'super-goalkeeper' ? (
             <SuperPorteroGame
               telemetryP1={telemetryP1}

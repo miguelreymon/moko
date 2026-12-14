@@ -31,7 +31,9 @@ function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
           ? 'floor-is-lava-3d'
           : g === 'fruit-catcher'
             ? 'fruit-catcher'
-            : g === 'super-goalkeeper'
+            : g === 'fruit-catcher-3d'
+              ? 'fruit-catcher-3d'
+              : g === 'super-goalkeeper'
               ? 'super-goalkeeper'
               : g === 'dont-get-caught'
                 ? 'dont-get-caught'
@@ -221,6 +223,28 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setSelectedGame('fruit-catcher')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'fruit-catcher'
+                  ? 'bg-red-500 text-white border-red-300 shadow-[0_0_20px_rgba(239,68,68,0.45)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              6. Cazafrutas 2D (Cartoon)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('fruit-catcher-3d')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'fruit-catcher-3d'
+                  ? 'bg-rose-500 text-white border-rose-300 shadow-[0_0_20px_rgba(244,63,94,0.45)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              7. Cazafrutas 3D (Speed Run)
+            </button>
+            <button
+              type="button"
               onClick={() => setSelectedGame('youtube-runner')}
               className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
                 selectedGame === 'youtube-runner'
@@ -228,7 +252,7 @@ export default function App() {
                   : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
               }`}
             >
-              6. Brain Break con YouTube
+              8. Brain Break con YouTube
             </button>
           </div>
         </section>

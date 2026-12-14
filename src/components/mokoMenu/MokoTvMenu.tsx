@@ -29,7 +29,7 @@ const ART_W = 1672;
 const ART_H = 941;
 
 type MenuItemKind = 'tile' | 'btn' | 'cloud';
-type ActiveModal = 'none' | 'settings' | 'records' | 'achievements';
+type ActiveModal = 'none' | 'settings' | 'records' | 'achievements' | 'fruit-picker';
 
 interface StageItem {
   key: string;
@@ -178,6 +178,10 @@ export function MokoTvMenu({
       }
 
       if (item.gameId) {
+        if (item.gameId === 'fruit-catcher') {
+          setModal('fruit-picker');
+          return;
+        }
         const targetGame = item.gameId;
         if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
         launchTimerRef.current = window.setTimeout(() => {
@@ -286,7 +290,15 @@ export function MokoTvMenu({
         {STAGE_ITEMS.map((item, idx) => {
           const isSelected = item.kind !== 'cloud' && focusedIdx === idx;
           const isPressed = isSelected && pressedIdx === idx;
-          const best = item.gameId ? (progress.records[item.gameId]?.bestScore ?? 0) : 0;
+          const best =
+            item.gameId === 'fruit-catcher'
+              ? Math.max(
+                  progress.records['fruit-catcher']?.bestScore ?? 0,
+                  progress.records['fruit-catcher-3d']?.bestScore ?? 0,
+                )
+              : item.gameId
+                ? (progress.records[item.gameId]?.bestScore ?? 0)
+                : 0;
 
           const bgWidthPct = (ART_W / item.w) * 100;
           const bgHeightPct = (ART_H / item.h) * 100;
@@ -665,6 +677,78 @@ export function MokoTvMenu({
                 className="h-11 px-6 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-display font-extrabold text-sm cursor-pointer"
               >
                 Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CAZAFRUTAS 2D / 3D PICKER MODAL */}
+      {modal === 'fruit-picker' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  🍎 Elige Cazafrutas
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
+                  Dos versiones completas para jugar frente a la cámara
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal('none')}
+                aria-label="Cerrar selector de Cazafrutas"
+                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('fruit-catcher');
+                }}
+                className="text-left rounded-3xl border-4 border-[#0044CC] bg-gradient-to-b from-sky-100 to-lime-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
+                  2D CARTOON
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Cazafrutas 2D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Mismo diseño colorido y personajes animados que Concurso de Saltos 2D.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
+                  Jugar en 2D →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('fruit-catcher-3d');
+                }}
+                className="text-left rounded-3xl border-4 border-red-500 bg-gradient-to-b from-amber-100 to-rose-100 hover:brightness-105 p-5 shadow-[0_6px_0_#991B1B] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F03A17] text-white text-[11px] font-extrabold">
+                  3D WEBGL
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Cazafrutas 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Escenario 3D en el prado con frutas volumétricas al estilo Speed Run 3D.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#DC2626]">
+                  Jugar en 3D →
+                </div>
               </button>
             </div>
           </div>

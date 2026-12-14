@@ -47,6 +47,9 @@ const SpeedRun3DGame = lazy(() =>
 const FloorIsLava3DGame = lazy(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
+const Cazafrutas3DGame = lazy(() =>
+  import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
+);
 
 interface SingleScreenModeProps {
   initialGame?: GameId;
@@ -101,6 +104,7 @@ export function SingleScreenMode({
 
   const maxPoses: 1 | 2 =
     (activeGame === 'fruit-catcher' ||
+      activeGame === 'fruit-catcher-3d' ||
       activeGame === 'super-goalkeeper' ||
       activeGame === 'dont-get-caught' ||
       activeGame === 'moko-dance' ||
@@ -281,7 +285,18 @@ export function SingleScreenMode({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Cazafrutas
+              Cazafrutas 2D
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveGame('fruit-catcher-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'fruit-catcher-3d'
+                  ? 'bg-rose-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Cazafrutas 3D
             </button>
             <button
               type="button"
@@ -531,8 +546,25 @@ export function SingleScreenMode({
                 telemetryP1={telemetry}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
+                onSwitchTo3D={() => setActiveGame('fruit-catcher-3d')}
                 fullscreenLayout={isFullscreenPlay}
               />
+            ) : activeGame === 'fruit-catcher-3d' ? (
+              <Suspense
+                fallback={
+                  <div className="w-full h-full min-h-[380px] rounded-3xl bg-sky-400 flex items-center justify-center text-sm font-bold text-white">
+                    Cargando Cazafrutas 3D...
+                  </div>
+                }
+              >
+                <Cazafrutas3DGame
+                  telemetryP1={telemetry}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onSwitchTo2D={() => setActiveGame('fruit-catcher')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              </Suspense>
             ) : activeGame === 'super-goalkeeper' ? (
               <SuperPorteroGame
                 telemetryP1={telemetry}

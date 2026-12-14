@@ -43,6 +43,12 @@ const EXTRA_GAMES: {
   colorClass: string;
 }[] = [
   {
+    id: 'fruit-catcher-3d',
+    title: 'Cazafrutas 3D',
+    subtitle: 'Atrapa frutas 3D en el prado al estilo Speed Run con cesta.',
+    colorClass: 'bg-rose-500 text-white',
+  },
+  {
     id: 'floor-is-lava-3d',
     title: 'El Suelo es Lava 3D',
     subtitle: 'Plataformas sobre el volcán con el erizo azul y la nube roja.',
@@ -92,6 +98,7 @@ export function TorneosHubGame({
     const pool: GameId[] = [
       'speed-run-3d',
       'fruit-catcher',
+      'fruit-catcher-3d',
       'super-goalkeeper',
       'dont-get-caught',
       'moko-dance',

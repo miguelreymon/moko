@@ -403,6 +403,7 @@ export function MobileControllerMode({
 
           {tvGameState &&
             (tvGameState.game === 'fruit-catcher' ||
+              tvGameState.game === 'fruit-catcher-3d' ||
               tvGameState.game === 'super-goalkeeper' ||
               tvGameState.game === 'dont-get-caught' ||
               tvGameState.game === 'moko-dance' ||
@@ -416,8 +417,8 @@ export function MobileControllerMode({
                   ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
                   : tvGameState.game === 'floor-is-lava-3d'
                     ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                    : tvGameState.game === 'fruit-catcher'
-                      ? `🍎 🔴 ${tvGameState.jumps} · 🔵 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                    : tvGameState.game === 'fruit-catcher' || tvGameState.game === 'fruit-catcher-3d'
+                      ? `🍎 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
                       : tvGameState.game === 'super-goalkeeper'
                         ? `⚽ 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
                         : tvGameState.game === 'dont-get-caught'

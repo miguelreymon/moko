@@ -29,7 +29,8 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
-  'fruit-catcher': { title: 'Cazafrutas', unit: 'pts' },
+  'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
+  'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
   'super-goalkeeper': { title: 'Súper Portero', unit: 'paradas' },
   'dont-get-caught': { title: 'Que no te pille', unit: 'pts' },
   'moko-dance': { title: 'Moko Dance', unit: 'pts' },
@@ -64,7 +65,11 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     description: 'Alcanza 20 puntos o más en Cazafrutas.',
     badgeColor: '#EF4444',
     targetText: '20 pts en Cazafrutas',
-    isUnlocked: (s) => (s.records['fruit-catcher']?.bestScore ?? 0) >= 20,
+    isUnlocked: (s) =>
+      Math.max(
+        s.records['fruit-catcher']?.bestScore ?? 0,
+        s.records['fruit-catcher-3d']?.bestScore ?? 0,
+      ) >= 20,
   },
   {
     id: 'wall-keeper',
