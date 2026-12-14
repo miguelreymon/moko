@@ -76,6 +76,9 @@ const QueNoTePilleGame = lazy(() =>
 const SuperPorteroGame = lazy(() =>
   import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
 );
+const TopoLocoGame = lazy(() =>
+  import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
+);
 const PauseChallengeOverlay = lazy(() =>
   import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
 );
@@ -174,6 +177,7 @@ export function SingleScreenMode({
     (activeGame === 'fruit-catcher' ||
       activeGame === 'fruit-catcher-3d' ||
       activeGame === 'super-goalkeeper' ||
+      activeGame === 'topo-loco' ||
       activeGame === 'dont-get-caught' ||
       activeGame === 'moko-dance' ||
       activeGame === 'monky-jump' ||
@@ -426,6 +430,17 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('topo-loco')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'topo-loco'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              ¡Topo Loco!
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('dont-get-caught')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'dont-get-caught'
@@ -592,8 +607,10 @@ export function SingleScreenMode({
                         : activeGame === 'pose-dojo-3d'
                           ? 'ar-blocks'
                           : activeGame === 'ar-blocks'
-                            ? 'cartoon-jump'
-                            : 'monky-jump',
+                            ? 'topo-loco'
+                            : activeGame === 'topo-loco'
+                              ? 'cartoon-jump'
+                              : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -687,6 +704,13 @@ export function SingleScreenMode({
                 />
               ) : activeGame === 'super-goalkeeper' ? (
                 <SuperPorteroGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'topo-loco' ? (
+                <TopoLocoGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}

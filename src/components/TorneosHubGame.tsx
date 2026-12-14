@@ -43,6 +43,12 @@ const EXTRA_GAMES: {
   colorClass: string;
 }[] = [
   {
+    id: 'topo-loco',
+    title: '🔨 ¡Topo Loco! (Manos 3D)',
+    subtitle: 'Golpea con tus manos a los topos Moko en la pradera soleada antes de que se escondan.',
+    colorClass: 'bg-amber-500 text-slate-950',
+  },
+  {
     id: 'pose-dojo-3d',
     title: '🥋 ¡Imita las Poses! (Dojo 3D)',
     subtitle: 'Copia los movimientos del holograma luminoso en el dojo soleado.',
@@ -108,6 +114,7 @@ export function TorneosHubGame({
 
   const handleRandomPlay = () => {
     const pool: GameId[] = [
+      'topo-loco',
       'pose-dojo-3d',
       'ar-blocks',
       'speed-run-3d',

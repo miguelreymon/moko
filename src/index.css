@@ -230,3 +230,34 @@ button[data-hand-hover="true"]:not(.moko-item) {
   }
 }
 
+/* Smart TV lightweight compositor profile (disables costly blur shadows, filters & idle loops) */
+.is-smart-tv .moko-btn,
+.is-smart-tv .moko-cloud,
+.is-smart-tv .animate-pulse-ring,
+.is-smart-tv .animate-float-bounce {
+  animation: none !important;
+}
+
+.is-smart-tv .moko-item {
+  transition: transform 0.12s ease-out;
+}
+
+.is-smart-tv .moko-item.is-sel {
+  filter: none;
+  transform: scale(1.05);
+}
+
+.is-smart-tv .moko-item.is-sel::before {
+  animation: none !important;
+  box-shadow: none;
+  border: 0.45em solid #fde047;
+  outline: 0.25em solid #ffffff;
+}
+
+.is-smart-tv .moko-tile.is-sel::after {
+  display: none;
+}
+
+.is-smart-tv button[data-hand-hover="true"]:not(.moko-item) {
+  filter: none;
+}

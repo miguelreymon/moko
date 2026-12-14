@@ -317,35 +317,51 @@ export class RoomWebSocketClient {
 
   public sendTelemetry(packet: TelemetryPacket): void {
     if (!this.activeRoomCode) return;
-    const msg: WsOutgoingMessage = {
-      type: 'telemetry',
-      roomCode: this.activeRoomCode,
-      payload: packet,
-    };
 
     if (this.mode === 'ws') {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount <= 4096) {
+        const msg: WsOutgoingMessage = {
+          type: 'telemetry',
+          roomCode: this.activeRoomCode,
+          payload: packet,
+        };
         this.ws.send(JSON.stringify(msg));
       }
     } else if (this.mobileConn && this.mobileConn.open) {
-      this.mobileConn.send(msg);
+      const dc = (this.mobileConn as DataConnection & { dataChannel?: RTCDataChannel }).dataChannel;
+      if (!dc || dc.bufferedAmount <= 8192) {
+        const msg: WsOutgoingMessage = {
+          type: 'telemetry',
+          roomCode: this.activeRoomCode,
+          payload: packet,
+        };
+        this.mobileConn.send(msg);
+      }
     }
   }
 
   public sendPreviewFrame(dataUrl: string): void {
     if (!this.activeRoomCode) return;
-    const msg: WsOutgoingMessage = {
-      type: 'preview_frame',
-      roomCode: this.activeRoomCode,
-      dataUrl,
-    };
 
     if (this.mode === 'ws') {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 180_000) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 24_000) {
+        const msg: WsOutgoingMessage = {
+          type: 'preview_frame',
+          roomCode: this.activeRoomCode,
+          dataUrl,
+        };
         this.ws.send(JSON.stringify(msg));
       }
     } else if (this.mobileConn && this.mobileConn.open) {
-      this.mobileConn.send(msg);
+      const dc = (this.mobileConn as DataConnection & { dataChannel?: RTCDataChannel }).dataChannel;
+      if (!dc || dc.bufferedAmount < 32_768) {
+        const msg: WsOutgoingMessage = {
+          type: 'preview_frame',
+          roomCode: this.activeRoomCode,
+          dataUrl,
+        };
+        this.mobileConn.send(msg);
+      }
     }
   }
 

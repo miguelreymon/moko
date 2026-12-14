@@ -82,6 +82,7 @@ export type GameId =
   | 'fruit-catcher'
   | 'fruit-catcher-3d'
   | 'super-goalkeeper'
+  | 'topo-loco'
   | 'dont-get-caught'
   | 'moko-dance'
   | 'tournaments'

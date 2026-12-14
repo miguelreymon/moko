@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { getThreeRenderConfig } from '../../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+  type ThreeRenderConfig,
+} from '../../utils/tvPerformance';
 
 export interface ArBlockRenderItem {
   id: number;
@@ -144,10 +149,13 @@ export class MokoBlocks3DRenderer {
   });
 
   private onContextLost: ((ev: Event) => void) | null = null;
+  private renderCfg: ThreeRenderConfig;
+  private scaler: AdaptiveResolutionScaler;
 
   constructor(container: HTMLElement, onLost?: () => void) {
     this.container = container;
     const cfg = getThreeRenderConfig();
+    this.renderCfg = cfg;
 
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -159,6 +167,11 @@ export class MokoBlocks3DRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.renderer.toneMappingExposure = 1.12;
+    this.scaler = new AdaptiveResolutionScaler(
+      this.renderer,
+      cfg.pixelRatio,
+      cfg.isTv || cfg.isSoftwareGl ? 0.55 : 0.75,
+    );
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
@@ -208,9 +221,15 @@ export class MokoBlocks3DRenderer {
 
   public resize(): void {
     if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
-    this.renderer.setSize(w, h, false);
+    const rawW = Math.max(1, this.container.clientWidth);
+    const rawH = Math.max(1, this.container.clientHeight);
+    const { width, height } = computeCappedRenderSize(
+      rawW,
+      rawH,
+      this.renderCfg.maxInternalWidth,
+      this.renderCfg.maxInternalHeight,
+    );
+    this.renderer.setSize(width, height, false);
   }
 
   private getOrCreateRig(block: ArBlockRenderItem): BlockMeshRig {
@@ -509,6 +528,7 @@ export class MokoBlocks3DRenderer {
       p.mat.opacity = 1 - t;
     }
 
+    this.scaler.recordFrame(dtSec * 1000);
     this.renderer.render(this.scene, this.camera);
   }
 

@@ -34,6 +34,7 @@ export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> =
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
   'super-goalkeeper': { title: 'Súper Portero', unit: 'paradas' },
+  'topo-loco': { title: '¡Topo Loco!', unit: 'topos' },
   'dont-get-caught': { title: 'Que no te pille', unit: 'pts' },
   'moko-dance': { title: 'Moko Dance', unit: 'pts' },
   tournaments: { title: 'Torneos Moko', unit: 'copas' },
@@ -120,6 +121,14 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     badgeColor: '#EF4444',
     targetText: '5 rondas en Bloques AR',
     isUnlocked: (s) => (s.records['ar-blocks']?.bestScore ?? 0) >= 5,
+  },
+  {
+    id: 'topo-whacker',
+    title: '¡Manos Rápidas!',
+    description: 'Consigue 15 puntos o más golpeando topos en ¡Topo Loco!.',
+    badgeColor: '#D97706',
+    targetText: '15 pts en ¡Topo Loco!',
+    isUnlocked: (s) => (s.records['topo-loco']?.bestScore ?? 0) >= 15,
   },
   {
     id: 'duo-party',

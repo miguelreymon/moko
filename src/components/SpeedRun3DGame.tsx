@@ -9,7 +9,11 @@ import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { getThreeRenderConfig } from '../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+} from '../utils/tvPerformance';
 
 interface SpeedRun3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -324,9 +328,20 @@ export function SpeedRun3DGame({
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
 
-    const width = Math.max(container.clientWidth, 320);
-    const height = Math.max(container.clientHeight, 240);
-    renderer.setSize(width, height, false);
+    const rawWidth = Math.max(container.clientWidth, 320);
+    const rawHeight = Math.max(container.clientHeight, 240);
+    const initSized = computeCappedRenderSize(
+      rawWidth,
+      rawHeight,
+      cfg.maxInternalWidth,
+      cfg.maxInternalHeight,
+    );
+    renderer.setSize(initSized.width, initSized.height, false);
+    const scaler = new AdaptiveResolutionScaler(
+      renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -359,7 +374,7 @@ export function SpeedRun3DGame({
       }
     }
 
-    let currentAspect = width / height;
+    let currentAspect = rawWidth / rawHeight;
     const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 52, currentAspect, 0.3, 300);
     camera.position.set(6.5, 4.8, 7.2);
 
@@ -449,7 +464,13 @@ export function SpeedRun3DGame({
       currentAspect = safeW / safeH;
       camera.aspect = currentAspect;
       camera.updateProjectionMatrix();
-      renderer.setSize(safeW, safeH, false);
+      const sized = computeCappedRenderSize(
+        safeW,
+        safeH,
+        cfg.maxInternalWidth,
+        cfg.maxInternalHeight,
+      );
+      renderer.setSize(sized.width, sized.height, false);
     };
 
     let resizeObserver: ResizeObserver | null = null;
@@ -767,6 +788,7 @@ export function SpeedRun3DGame({
 
       const now = performance.now();
       const frameMs = now - prevPerf;
+      scaler.recordFrame(frameMs);
       const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
       const elapsedSec = now / 1000;

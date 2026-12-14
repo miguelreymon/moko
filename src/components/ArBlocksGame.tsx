@@ -366,13 +366,42 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+const cachedSkyGradients = new WeakMap<CanvasRenderingContext2D, CanvasGradient>();
+const cachedVigGradients = new WeakMap<CanvasRenderingContext2D, CanvasGradient>();
+
+function getSkyGradient(ctx: CanvasRenderingContext2D): CanvasGradient {
+  let g = cachedSkyGradients.get(ctx);
+  if (!g) {
+    g = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    g.addColorStop(0, '#0EA5E9');
+    g.addColorStop(0.58, '#7DD3FC');
+    g.addColorStop(1, '#E0F2FE');
+    cachedSkyGradients.set(ctx, g);
+  }
+  return g;
+}
+
+function getVigGradient(ctx: CanvasRenderingContext2D): CanvasGradient {
+  let g = cachedVigGradients.get(ctx);
+  if (!g) {
+    g = ctx.createRadialGradient(
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.5,
+      CANVAS_H * 0.36,
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.5,
+      CANVAS_W * 0.75,
+    );
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0, 34, 128, 0.22)');
+    cachedVigGradients.set(ctx, g);
+  }
+  return g;
+}
+
 function drawMokoCartoonBackdrop(ctx: CanvasRenderingContext2D, now: number) {
-  // Bright Moko Sky gradient (matches JumpContest / SpeedRun / Moko Menu)
-  const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-  sky.addColorStop(0, '#0EA5E9');
-  sky.addColorStop(0.58, '#7DD3FC');
-  sky.addColorStop(1, '#E0F2FE');
-  ctx.fillStyle = sky;
+  // Bright Moko Sky gradient (cached — zero per-frame gradient allocations)
+  ctx.fillStyle = getSkyGradient(ctx);
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
   // Soft sunlit rays from top center
@@ -1134,10 +1163,8 @@ export function ArBlocksGame({
 
       // 1) Render 2D camera / Moko backdrop + skeleton + optional 2D cartoon blocks
       const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d');
+      const ctx = canvas?.getContext('2d', { alpha: false });
       if (canvas && ctx) {
-        ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-
         if (localVideoActive && localVideo) {
           ctx.save();
           ctx.translate(CANVAS_W, 0);
@@ -1150,18 +1177,8 @@ export function ArBlocksGame({
           drawMokoCartoonBackdrop(ctx, now);
         }
 
-        // Gentle vignette for contrast
-        const vig = ctx.createRadialGradient(
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          CANVAS_H * 0.36,
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          CANVAS_W * 0.75,
-        );
-        vig.addColorStop(0, 'rgba(0,0,0,0)');
-        vig.addColorStop(1, 'rgba(0, 34, 128, 0.22)');
-        ctx.fillStyle = vig;
+        // Gentle cached vignette for contrast
+        ctx.fillStyle = getVigGradient(ctx);
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
         // Draw 2D Moko Cartoon Blocks when in 2D mode (or WebGL fallback)

@@ -40,6 +40,7 @@ import {
 } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { applySmartTvOptimizations } from '../utils/tvPerformance';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
@@ -83,6 +84,9 @@ const QueNoTePilleGame = lazy(() =>
 );
 const SuperPorteroGame = lazy(() =>
   import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
+);
+const TopoLocoGame = lazy(() =>
+  import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
 );
 const TorneosHubGame = lazy(() =>
   import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
@@ -171,6 +175,10 @@ export function TvScreenMode({
   const playerCountRef = useRef<1 | 2>(playerCount);
   activeGameRef.current = activeGame;
   playerCountRef.current = playerCount;
+
+  useEffect(() => {
+    applySmartTvOptimizations();
+  }, []);
 
   useEffect(() => {
     soundFx.setMuted(muted);
@@ -643,6 +651,15 @@ export function TvScreenMode({
               />
             ) : activeGame === 'super-goalkeeper' ? (
               <SuperPorteroGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'topo-loco' ? (
+              <TopoLocoGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}

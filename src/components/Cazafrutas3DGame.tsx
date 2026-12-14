@@ -20,7 +20,11 @@ import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { getThreeRenderConfig } from '../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+} from '../utils/tvPerformance';
 
 interface Cazafrutas3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -339,8 +343,19 @@ export function Cazafrutas3DGame({
 
     const initW = Math.max(320, container.clientWidth);
     const initH = Math.max(240, container.clientHeight);
+    const initSized = computeCappedRenderSize(
+      initW,
+      initH,
+      cfg.maxInternalWidth,
+      cfg.maxInternalHeight,
+    );
     renderer.setPixelRatio(cfg.pixelRatio);
-    renderer.setSize(initW, initH);
+    renderer.setSize(initSized.width, initSized.height, false);
+    const scaler = new AdaptiveResolutionScaler(
+      renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     if (cfg.useACES) {
@@ -476,7 +491,13 @@ export function Cazafrutas3DGame({
       camera.aspect = aspect;
       camera.fov = aspect < 1 ? 64 : 50;
       camera.updateProjectionMatrix();
-      renderer.setSize(rw, rh);
+      const sized = computeCappedRenderSize(
+        rw,
+        rh,
+        cfg.maxInternalWidth,
+        cfg.maxInternalHeight,
+      );
+      renderer.setSize(sized.width, sized.height, false);
     };
 
     const resizeObserver =
@@ -515,6 +536,7 @@ export function Cazafrutas3DGame({
 
       const now = performance.now();
       const frameMs = now - prevPerf;
+      scaler.recordFrame(frameMs);
       const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
       const elapsedSec = now / 1000;

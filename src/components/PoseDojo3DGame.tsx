@@ -13,7 +13,11 @@ import type { GameStateSnapshot, MotionAction, TelemetryPacket } from '../types/
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { getThreeRenderConfig } from '../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+} from '../utils/tvPerformance';
 
 interface PoseDojo3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -449,17 +453,23 @@ export function PoseDojo3DGame({
       return;
     }
 
-    const gl = renderer.getContext();
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const glVendor = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-    const isSoftwareGl = /swiftshader|llvmpipe|software/i.test(glVendor);
+    const isSoftwareGl = cfg.isSoftwareGl;
 
     renderer.setPixelRatio(cfg.pixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    if (cfg.useACES) {
+      renderer.toneMappingExposure = 1.08;
+    }
     renderer.shadowMap.enabled = cfg.shadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (cfg.shadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    const scaler = new AdaptiveResolutionScaler(
+      renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -483,10 +493,14 @@ export function PoseDojo3DGame({
     camera.lookAt(0, 1.55, -1.2);
 
     // Sunny Dojo Lighting
-    const hemiLight = new THREE.HemisphereLight(0xbae6fd, 0xd97706, 0.95);
+    const hemiLight = new THREE.HemisphereLight(
+      0xbae6fd,
+      0xd97706,
+      cfg.useEnvMap ? 0.95 : 1.32,
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff7ed, 2.05);
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, cfg.useEnvMap ? 2.05 : 2.3);
     sunLight.position.set(7.5, 13.5, 9.5);
     if (cfg.shadows) {
       sunLight.castShadow = true;
@@ -532,7 +546,13 @@ export function PoseDojo3DGame({
     const resizeRenderer = () => {
       const w = Math.max(240, container.clientWidth);
       const h = Math.max(180, container.clientHeight);
-      renderer.setSize(w, h, false);
+      const sized = computeCappedRenderSize(
+        w,
+        h,
+        cfg.maxInternalWidth,
+        cfg.maxInternalHeight,
+      );
+      renderer.setSize(sized.width, sized.height, false);
       currentAspect = w / h;
       camera.aspect = currentAspect;
       camera.fov = currentAspect < 1 ? 64 : currentAspect < 1.35 ? 54 : 46;
@@ -567,7 +587,9 @@ export function PoseDojo3DGame({
       if (disposed) return;
 
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - prevPerf) / 1000));
+      const frameMs = now - prevPerf;
+      scaler.recordFrame(frameMs);
+      const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
       const elapsedSec = now / 1000;
 

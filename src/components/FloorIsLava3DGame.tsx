@@ -9,7 +9,11 @@ import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { getThreeRenderConfig } from '../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+} from '../utils/tvPerformance';
 
 interface FloorIsLava3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -294,7 +298,18 @@ export function FloorIsLava3DGame({
     if (cfg.shadows) {
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
-    renderer.setSize(width, height, false);
+    const initSized = computeCappedRenderSize(
+      width,
+      height,
+      cfg.maxInternalWidth,
+      cfg.maxInternalHeight,
+    );
+    renderer.setSize(initSized.width, initSized.height, false);
+    const scaler = new AdaptiveResolutionScaler(
+      renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -357,7 +372,7 @@ export function FloorIsLava3DGame({
     scene.add(sunLight);
 
     // Arena & Same Speed Run 3D Characters
-    const world = buildLavaArenaWorld({ isLowPerf: false });
+    const world = buildLavaArenaWorld({ isLowPerf: cfg.isTv || cfg.isSoftwareGl });
     worldRef.current = world;
     scene.add(world.group);
 
@@ -420,7 +435,13 @@ export function FloorIsLava3DGame({
       camera.aspect = currentAspect;
       camera.position.z = currentAspect < 1 ? 11.2 : 8.6;
       camera.updateProjectionMatrix();
-      renderer.setSize(safeW, safeH, false);
+      const sized = computeCappedRenderSize(
+        safeW,
+        safeH,
+        cfg.maxInternalWidth,
+        cfg.maxInternalHeight,
+      );
+      renderer.setSize(sized.width, sized.height, false);
     };
 
     let resizeObserver: ResizeObserver | null = null;
@@ -701,6 +722,7 @@ export function FloorIsLava3DGame({
     const tick = (now: number) => {
       if (disposed) return;
       const frameMs = now - prevPerf;
+      scaler.recordFrame(frameMs);
       const dt = Math.min(frameMs / 1000, 0.05);
       prevPerf = now;
       const elapsedSec = now / 1000;

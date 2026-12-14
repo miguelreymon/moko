@@ -21,7 +21,7 @@ export function PauseChallengeOverlay({
       <div className="w-full flex justify-center">
         {feedbackBanner && (
           <div
-            className={`animate-pop-in px-6 py-3 rounded-2xl border shadow-2xl backdrop-blur-md text-center ${
+            className={`animate-pop-in px-6 py-3 rounded-2xl border shadow-2xl text-center ${
               feedbackBanner.tone === 'hit'
                 ? 'bg-emerald-500/95 border-emerald-300 text-slate-950'
                 : feedbackBanner.tone === 'resume'
@@ -41,7 +41,7 @@ export function PauseChallengeOverlay({
         )}
 
         {!waitingCue && !feedbackBanner && upcomingCue && (
-          <div className="animate-pop-in bg-slate-950/90 border border-amber-400/60 backdrop-blur-md rounded-2xl px-5 py-3 shadow-2xl flex items-center gap-4 max-w-md w-full">
+          <div className="animate-pop-in bg-slate-950/95 border border-amber-400/70 rounded-2xl px-5 py-3 shadow-2xl flex items-center gap-4 max-w-md w-full">
             <div className="text-4xl leading-none shrink-0" aria-hidden="true">
               {ACTION_META[upcomingCue.cue.action].emoji}
             </div>
@@ -71,7 +71,7 @@ export function PauseChallengeOverlay({
       {/* Center modal when video auto-pauses waiting for movement */}
       {waitingCue && (
         <div className="pointer-events-auto my-auto flex flex-col items-center gap-4">
-          <div className="animate-pulse-ring bg-slate-950/92 border-2 border-amber-400 backdrop-blur-xl rounded-3xl px-7 py-6 sm:px-10 sm:py-8 shadow-2xl text-center max-w-md w-[90vw]">
+          <div className="animate-pulse-ring bg-slate-950/95 border-2 border-amber-400 rounded-3xl px-7 py-6 sm:px-10 sm:py-8 shadow-2xl text-center max-w-md w-[90vw]">
             <div className="text-xs font-semibold text-amber-300 mb-2">
               Vídeo en pausa · ¡Tu turno!
             </div>

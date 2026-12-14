@@ -71,8 +71,10 @@ function readInitialRoute(): {
               ? 'fruit-catcher-3d'
               : g === 'super-goalkeeper'
                 ? 'super-goalkeeper'
-                : g === 'dont-get-caught'
-                  ? 'dont-get-caught'
+                : g === 'topo-loco'
+                  ? 'topo-loco'
+                  : g === 'dont-get-caught'
+                    ? 'dont-get-caught'
                   : g === 'moko-dance'
                     ? 'moko-dance'
                     : g === 'tournaments'
@@ -332,6 +334,17 @@ export default function App() {
               }`}
             >
               10. ¡No Toques los Bloques! (Cámara AR)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('topo-loco')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'topo-loco'
+                  ? 'bg-amber-500 text-slate-950 border-yellow-200 shadow-[0_0_20px_rgba(245,158,11,0.5)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              11. ¡Topo Loco! (Manos 3D)
             </button>
           </div>
         </section>

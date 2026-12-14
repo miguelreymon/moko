@@ -658,56 +658,69 @@ export function MokoTvMenu({
           );
         })}
 
-        {/* Discreet Live Room & Mobile Status Chip (1 click opens Ajustes / QR) */}
-        <button
-          type="button"
-          onClick={() => setModal('settings')}
-          title="Abrir ajustes y código QR del móvil"
-          className="absolute left-[1.6%] bottom-[1.6%] z-10 inline-flex items-center gap-[0.55em] px-[0.95em] py-[0.42em] rounded-full bg-slate-950/75 hover:bg-slate-950/90 text-white border border-white/35 shadow-lg transition-colors cursor-pointer"
-          style={{ fontSize: '1.15em', lineHeight: 1 }}
-        >
-          <span
-            className={`w-[0.65em] h-[0.65em] rounded-full shrink-0 ${
-              presence.mobileConnected ? 'bg-emerald-400' : 'bg-amber-400'
-            }`}
-          />
-          <Smartphone className="w-[1.05em] h-[1.05em] text-sky-300 shrink-0" />
-          <span className="font-mono font-bold tracking-wider">
-            {presence.mobileConnected ? `Móvil listo (${roomCode})` : `Sala ${roomCode}`}
-          </span>
-          <span className="opacity-75 font-semibold">· {playerCount}P</span>
-        </button>
+        {/* Bottom Quick-Action Bar: Room Chip + Extra 3D/AR Game Badges */}
+        <div className="absolute left-[1.6%] right-[19%] bottom-[1.6%] z-10 flex flex-wrap items-center gap-[0.8em]">
+          <button
+            type="button"
+            onClick={() => setModal('settings')}
+            title="Abrir ajustes y código QR del móvil"
+            className="inline-flex items-center gap-[0.55em] px-[0.95em] py-[0.42em] rounded-full bg-slate-950/75 hover:bg-slate-950/90 text-white border border-white/35 shadow-lg transition-colors cursor-pointer"
+            style={{ fontSize: '1.1em', lineHeight: 1 }}
+          >
+            <span
+              className={`w-[0.65em] h-[0.65em] rounded-full shrink-0 ${
+                presence.mobileConnected ? 'bg-emerald-400' : 'bg-amber-400'
+              }`}
+            />
+            <Smartphone className="w-[1.05em] h-[1.05em] text-sky-300 shrink-0" />
+            <span className="font-mono font-bold tracking-wider">
+              {presence.mobileConnected ? `Móvil listo (${roomCode})` : `Sala ${roomCode}`}
+            </span>
+            <span className="opacity-75 font-semibold">· {playerCount}P</span>
+          </button>
 
-        {/* Quick 1-click launch badge for the new Dojo Pose 3D game */}
-        <button
-          type="button"
-          onClick={() => {
-            soundFx.playHit();
-            onLaunchGame('pose-dojo-3d');
-          }}
-          className="absolute left-[22%] bottom-[1.6%] z-10 inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white border-[0.16em] border-[#FACC15] shadow-[0_0.25em_0_#002280] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
-          style={{ fontSize: '1.14em', lineHeight: 1 }}
-        >
-          <span aria-hidden="true">🥋</span>
-          <span>¡Imita las Poses!</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playHit();
+              onLaunchGame('topo-loco');
+            }}
+            className="inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#F59E0B] to-[#D97706] hover:brightness-110 text-white border-[0.16em] border-[#FEF08A] shadow-[0_0.25em_0_#78350F] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
+            style={{ fontSize: '1.1em', lineHeight: 1 }}
+          >
+            <span aria-hidden="true">🔨</span>
+            <span>¡Topo Loco!</span>
+            <span className="px-[0.45em] py-[0.12em] rounded-full bg-[#FEF08A] text-[#78350F] text-[0.72em] font-extrabold">
+              NUEVO
+            </span>
+          </button>
 
-        {/* Quick 1-click launch badge for the new AR Camera Blocks game */}
-        <button
-          type="button"
-          onClick={() => {
-            soundFx.playHit();
-            onLaunchGame('ar-blocks');
-          }}
-          className="absolute left-[43.5%] bottom-[1.6%] z-10 inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#FF453A] to-[#C81E1E] hover:brightness-110 text-white border-[0.16em] border-[#FFFFFF] shadow-[0_0.25em_0_#7F1D1D] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
-          style={{ fontSize: '1.14em', lineHeight: 1 }}
-        >
-          <span aria-hidden="true">🧱</span>
-          <span>¡No Toques los Bloques!</span>
-          <span className="px-[0.45em] py-[0.12em] rounded-full bg-[#FACC15] text-[#0F172A] text-[0.72em] font-extrabold">
-            NUEVO
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playHit();
+              onLaunchGame('pose-dojo-3d');
+            }}
+            className="inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white border-[0.16em] border-[#FACC15] shadow-[0_0.25em_0_#002280] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
+            style={{ fontSize: '1.1em', lineHeight: 1 }}
+          >
+            <span aria-hidden="true">🥋</span>
+            <span>¡Imita las Poses!</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playHit();
+              onLaunchGame('ar-blocks');
+            }}
+            className="inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#FF453A] to-[#C81E1E] hover:brightness-110 text-white border-[0.16em] border-[#FFFFFF] shadow-[0_0.25em_0_#7F1D1D] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
+            style={{ fontSize: '1.1em', lineHeight: 1 }}
+          >
+            <span aria-hidden="true">🧱</span>
+            <span>¡No Toques los Bloques!</span>
+          </button>
+        </div>
       </div>
 
       {/* AJUSTES MODAL (Código para el móvil + QR + Calibración + 1P/2P + Sonido + Más) */}

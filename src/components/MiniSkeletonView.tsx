@@ -96,90 +96,124 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
       ctxRef.current = canvas.getContext('2d');
     }
 
-    const renderTelemetry = (pkt: TelemetryPacket | null) => {
-      const activePrimary =
-        pkt && pkt.primaryAction !== 'IDLE'
-          ? pkt.primaryAction
-          : pkt?.p2 && pkt.p2.primaryAction !== 'IDLE'
-            ? pkt.p2.primaryAction
-            : null;
-      const actionMeta = activePrimary ? ACTION_META[activePrimary] : null;
-      const isAnyCalibrated = Boolean(pkt?.calibrated || pkt?.p2?.calibrated);
-      const progressPct = Math.round(
-        Math.max(pkt?.calibrationProgress ?? 0, pkt?.p2?.calibrationProgress ?? 0) * 100,
-      );
+    let pendingPkt: TelemetryPacket | null =
+      telemetry ?? liveTelemetryBus.getLatest(1);
+    let pendingPreview: string | null =
+      previewFrame ?? liveTelemetryBus.getLatestPreviewFrame();
+    let dirtyTelemetry = true;
+    let dirtyPreview = true;
+    let rafId = 0;
+    let lastAppliedPreview = '';
 
-      const statusText = !connectedRef.current
-        ? `Sin ${labelRef.current.toLowerCase()}`
-        : !isAnyCalibrated
-          ? `Calibrando ${progressPct}%`
-          : 'En directo ✅';
-      const actionText = actionMeta ? `${actionMeta.emoji} ${actionMeta.shortLabel}` : 'Listo';
+    const flushDraw = () => {
+      rafId = 0;
 
-      if (statusSpanRef.current && statusText !== lastStatusTextRef.current) {
-        lastStatusTextRef.current = statusText;
-        statusSpanRef.current.textContent = statusText;
+      if (dirtyTelemetry) {
+        dirtyTelemetry = false;
+        const pkt = pendingPkt;
+        const activePrimary =
+          pkt && pkt.primaryAction !== 'IDLE'
+            ? pkt.primaryAction
+            : pkt?.p2 && pkt.p2.primaryAction !== 'IDLE'
+              ? pkt.p2.primaryAction
+              : null;
+        const actionMeta = activePrimary ? ACTION_META[activePrimary] : null;
+        const isAnyCalibrated = Boolean(pkt?.calibrated || pkt?.p2?.calibrated);
+        const progressPct = Math.round(
+          Math.max(pkt?.calibrationProgress ?? 0, pkt?.p2?.calibrationProgress ?? 0) * 100,
+        );
+
+        const statusText = !connectedRef.current
+          ? `Sin ${labelRef.current.toLowerCase()}`
+          : !isAnyCalibrated
+            ? `Calibrando ${progressPct}%`
+            : 'En directo ✅';
+        const actionText = actionMeta ? `${actionMeta.emoji} ${actionMeta.shortLabel}` : 'Listo';
+
+        if (statusSpanRef.current && statusText !== lastStatusTextRef.current) {
+          lastStatusTextRef.current = statusText;
+          statusSpanRef.current.textContent = statusText;
+        }
+        if (actionSpanRef.current && actionText !== lastActionTextRef.current) {
+          lastActionTextRef.current = actionText;
+          actionSpanRef.current.textContent = actionText;
+        }
+
+        const c = canvasRef.current;
+        const ctx = ctxRef.current;
+        if (c && ctx) {
+          const w = c.width;
+          const h = c.height;
+          ctx.clearRect(0, 0, w, h);
+
+          if (connectedRef.current && pkt) {
+            if (pkt.p2) {
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(w * 0.5, 4);
+              ctx.lineTo(w * 0.5, h - 4);
+              ctx.stroke();
+            }
+
+            const p1Color =
+              pkt.primaryAction === 'IDLE'
+                ? '#38bdf8'
+                : ACTION_META[pkt.primaryAction].accentHex;
+            drawCompactSkeleton(ctx, w, h, pkt.skeleton, p1Color, '#fbbf24');
+
+            if (pkt.p2?.skeleton) {
+              const p2Color = pkt.p2.primaryAction === 'JUMP' ? '#fbbf24' : '#fb7185';
+              drawCompactSkeleton(ctx, w, h, pkt.p2.skeleton, p2Color, '#fda4af');
+            }
+          }
+        }
       }
-      if (actionSpanRef.current && actionText !== lastActionTextRef.current) {
-        lastActionTextRef.current = actionText;
-        actionSpanRef.current.textContent = actionText;
-      }
 
-      const c = canvasRef.current;
-      const ctx = ctxRef.current;
-      if (!c || !ctx) return;
-
-      const w = c.width;
-      const h = c.height;
-      ctx.clearRect(0, 0, w, h);
-
-      if (!connectedRef.current || !pkt) return;
-
-      if (pkt.p2) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(w * 0.5, 4);
-        ctx.lineTo(w * 0.5, h - 4);
-        ctx.stroke();
-      }
-
-      const p1Color =
-        pkt.primaryAction === 'IDLE'
-          ? '#38bdf8'
-          : ACTION_META[pkt.primaryAction].accentHex;
-      drawCompactSkeleton(ctx, w, h, pkt.skeleton, p1Color, '#fbbf24');
-
-      if (pkt.p2?.skeleton) {
-        const p2Color = pkt.p2.primaryAction === 'JUMP' ? '#fbbf24' : '#fb7185';
-        drawCompactSkeleton(ctx, w, h, pkt.p2.skeleton, p2Color, '#fda4af');
+      if (dirtyPreview) {
+        dirtyPreview = false;
+        const img = imgRef.current;
+        if (img) {
+          if (connectedRef.current && pendingPreview) {
+            if (pendingPreview !== lastAppliedPreview) {
+              lastAppliedPreview = pendingPreview;
+              img.src = pendingPreview;
+            }
+            img.style.display = 'block';
+          } else {
+            if (lastAppliedPreview !== '') {
+              lastAppliedPreview = '';
+              img.removeAttribute('src');
+            }
+            img.style.display = 'none';
+          }
+        }
       }
     };
 
-    const renderPreview = (url: string | null) => {
-      const img = imgRef.current;
-      if (!img) return;
-      if (connectedRef.current && url) {
-        img.src = url;
-        img.style.display = 'block';
-      } else {
-        img.style.display = 'none';
+    const scheduleDraw = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flushDraw);
       }
     };
 
-    renderTelemetry(telemetry ?? liveTelemetryBus.getLatest(1));
-    renderPreview(previewFrame ?? liveTelemetryBus.getLatestPreviewFrame());
+    scheduleDraw();
 
     const unsubTel = liveTelemetryBus.subscribeTelemetry((pkt) => {
       if (pkt.playerSlot !== 2) {
-        renderTelemetry(pkt);
+        pendingPkt = pkt;
+        dirtyTelemetry = true;
+        scheduleDraw();
       }
     });
     const unsubPrev = liveTelemetryBus.subscribePreviewFrame((url) => {
-      renderPreview(url);
+      pendingPreview = url;
+      dirtyPreview = true;
+      scheduleDraw();
     });
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       unsubTel();
       unsubPrev();
     };

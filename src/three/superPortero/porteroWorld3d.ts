@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { getThreeRenderConfig } from '../../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+  type ThreeRenderConfig,
+} from '../../utils/tvPerformance';
 
 const _tmpDir = new THREE.Vector3();
 const _tmpTarget = new THREE.Vector3();
@@ -422,7 +427,9 @@ export class PorteroWorld3D {
   private camera: THREE.PerspectiveCamera;
   private pmremGen: THREE.PMREMGenerator | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
-  private isSoftwareGl: boolean;
+  private renderCfg: ThreeRenderConfig;
+  private scaler: AdaptiveResolutionScaler;
+  private shadowsEnabled: boolean;
 
   private grassTex: THREE.CanvasTexture;
   private adMokoTex: THREE.CanvasTexture;
@@ -474,18 +481,28 @@ export class PorteroWorld3D {
   ) {
     this.container = container;
     const cfg = getThreeRenderConfig();
-    this.isSoftwareGl = cfg.isSoftwareGl;
+    this.renderCfg = cfg;
+    this.shadowsEnabled = cfg.shadows;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !cfg.isSoftwareGl,
+      antialias: cfg.antialias,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(cfg.isSoftwareGl ? 1 : cfg.pixelRatio);
-    this.renderer.shadowMap.enabled = !cfg.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (cfg.useACES) {
+      this.renderer.toneMappingExposure = 1.08;
+    }
+    this.renderer.setPixelRatio(cfg.pixelRatio);
+    this.renderer.shadowMap.enabled = cfg.shadows;
+    if (cfg.shadows) {
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    this.scaler = new AdaptiveResolutionScaler(
+      this.renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
@@ -521,7 +538,8 @@ export class PorteroWorld3D {
     }
 
     // Procedural Textures
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso =
+      cfg.isTv || cfg.isSoftwareGl ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.grassTex = makeGrassPitchTexture();
     this.grassTex.anisotropy = maxAniso;
     this.adMokoTex = makeMokoAdBoardTexture('moko');
@@ -585,12 +603,16 @@ export class PorteroWorld3D {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x4d7c0f, 1.2);
+    const hemi = new THREE.HemisphereLight(
+      0xe0f2fe,
+      0x4d7c0f,
+      this.renderCfg.useEnvMap ? 1.2 : 1.5,
+    );
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfffbeb, 1.85);
+    const sun = new THREE.DirectionalLight(0xfffbeb, this.renderCfg.useEnvMap ? 1.85 : 2.1);
     sun.position.set(10, 22, 12);
-    if (!this.isSoftwareGl) {
+    if (this.shadowsEnabled) {
       sun.castShadow = true;
       sun.shadow.mapSize.set(1024, 1024);
       sun.shadow.camera.left = -14;
@@ -629,7 +651,7 @@ export class PorteroWorld3D {
       }),
     );
     const pitch = new THREE.Mesh(pitchGeo, pitchMat);
-    pitch.receiveShadow = !this.isSoftwareGl;
+    pitch.receiveShadow = this.shadowsEnabled;
     this.scene.add(pitch);
 
     // 2. Crisp White Pitch Markings (Goal line, 6-yard box, penalty box, penalty spot)
@@ -1046,7 +1068,7 @@ export class PorteroWorld3D {
       this.ballGeo,
       ball.isGolden ? this.goldBallMat : this.ballMat,
     );
-    sphere.castShadow = !this.isSoftwareGl;
+    sphere.castShadow = this.shadowsEnabled;
     group.add(sphere);
 
     const trailMat = new THREE.MeshBasicMaterial({
@@ -1070,11 +1092,17 @@ export class PorteroWorld3D {
 
   public resize(): void {
     if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const rawW = Math.max(1, this.container.clientWidth);
+    const rawH = Math.max(1, this.container.clientHeight);
+    const { width, height } = computeCappedRenderSize(
+      rawW,
+      rawH,
+      this.renderCfg.maxInternalWidth,
+      this.renderCfg.maxInternalHeight,
+    );
+    this.camera.aspect = rawW / rawH;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
+    this.renderer.setSize(width, height, false);
   }
 
   public render(params: {
@@ -1086,6 +1114,7 @@ export class PorteroWorld3D {
   }): void {
     if (this.disposed) return;
     const { balls, leftGlove, rightGlove, nowMs, dtSec } = params;
+    this.scaler.recordFrame(dtSec * 1000);
 
     // 1. Update Moko crowd cheering bounce, gentle sway, and waving hands (zero allocations)
     if (

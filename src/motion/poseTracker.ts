@@ -126,6 +126,7 @@ export interface PoseSessionController {
   stop: () => void;
   recalibrate: () => void;
   setHighQualityPreview: (enabled: boolean) => void;
+  setPreviewEnabled: (enabled: boolean) => void;
 }
 
 export async function startPoseTrackingSession(options: {
@@ -134,6 +135,8 @@ export async function startPoseTrackingSession(options: {
   maxPoses?: 1 | 2;
   playerSlot?: 1 | 2;
   highQualityPreview?: boolean;
+  enablePreviewFrames?: boolean;
+  minSendIntervalMs?: number;
   onTelemetry: (packet: TelemetryPacket) => void;
   onPreviewFrame?: (dataUrl: string) => void;
   onFps?: (fps: number) => void;
@@ -146,6 +149,8 @@ export async function startPoseTrackingSession(options: {
     maxPoses = 1,
     playerSlot = 1,
     highQualityPreview = false,
+    enablePreviewFrames = true,
+    minSendIntervalMs = 28,
     onTelemetry,
     onPreviewFrame,
     onFps,
@@ -157,6 +162,7 @@ export async function startPoseTrackingSession(options: {
   let rafId: number | null = null;
   let stopped = false;
   let hqPreview = highQualityPreview;
+  let previewEnabled = enablePreviewFrames;
 
   const detectorP1 = new FullBodyMotionDetector();
   const detectorP2 = new FullBodyMotionDetector();
@@ -169,16 +175,21 @@ export async function startPoseTrackingSession(options: {
     stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'user',
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        frameRate: { ideal: 30, max: 30 },
+        width: { ideal: maxPoses === 1 ? 480 : 640, max: 640 },
+        height: { ideal: maxPoses === 1 ? 360 : 480, max: 480 },
+        frameRate: { ideal: 24, max: 30 },
       },
       audio: false,
     });
 
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
-      return { stop: () => {}, recalibrate: () => {}, setHighQualityPreview: () => {} };
+      return {
+        stop: () => {},
+        recalibrate: () => {},
+        setHighQualityPreview: () => {},
+        setPreviewEnabled: () => {},
+      };
     }
 
     videoEl.srcObject = stream;
@@ -189,16 +200,24 @@ export async function startPoseTrackingSession(options: {
     const landmarker = await getPoseLandmarker(maxPoses);
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
-      return { stop: () => {}, recalibrate: () => {}, setHighQualityPreview: () => {} };
+      return {
+        stop: () => {},
+        recalibrate: () => {},
+        setHighQualityPreview: () => {},
+        setPreviewEnabled: () => {},
+      };
     }
 
     onReady?.();
 
     let lastVideoTime = -1;
     let lastSendMs = 0;
+    let lastTelemetryEmitMs = 0;
     let lastPreviewMs = 0;
     let frameCount = 0;
     let fpsWindowStart = performance.now();
+    let prevEmitSig = '';
+    let prevSkel: Array<{ x: number; y: number }> | undefined;
 
     const previewCanvas = document.createElement('canvas');
     previewCanvas.width = 128;
@@ -214,7 +233,7 @@ export async function startPoseTrackingSession(options: {
         videoEl.readyState >= 2 &&
         videoEl.videoWidth > 0 &&
         videoEl.currentTime !== lastVideoTime &&
-        now - lastSendMs >= 28
+        now - lastSendMs >= minSendIntervalMs
       ) {
         lastVideoTime = videoEl.currentTime;
         lastSendMs = now;
@@ -291,12 +310,48 @@ export async function startPoseTrackingSession(options: {
           }
         }
 
-        onTelemetry(p1Packet);
+        // Skip redundant telemetry packets when user is completely stationary (send >= 5.5Hz heartbeat)
+        const sig = `${p1Packet.calibrated ? 1 : 0}:${p1Packet.primaryAction}:${p1Packet.lane ?? ''}:${p1Packet.jumpSeq}:${p1Packet.p2?.primaryAction ?? ''}:${p1Packet.p2?.jumpSeq ?? ''}:${p1Packet.p2?.calibrated ? 1 : 0}`;
+        let maxSkelDelta = 1;
+        if (p1Packet.skeleton && prevSkel && p1Packet.skeleton.length === prevSkel.length) {
+          maxSkelDelta = 0;
+          for (let i = 0; i < p1Packet.skeleton.length; i++) {
+            const dx = Math.abs(p1Packet.skeleton[i].x - prevSkel[i].x);
+            const dy = Math.abs(p1Packet.skeleton[i].y - prevSkel[i].y);
+            if (dx > maxSkelDelta) maxSkelDelta = dx;
+            if (dy > maxSkelDelta) maxSkelDelta = dy;
+          }
+        }
+        const isStationary =
+          sig === prevEmitSig &&
+          maxSkelDelta < 0.0045 &&
+          p1Packet.calibrated &&
+          p1Packet.primaryAction === 'IDLE' &&
+          (!p1Packet.p2 || p1Packet.p2.primaryAction === 'IDLE');
+
+        if (!isStationary || now - lastTelemetryEmitMs >= 180) {
+          lastTelemetryEmitMs = now;
+          prevEmitSig = sig;
+          if (p1Packet.skeleton) {
+            if (!prevSkel || prevSkel.length !== p1Packet.skeleton.length) {
+              prevSkel = p1Packet.skeleton.map((pt) => ({ x: pt.x, y: pt.y }));
+            } else {
+              for (let i = 0; i < p1Packet.skeleton.length; i++) {
+                prevSkel[i].x = p1Packet.skeleton[i].x;
+                prevSkel[i].y = p1Packet.skeleton[i].y;
+              }
+            }
+          } else {
+            prevSkel = undefined;
+          }
+          onTelemetry(p1Packet);
+        }
 
         // Throttled mirrored camera preview for TV:
-        // Standard PiP: 128x72 @ ~4.5 FPS | AR Camera Game: 480x270 @ ~14 FPS
-        const previewIntervalMs = hqPreview ? 70 : 220;
-        if (onPreviewFrame && previewCtx && now - lastPreviewMs >= previewIntervalMs) {
+        // Disabled during active 3D/2D gameplay (except AR camera & calibration) to keep TV/Mobile smooth.
+        const shouldSendPreview = Boolean(onPreviewFrame && previewCtx && (previewEnabled || hqPreview));
+        const previewIntervalMs = hqPreview ? 70 : 250;
+        if (shouldSendPreview && now - lastPreviewMs >= previewIntervalMs) {
           lastPreviewMs = now;
           const targetW = hqPreview ? 480 : 128;
           const targetH = hqPreview ? 270 : 72;
@@ -304,12 +359,12 @@ export async function startPoseTrackingSession(options: {
             previewCanvas.width = targetW;
             previewCanvas.height = targetH;
           }
-          previewCtx.save();
-          previewCtx.translate(previewCanvas.width, 0);
-          previewCtx.scale(-1, 1);
-          previewCtx.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height);
-          previewCtx.restore();
-          onPreviewFrame(previewCanvas.toDataURL('image/jpeg', hqPreview ? 0.56 : 0.34));
+          previewCtx!.save();
+          previewCtx!.translate(previewCanvas.width, 0);
+          previewCtx!.scale(-1, 1);
+          previewCtx!.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height);
+          previewCtx!.restore();
+          onPreviewFrame!(previewCanvas.toDataURL('image/jpeg', hqPreview ? 0.54 : 0.32));
         }
 
         frameCount++;
@@ -349,6 +404,9 @@ export async function startPoseTrackingSession(options: {
     },
     setHighQualityPreview: (enabled: boolean) => {
       hqPreview = enabled;
+    },
+    setPreviewEnabled: (enabled: boolean) => {
+      previewEnabled = enabled;
     },
   };
 }

@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MiniSkeletonPoint } from '../../types/game';
-import { getThreeRenderConfig } from '../../utils/tvPerformance';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+  type ThreeRenderConfig,
+} from '../../utils/tvPerformance';
 
 export interface DanceRig {
   root: THREE.Group;
@@ -125,7 +130,9 @@ export class MokoDanceWorld3D {
   private camera: THREE.PerspectiveCamera;
   private pmremGen: THREE.PMREMGenerator | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
-  private isSoftwareGl: boolean;
+  private renderCfg: ThreeRenderConfig;
+  private scaler: AdaptiveResolutionScaler;
+  private shadowsEnabled: boolean;
 
   private trackedGeos: THREE.BufferGeometry[] = [];
   private trackedMats: THREE.Material[] = [];
@@ -155,18 +162,28 @@ export class MokoDanceWorld3D {
     this.container = container;
     this.playerCount = playerCount;
     const cfg = getThreeRenderConfig();
-    this.isSoftwareGl = cfg.isSoftwareGl;
+    this.renderCfg = cfg;
+    this.shadowsEnabled = cfg.shadows;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !cfg.isSoftwareGl,
+      antialias: cfg.antialias,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setPixelRatio(cfg.isSoftwareGl ? 1 : cfg.pixelRatio);
-    this.renderer.shadowMap.enabled = !cfg.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (cfg.useACES) {
+      this.renderer.toneMappingExposure = 1.1;
+    }
+    this.renderer.setPixelRatio(cfg.pixelRatio);
+    this.renderer.shadowMap.enabled = cfg.shadows;
+    if (cfg.shadows) {
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    this.scaler = new AdaptiveResolutionScaler(
+      this.renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
@@ -248,12 +265,19 @@ export class MokoDanceWorld3D {
   }
 
   private setupLights(): void {
-    this.hemiLight = new THREE.HemisphereLight(0xe0e7ff, 0x312e81, 1.15);
+    this.hemiLight = new THREE.HemisphereLight(
+      0xe0e7ff,
+      0x312e81,
+      this.renderCfg.useEnvMap ? 1.15 : 1.48,
+    );
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.75);
+    this.keyLight = new THREE.DirectionalLight(
+      0xffffff,
+      this.renderCfg.useEnvMap ? 1.75 : 2.05,
+    );
     this.keyLight.position.set(3.5, 8.5, 6);
-    if (!this.isSoftwareGl) {
+    if (this.shadowsEnabled) {
       this.keyLight.castShadow = true;
       this.keyLight.shadow.mapSize.set(1024, 1024);
       this.keyLight.shadow.camera.left = -5;
@@ -291,7 +315,7 @@ export class MokoDanceWorld3D {
     );
     const stageBase = new THREE.Mesh(stageBaseGeo, stageBaseMat);
     stageBase.position.y = -0.12;
-    stageBase.receiveShadow = !this.isSoftwareGl;
+    stageBase.receiveShadow = this.shadowsEnabled;
     this.scene.add(stageBase);
 
     const ringGeo = this.trackGeo(new THREE.TorusGeometry(4.45, 0.08, 12, 48));
@@ -328,7 +352,7 @@ export class MokoDanceWorld3D {
         );
         const tile = new THREE.Mesh(tileGeo, mat);
         tile.position.set(x, 0.005, z);
-        tile.receiveShadow = !this.isSoftwareGl;
+        tile.receiveShadow = this.shadowsEnabled;
         this.scene.add(tile);
         this.floorTiles.push({ mesh: tile, mat, baseColorHex, row: r, col: c });
       }
@@ -478,7 +502,7 @@ export class MokoDanceWorld3D {
     // Shorts / Pelvis
     const pelvisGeo = this.trackGeo(new THREE.CylinderGeometry(0.35, 0.38, 0.28, 16));
     const pelvis = new THREE.Mesh(pelvisGeo, shortsMat);
-    pelvis.castShadow = !this.isSoftwareGl;
+    pelvis.castShadow = this.shadowsEnabled;
     hips.add(pelvis);
 
     // Belt
@@ -496,7 +520,7 @@ export class MokoDanceWorld3D {
     const chestGeo = this.trackGeo(new THREE.CylinderGeometry(0.38, 0.33, 0.56, 16));
     const chest = new THREE.Mesh(chestGeo, skinMat);
     chest.position.y = 0.28;
-    chest.castShadow = !this.isSoftwareGl;
+    chest.castShadow = this.shadowsEnabled;
     torso.add(chest);
 
     // Star / Crown emblem on chest
@@ -515,7 +539,7 @@ export class MokoDanceWorld3D {
       const headCoreGeo = this.trackGeo(new THREE.SphereGeometry(0.49, 22, 18));
       headCoreGeo.scale(1.04, 0.98, 0.94);
       const headCore = new THREE.Mesh(headCoreGeo, skinMat);
-      headCore.castShadow = !this.isSoftwareGl;
+      headCore.castShadow = this.shadowsEnabled;
       head.add(headCore);
 
       const spikeGeo = this.trackGeo(new THREE.ConeGeometry(0.19, 0.42, 10));
@@ -532,13 +556,13 @@ export class MokoDanceWorld3D {
         const sp = new THREE.Mesh(spikeGeo, skinMat);
         sp.position.set(sx, sy, sz);
         sp.rotation.z = rotZ;
-        sp.castShadow = !this.isSoftwareGl;
+        sp.castShadow = this.shadowsEnabled;
         head.add(sp);
       }
     } else {
       const headCoreGeo = this.trackGeo(new THREE.SphereGeometry(0.48, 22, 18));
       const headCore = new THREE.Mesh(headCoreGeo, skinMat);
-      headCore.castShadow = !this.isSoftwareGl;
+      headCore.castShadow = this.shadowsEnabled;
       head.add(headCore);
 
       const puffGeo = this.trackGeo(new THREE.SphereGeometry(0.24, 14, 12));
@@ -606,7 +630,7 @@ export class MokoDanceWorld3D {
 
       const upper = new THREE.Mesh(upperArmGeo, skinMat);
       upper.position.y = -0.18;
-      upper.castShadow = !this.isSoftwareGl;
+      upper.castShadow = this.shadowsEnabled;
       shoulder.add(upper);
 
       const elbow = new THREE.Group();
@@ -615,7 +639,7 @@ export class MokoDanceWorld3D {
 
       const fore = new THREE.Mesh(forearmGeo, skinMat);
       fore.position.y = -0.17;
-      fore.castShadow = !this.isSoftwareGl;
+      fore.castShadow = this.shadowsEnabled;
       elbow.add(fore);
 
       const cuff = new THREE.Mesh(cuffGeo, accentMat);
@@ -624,7 +648,7 @@ export class MokoDanceWorld3D {
 
       const glove = new THREE.Mesh(gloveGeo, whiteMat);
       glove.position.y = -0.41;
-      glove.castShadow = !this.isSoftwareGl;
+      glove.castShadow = this.shadowsEnabled;
       elbow.add(glove);
 
       return { shoulder, elbow };
@@ -646,7 +670,7 @@ export class MokoDanceWorld3D {
 
       const thigh = new THREE.Mesh(thighGeo, skinMat);
       thigh.position.y = -0.2;
-      thigh.castShadow = !this.isSoftwareGl;
+      thigh.castShadow = this.shadowsEnabled;
       hip.add(thigh);
 
       const knee = new THREE.Group();
@@ -655,12 +679,12 @@ export class MokoDanceWorld3D {
 
       const shin = new THREE.Mesh(shinGeo, skinMat);
       shin.position.y = -0.19;
-      shin.castShadow = !this.isSoftwareGl;
+      shin.castShadow = this.shadowsEnabled;
       knee.add(shin);
 
       const shoe = new THREE.Mesh(shoeGeo, accentMat);
       shoe.position.set(0, -0.39, 0.07);
-      shoe.castShadow = !this.isSoftwareGl;
+      shoe.castShadow = this.shadowsEnabled;
       knee.add(shoe);
 
       const sole = new THREE.Mesh(soleGeo, whiteMat);
@@ -951,11 +975,17 @@ export class MokoDanceWorld3D {
 
   public resize(): void {
     if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const rawW = Math.max(1, this.container.clientWidth);
+    const rawH = Math.max(1, this.container.clientHeight);
+    const { width, height } = computeCappedRenderSize(
+      rawW,
+      rawH,
+      this.renderCfg.maxInternalWidth,
+      this.renderCfg.maxInternalHeight,
+    );
+    this.camera.aspect = rawW / rawH;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
+    this.renderer.setSize(width, height, false);
   }
 
   public render(params: {
@@ -969,6 +999,7 @@ export class MokoDanceWorld3D {
   }): void {
     if (this.disposed) return;
     const { p1, p2, beatPulse, freezeIntensity, caughtFlash, nowMs, dtSec } = params;
+    this.scaler.recordFrame(dtSec * 1000);
     const nowSec = nowMs / 1000;
 
     // 1. Update articulated 3D dancers in real time!

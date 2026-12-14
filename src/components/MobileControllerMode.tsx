@@ -51,6 +51,7 @@ export function MobileControllerMode({
   const lastTvPlayerCountRef = useRef<1 | 2 | undefined>(undefined);
   const lastUiPushMsRef = useRef(0);
   const lastUiActionRef = useRef<string>('IDLE');
+  const latestPreviewCfgRef = useRef({ hq: false, enabled: true });
 
   // Connect WebSocket (or P2P WebRTC fallback) once a 4-digit room is confirmed
   useEffect(() => {
@@ -104,6 +105,7 @@ export function MobileControllerMode({
       canvasEl: canvasRef.current,
       maxPoses: camMode === 'dual' ? 2 : 1,
       playerSlot: camMode === 'p2' ? 2 : 1,
+      minSendIntervalMs: 42,
       onReady: () => {
         if (!cancelled) setCameraReady(true);
       },
@@ -148,7 +150,8 @@ export function MobileControllerMode({
         ctrl.stop();
       } else {
         poseCtrlRef.current = ctrl;
-        ctrl.setHighQualityPreview(tvGameState?.game === 'ar-blocks');
+        ctrl.setHighQualityPreview(latestPreviewCfgRef.current.hq);
+        ctrl.setPreviewEnabled(latestPreviewCfgRef.current.enabled);
       }
     });
 
@@ -159,9 +162,18 @@ export function MobileControllerMode({
     };
   }, [joinedRoom, camMode]);
 
+  const calibratedNow = Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated);
+
   useEffect(() => {
-    poseCtrlRef.current?.setHighQualityPreview(tvGameState?.game === 'ar-blocks');
-  }, [tvGameState?.game]);
+    const isAr = tvGameState?.game === 'ar-blocks';
+    const isActivelyPlaying = tvGameState?.status === 'PLAYING';
+    const enabled = isAr || !isActivelyPlaying || !calibratedNow;
+    latestPreviewCfgRef.current = { hq: isAr, enabled };
+    const ctrl = poseCtrlRef.current;
+    if (!ctrl) return;
+    ctrl.setHighQualityPreview(isAr);
+    ctrl.setPreviewEnabled(enabled);
+  }, [tvGameState?.game, tvGameState?.status, calibratedNow]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -427,6 +439,7 @@ export function MobileControllerMode({
               tvGameState.game === 'pose-dojo-3d' ||
               tvGameState.game === 'ar-blocks' ||
               tvGameState.game === 'super-goalkeeper' ||
+              tvGameState.game === 'topo-loco' ||
               tvGameState.game === 'dont-get-caught' ||
               tvGameState.game === 'moko-dance' ||
               tvGameState.game === 'monky-jump' ||
@@ -447,13 +460,15 @@ export function MobileControllerMode({
                         ? `🍎 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
                         : tvGameState.game === 'super-goalkeeper'
                           ? `⚽ 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                          : tvGameState.game === 'dont-get-caught'
-                            ? `🪨 🔴 ${tvGameState.jumps} · 🔵 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                            : tvGameState.game === 'moko-dance'
-                              ? `🎵 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                              : tvGameState.jumpsP2 !== undefined
-                                ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
-                                : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
+                          : tvGameState.game === 'topo-loco'
+                            ? `🔨 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                            : tvGameState.game === 'dont-get-caught'
+                              ? `🪨 🔴 ${tvGameState.jumps} · 🔵 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                              : tvGameState.game === 'moko-dance'
+                                ? `🎵 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                                : tvGameState.jumpsP2 !== undefined
+                                  ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
+                                  : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
               </div>
             )}
         </div>
