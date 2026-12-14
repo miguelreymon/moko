@@ -256,6 +256,51 @@ class SoundEffectsEngine {
     }
   }
 
+  public playFunkGrooveStep(step: number): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+
+    const s = step % 16;
+    // Bouncy funk bassline (C minor / Dorian groove)
+    const bassNotes = [
+      130.81, 0, 155.56, 130.81, 174.61, 0, 196.0, 174.61,
+      130.81, 0, 155.56, 196.0, 233.08, 0, 196.0, 155.56,
+    ];
+    const bass = bassNotes[s];
+    if (bass > 0) {
+      this.playTone(bass, 0.14, 'sawtooth', 0.065, 0);
+    }
+
+    // Bright synth lead melody on upbeat steps
+    const leadNotes = [
+      523.25, 0, 622.25, 0, 783.99, 698.46, 0, 622.25,
+      587.33, 0, 622.25, 783.99, 932.33, 0, 783.99, 622.25,
+    ];
+    const lead = leadNotes[s];
+    if (lead > 0) {
+      this.playTone(lead, 0.12, 'triangle', 0.085, 0);
+    }
+
+    // Punchy kick on 0, 4, 8, 12 + crisp off-beat hi-hat ping
+    if (s % 4 === 0) {
+      const start = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(145, start);
+      osc.frequency.exponentialRampToValueAtTime(48, start + 0.09);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.12);
+    } else if (s % 2 === 1) {
+      this.playTone(1760, 0.03, 'square', 0.025, 0);
+    }
+  }
+
   public playAchievementUnlock(): void {
     this.playTone(523.25, 0.09, 'triangle', 0.15, 0);
     this.playTone(659.25, 0.09, 'triangle', 0.15, 0.08);

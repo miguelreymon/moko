@@ -168,6 +168,14 @@
   animation: moko-shine 1.8s ease-in-out infinite;
 }
 
+button[data-hand-hover="true"]:not(.moko-item) {
+  outline: 3px solid #facc15;
+  outline-offset: 2px;
+  transform: scale(1.04);
+  filter: brightness(1.08);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
 @keyframes moko-breathe {
   0%,
   100% {

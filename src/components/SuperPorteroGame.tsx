@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RotateCcw, Trophy, Users } from 'lucide-react';
+import { Hand, MousePointer, Pause, Play, RotateCcw, Trophy, User, Users } from 'lucide-react';
 import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
-import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
-import { recordMokoGameResult } from '../utils/mokoProgress';
+import {
+  PorteroWorld3D,
+  type BallVisualState,
+  type GloveTargetState,
+} from '../three/superPortero/porteroWorld3d';
+import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
+import { registerMemoryCleanup } from '../utils/memoryCleanup';
+import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { getPerformanceTier } from '../utils/tvPerformance';
 
 interface SuperPorteroGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -16,50 +21,160 @@ interface SuperPorteroGameProps {
   fullscreenLayout?: boolean;
 }
 
-type Phase = 'READY' | 'PLAYING' | 'FINISHED';
+type Phase = 'READY' | 'PLAYING' | 'PAUSED' | 'FINISHED';
 
-interface IncomingBall {
-  id: number;
-  targetLane: 0 | 1 | 2;
-  isHigh: boolean;
-  isGolden: boolean;
-  progress: number; // 0 (penalty spot) -> 1 (goal line)
-  speed: number;
-  curve: number;
+interface ActiveBall extends BallVisualState {
   resolved: boolean;
-}
-
-interface KeeperState {
-  id: 1 | 2;
-  isCpu: boolean;
-  lane: 0 | 1 | 2;
-  x: number;
-  jumpOffset: number;
-  vy: number;
-  saves: number;
-  conceded: number;
-  diveTimer: number;
-  lastJumpSeq: number | null;
-  lastLane: LanePosition;
-  cpuTimer: number;
-}
-
-interface GoalPopup {
-  id: number;
-  x: number;
-  y: number;
-  text: string;
-  color: string;
-  life: number;
+  fadeTimer: number;
 }
 
 const ROUND_SEC = 45;
-const LANE_RATIOS = [0.27, 0.5, 0.73];
+const MAX_LIVES = 3;
+const GLOVE_PLANE_Z = 2.6;
+const GOAL_PASS_Z = 3.75;
+const BALL_START_Z = -13.5;
 
-function laneToIdx(lane: LanePosition): 0 | 1 | 2 {
-  if (lane === 'MOVE_LEFT') return 0;
-  if (lane === 'MOVE_RIGHT') return 2;
-  return 1;
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function extractHandsFromSkeleton(
+  pts: MiniSkeletonPoint[] | undefined,
+): {
+  left: { x: number; y: number } | null;
+  right: { x: number; y: number } | null;
+} {
+  if (!pts || pts.length < 7) return { left: null, right: null };
+
+  // Prefer wrists [5, 6]; fallback to elbows [3, 4] if wrists are temporarily occluded
+  const lw = pts[5]?.v >= 0.18 ? pts[5] : pts[3]?.v >= 0.25 ? pts[3] : null;
+  const rw = pts[6]?.v >= 0.18 ? pts[6] : pts[4]?.v >= 0.25 ? pts[4] : null;
+
+  // Center around shoulders if visible so standing slightly left/right still feels natural
+  const ls = pts[1];
+  const rs = pts[2];
+  const shCenterX =
+    ls?.v >= 0.22 && rs?.v >= 0.22 ? (ls.x + rs.x) * 0.5 : 0.5;
+  const shCenterY =
+    ls?.v >= 0.22 && rs?.v >= 0.22 ? (ls.y + rs.y) * 0.5 : 0.45;
+
+  const mapPoint = (p: MiniSkeletonPoint) => {
+    // Map normalized screen coordinates (0..1) into goal mouth world coordinates
+    const relX = (p.x - shCenterX) * 1.38 + (shCenterX - 0.5) * 0.85;
+    const worldX = clamp(relX * 7.8, -3.15, 3.15);
+    const relY = shCenterY - p.y;
+    const worldY = clamp(1.52 + relY * 4.4, 0.45, 3.05);
+    return { x: worldX, y: worldY };
+  };
+
+  return {
+    left: lw ? mapPoint(lw) : null,
+    right: rw ? mapPoint(rw) : null,
+  };
+}
+
+function SuperPorteroLogoSvg() {
+  return (
+    <svg
+      viewBox="0 0 380 112"
+      className="w-44 sm:w-64 md:w-72 h-auto drop-shadow-[0_4px_0_rgba(0,34,128,0.65)]"
+      role="img"
+      aria-label="Súper Portero"
+    >
+      <defs>
+        <linearGradient id="spGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FEF08A" />
+          <stop offset="55%" stopColor="#FACC15" />
+          <stop offset="100%" stopColor="#EA580C" />
+        </linearGradient>
+      </defs>
+
+      {/* Golden speed streaks behind soccer ball */}
+      <g fill="#FACC15" stroke="#0033AA" strokeWidth="2.5" strokeLinejoin="round">
+        <path d="M18,54 L66,30 L72,39 L24,61 Z" />
+        <path d="M8,74 L68,54 L71,64 L13,82 Z" />
+        <path d="M26,95 L74,78 L78,86 L34,102 Z" />
+      </g>
+
+      {/* Flying Soccer Ball */}
+      <g transform="translate(88, 42)">
+        <circle cx="0" cy="0" r="26" fill="#FFFFFF" stroke="#0033AA" strokeWidth="5" />
+        <polygon points="0,-10 10,-3 6,9 -6,9 -10,-3" fill="#0F172A" />
+        <polygon points="-22,-6 -13,-18 -14,-6" fill="#0F172A" />
+        <polygon points="22,-6 13,-18 14,-6" fill="#0F172A" />
+        <polygon points="-14,20 -18,9 -8,14" fill="#0F172A" />
+        <polygon points="14,20 18,9 8,14" fill="#0F172A" />
+      </g>
+
+      {/* SÚPER */}
+      <text
+        x="232"
+        y="42"
+        textAnchor="middle"
+        fontFamily="Fredoka, Outfit, system-ui, sans-serif"
+        fontWeight="900"
+        fontSize="36"
+        letterSpacing="1"
+        fill="#FFFFFF"
+        stroke="#0033AA"
+        strokeWidth="9"
+        strokeLinejoin="round"
+        style={{ paintOrder: 'stroke fill' }}
+      >
+        SÚPER
+      </text>
+
+      {/* PORTERO */}
+      <text
+        x="218"
+        y="88"
+        textAnchor="middle"
+        fontFamily="Fredoka, Outfit, system-ui, sans-serif"
+        fontWeight="900"
+        fontSize="44"
+        letterSpacing="1"
+        fill="url(#spGold)"
+        stroke="#0033AA"
+        strokeWidth="10"
+        strokeLinejoin="round"
+        style={{ paintOrder: 'stroke fill' }}
+      >
+        PORTERO
+      </text>
+    </svg>
+  );
+}
+
+function SoccerBallIcon({ lost }: { lost: boolean }) {
+  return (
+    <div
+      className={`relative w-8 h-8 sm:w-10 sm:h-10 rounded-full transition-all duration-200 flex items-center justify-center ${
+        lost ? 'opacity-25 scale-90 grayscale' : 'opacity-100 scale-100'
+      }`}
+    >
+      <svg viewBox="0 0 40 40" className="w-full h-full drop-shadow-sm" aria-hidden="true">
+        <circle cx="20" cy="20" r="17" fill="#FFFFFF" stroke="#0033AA" strokeWidth="2.5" />
+        <polygon points="20,11 28,17 25,26 15,26 12,17" fill="#0F172A" />
+        <polygon points="20,3 25,7 15,7" fill="#0F172A" />
+        <polygon points="5,14 9,10 10,18" fill="#0F172A" />
+        <polygon points="35,14 31,10 30,18" fill="#0F172A" />
+        <polygon points="9,32 14,28 16,35" fill="#0F172A" />
+        <polygon points="31,32 26,28 24,35" fill="#0F172A" />
+      </svg>
+      {lost && (
+        <span className="absolute inset-0 flex items-center justify-center text-red-600 font-cartoon text-xl font-extrabold">
+          ✕
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function SuperPorteroGame({
@@ -70,786 +185,846 @@ export function SuperPorteroGame({
   onGameStateChange,
   fullscreenLayout = false,
 }: SuperPorteroGameProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const worldRef = useRef<PorteroWorld3D | null>(null);
+
   const [phase, setPhase] = useState<Phase>('READY');
   const [remainingSec, setRemainingSec] = useState(ROUND_SEC);
   const [savesP1, setSavesP1] = useState(0);
   const [savesP2, setSavesP2] = useState(0);
-  const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
+  const [livesLeft, setLivesLeft] = useState(MAX_LIVES);
+  const [combo, setCombo] = useState(0);
+  const [bestScore, setBestScore] = useState(
+    () => loadMokoProgress().records['super-goalkeeper']?.bestScore ?? 0,
+  );
+  const [cueBanner, setCueBanner] = useState<{ text: string; tone: 'save' | 'gold' | 'goal' } | null>(null);
+  const [handsConnected, setHandsConnected] = useState(false);
+  const [webglError, setWebglError] = useState(false);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const phaseRef = useRef<Phase>('READY');
-  const telP1Ref = useRef<TelemetryPacket | null>(telemetryP1);
-  const telP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
+  playerCountRef.current = playerCount;
+  onGameStateRef.current = onGameStateChange;
 
-  const ballsRef = useRef<IncomingBall[]>([]);
-  const popupsRef = useRef<GoalPopup[]>([]);
-  const nextIdRef = useRef(1);
-  const spawnTimerRef = useRef(0.6);
-  const startTimeRef = useRef(0);
+  const telP1Ref = useRef<TelemetryPacket | null>(
+    telemetryP1 ?? liveTelemetryBus.getLatest(1),
+  );
+  const telP2Ref = useRef<TelemetryPacket | null>(
+    telemetryP2 ?? liveTelemetryBus.getLatest(2),
+  );
+  const lastSkelP1Ref = useRef<{ pts: MiniSkeletonPoint[]; at: number } | null>(null);
+  const lastSkelP2Ref = useRef<{ pts: MiniSkeletonPoint[]; at: number } | null>(null);
+
+  if (telemetryP1) telP1Ref.current = telemetryP1;
+  if (telemetryP2) telP2Ref.current = telemetryP2;
+
+  // Glove target states (world space)
+  const leftGloveRef = useRef<GloveTargetState>({
+    x: -1.1,
+    y: 1.4,
+    flash: 0,
+    recoil: 0,
+    tiltZ: 0.14,
+  });
+  const rightGloveRef = useRef<GloveTargetState>({
+    x: 1.1,
+    y: 1.4,
+    flash: 0,
+    recoil: 0,
+    tiltZ: -0.14,
+  });
+
+  // Mouse / touch / keyboard fallback state
+  const pointerPosRef = useRef<{ x: number; y: number; spread: boolean; activeAt: number }>({
+    x: 0.5,
+    y: 0.52,
+    spread: false,
+    activeAt: 0,
+  });
+  const keyStateRef = useRef({
+    a: false,
+    d: false,
+    w: false,
+    s: false,
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+  });
+
+  const ballsRef = useRef<ActiveBall[]>([]);
+  const nextBallIdRef = useRef(1);
+  const spawnTimerRef = useRef(0.7);
+  const remainingRef = useRef(ROUND_SEC);
+  const saves1Ref = useRef(0);
+  const saves2Ref = useRef(0);
+  const livesRef = useRef(MAX_LIVES);
+  const comboRef = useRef(0);
+  const cueTimerRef = useRef<number | null>(null);
   const recordedFinishRef = useRef(false);
 
-  const keepersRef = useRef<[KeeperState, KeeperState]>([
-    {
-      id: 1,
-      isCpu: false,
-      lane: 1,
-      x: 0.5,
-      jumpOffset: 0,
-      vy: 0,
-      saves: 0,
-      conceded: 0,
-      diveTimer: 0,
-      lastJumpSeq: null,
-      lastLane: 'CENTER',
-      cpuTimer: 0,
-    },
-    {
-      id: 2,
-      isCpu: false,
-      lane: 0,
-      x: 0.27,
-      jumpOffset: 0,
-      vy: 0,
-      saves: 0,
-      conceded: 0,
-      diveTimer: 0,
-      lastJumpSeq: null,
-      lastLane: 'CENTER',
-      cpuTimer: 0.35,
-    },
-  ]);
+  const showBanner = useCallback((text: string, tone: 'save' | 'gold' | 'goal') => {
+    setCueBanner({ text, tone });
+    if (cueTimerRef.current) window.clearTimeout(cueTimerRef.current);
+    cueTimerRef.current = window.setTimeout(() => {
+      setCueBanner(null);
+    }, 950);
+  }, []);
 
   useEffect(() => {
-    telP1Ref.current = telemetryP1;
-  }, [telemetryP1]);
-  useEffect(() => {
-    telP2Ref.current = telemetryP2;
-  }, [telemetryP2]);
-  useEffect(() => {
-    playerCountRef.current = playerCount;
-    keepersRef.current[1].isCpu = false;
+    worldRef.current?.setPlayerColors(playerCount);
   }, [playerCount]);
-  useEffect(() => {
-    onGameStateRef.current = onGameStateChange;
-  }, [onGameStateChange]);
 
-  const triggerJump = useCallback((slot: 1 | 2) => {
-    if (phaseRef.current !== 'PLAYING') return;
-    const k = keepersRef.current[slot - 1];
-    if (k.jumpOffset <= 4) {
-      k.vy = 560;
-      k.diveTimer = 0.35;
-      soundFx.playJumpBoing();
+  // Subscribe to telemetry bus for hand skeleton landmarks
+  useEffect(() => {
+    const syncTel = (pkt: TelemetryPacket) => {
+      const now = performance.now();
+      if (pkt.playerSlot === 2) {
+        telP2Ref.current = pkt;
+        if (pkt.skeleton && pkt.skeleton.length >= 7) {
+          lastSkelP2Ref.current = { pts: pkt.skeleton, at: now };
+        }
+      } else {
+        telP1Ref.current = pkt;
+        if (pkt.skeleton && pkt.skeleton.length >= 7) {
+          lastSkelP1Ref.current = { pts: pkt.skeleton, at: now };
+        }
+        if (pkt.p2?.skeleton && pkt.p2.skeleton.length >= 7) {
+          lastSkelP2Ref.current = { pts: pkt.p2.skeleton, at: now };
+        }
+      }
+    };
+
+    const e1 = liveTelemetryBus.getLatest(1);
+    if (e1) syncTel(e1);
+    const e2 = liveTelemetryBus.getLatest(2);
+    if (e2) syncTel(e2);
+    return liveTelemetryBus.subscribeTelemetry(syncTel);
+  }, []);
+
+  const finishGame = useCallback(() => {
+    if (phaseRef.current === 'FINISHED') return;
+    phaseRef.current = 'FINISHED';
+    setPhase('FINISHED');
+
+    if (!recordedFinishRef.current) {
+      recordedFinishRef.current = true;
+      const totalScore = saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
+      const res = recordMokoGameResult({
+        game: 'super-goalkeeper',
+        score: totalScore,
+        playerCount: playerCountRef.current,
+      });
+      setBestScore(res.progress.records['super-goalkeeper']?.bestScore ?? totalScore);
+      soundFx.playRoundFinish();
+      onGameStateRef.current?.({
+        game: 'super-goalkeeper',
+        status: 'FINISHED',
+        jumps: saves1Ref.current,
+        jumpsP2: saves2Ref.current,
+        remainingSec: 0,
+        durationSec: ROUND_SEC,
+        playerCount: playerCountRef.current,
+      });
     }
   }, []);
 
-  const moveLane = useCallback((slot: 1 | 2, delta: -1 | 1) => {
-    if (phaseRef.current !== 'PLAYING') return;
-    const k = keepersRef.current[slot - 1];
-    k.lane = Math.max(0, Math.min(2, k.lane + delta)) as 0 | 1 | 2;
-    k.diveTimer = 0.22;
-  }, []);
-
-  const applyTelemetryImmediate = useCallback(
-    (packet: TelemetryPacket) => {
-      if (packet.playerSlot === 2) {
-        telP2Ref.current = packet;
-        const k2 = keepersRef.current[1];
-        if (phaseRef.current === 'PLAYING' && !k2.isCpu) {
-          if (packet.activeActions.includes('MOVE_LEFT')) k2.lane = 0;
-          else if (packet.activeActions.includes('MOVE_RIGHT')) k2.lane = 2;
-          if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== k2.lastJumpSeq) {
-            k2.lastJumpSeq = packet.jumpSeq;
-            triggerJump(2);
-          } else if (
-            (packet.activeActions.includes('JUMP') || packet.activeActions.includes('HANDS_UP')) &&
-            k2.jumpOffset <= 2 &&
-            k2.vy === 0
-          ) {
-            triggerJump(2);
-          }
-        }
-        return;
-      }
-
-      telP1Ref.current = packet;
-      const k1 = keepersRef.current[0];
-      if (phaseRef.current === 'PLAYING') {
-        if (packet.lane !== k1.lastLane) {
-          k1.lane = laneToIdx(packet.lane);
-          k1.lastLane = packet.lane;
-        }
-        if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== k1.lastJumpSeq) {
-          k1.lastJumpSeq = packet.jumpSeq;
-          triggerJump(1);
-        } else if (
-          (packet.activeActions.includes('JUMP') || packet.activeActions.includes('HANDS_UP')) &&
-          k1.jumpOffset <= 2 &&
-          k1.vy === 0
-        ) {
-          triggerJump(1);
-        }
-
-        const k2 = keepersRef.current[1];
-        if (!k2.isCpu && !telP2Ref.current && packet.p2) {
-          if (packet.p2.activeActions.includes('MOVE_LEFT')) k2.lane = 0;
-          else if (packet.p2.activeActions.includes('MOVE_RIGHT')) k2.lane = 2;
-          if (typeof packet.p2.jumpSeq === 'number' && packet.p2.jumpSeq !== k2.lastJumpSeq) {
-            k2.lastJumpSeq = packet.p2.jumpSeq;
-            triggerJump(2);
-          } else if (
-            (packet.p2.activeActions.includes('JUMP') ||
-              packet.p2.activeActions.includes('HANDS_UP')) &&
-            k2.jumpOffset <= 2 &&
-            k2.vy === 0
-          ) {
-            triggerJump(2);
-          }
-        }
-      }
-    },
-    [triggerJump],
-  );
-
-  useEffect(() => {
-    const t1 = liveTelemetryBus.getLatest(1);
-    const t2 = liveTelemetryBus.getLatest(2);
-    if (t1) applyTelemetryImmediate(t1);
-    if (t2) applyTelemetryImmediate(t2);
-    return liveTelemetryBus.subscribeTelemetry(applyTelemetryImmediate);
-  }, [applyTelemetryImmediate]);
-
   const startGame = useCallback(() => {
     ballsRef.current = [];
-    popupsRef.current = [];
-    spawnTimerRef.current = 0.45;
-    startTimeRef.current = performance.now();
+    spawnTimerRef.current = 0.65;
+    remainingRef.current = ROUND_SEC;
+    saves1Ref.current = 0;
+    saves2Ref.current = 0;
+    livesRef.current = MAX_LIVES;
+    comboRef.current = 0;
     recordedFinishRef.current = false;
-    setUnlockedBadge(null);
 
-    keepersRef.current[0] = {
-      id: 1,
-      isCpu: false,
-      lane: 1,
-      x: LANE_RATIOS[1],
-      jumpOffset: 0,
-      vy: 0,
-      saves: 0,
-      conceded: 0,
-      diveTimer: 0,
-      lastJumpSeq: telP1Ref.current?.jumpSeq ?? null,
-      lastLane: telP1Ref.current?.lane ?? 'CENTER',
-      cpuTimer: 0,
-    };
-    keepersRef.current[1] = {
-      id: 2,
-      isCpu: false,
-      lane: 0,
-      x: LANE_RATIOS[0],
-      jumpOffset: 0,
-      vy: 0,
-      saves: 0,
-      conceded: 0,
-      diveTimer: 0,
-      lastJumpSeq: telP2Ref.current?.jumpSeq ?? null,
-      lastLane: telP2Ref.current?.lane ?? 'CENTER',
-      cpuTimer: 0.4,
-    };
+    setRemainingSec(ROUND_SEC);
+    setSavesP1(0);
+    setSavesP2(0);
+    setLivesLeft(MAX_LIVES);
+    setCombo(0);
+    setCueBanner(null);
 
     phaseRef.current = 'PLAYING';
     setPhase('PLAYING');
-    setSavesP1(0);
-    setSavesP2(0);
-    setRemainingSec(ROUND_SEC);
     soundFx.playCountdownTick();
+
+    onGameStateRef.current?.({
+      game: 'super-goalkeeper',
+      status: 'PLAYING',
+      jumps: 0,
+      jumpsP2: 0,
+      remainingSec: ROUND_SEC,
+      durationSec: ROUND_SEC,
+      playerCount: playerCountRef.current,
+    });
+  }, []);
+
+  const togglePause = useCallback(() => {
+    if (phaseRef.current === 'PLAYING') {
+      phaseRef.current = 'PAUSED';
+      setPhase('PAUSED');
+    } else if (phaseRef.current === 'PAUSED') {
+      phaseRef.current = 'PLAYING';
+      setPhase('PLAYING');
+    }
   }, []);
 
   useEffect(() => {
+    onGameStateRef.current?.({
+      game: 'super-goalkeeper',
+      status: 'READY',
+      jumps: 0,
+      remainingSec: ROUND_SEC,
+      durationSec: ROUND_SEC,
+      playerCount: playerCountRef.current,
+    });
+  }, []);
+
+  // Keyboard controls (WASD for Left Glove, Arrows for Right Glove, Space/P to Start/Pause)
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (phaseRef.current !== 'PLAYING') {
-        if (e.code === 'Space' || e.code === 'Enter') {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        if (phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') {
           e.preventDefault();
           startGame();
+          return;
         }
-        return;
       }
-      if (e.code === 'KeyA') moveLane(1, -1);
-      else if (e.code === 'KeyD') moveLane(1, 1);
-      else if (e.code === 'KeyW' || e.code === 'Space') {
-        e.preventDefault();
-        triggerJump(1);
-      } else if (e.code === 'ArrowLeft') {
-        e.preventDefault();
-        if (playerCountRef.current === 2) moveLane(2, -1);
-        else moveLane(1, -1);
-      } else if (e.code === 'ArrowRight') {
-        e.preventDefault();
-        if (playerCountRef.current === 2) moveLane(2, 1);
-        else moveLane(1, 1);
-      } else if (e.code === 'ArrowUp' || e.code === 'Enter') {
-        e.preventDefault();
-        if (playerCountRef.current === 2) triggerJump(2);
-        else triggerJump(1);
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        if (phaseRef.current === 'PLAYING' || phaseRef.current === 'PAUSED') {
+          togglePause();
+          return;
+        }
       }
+      if (e.key === 'a' || e.key === 'A') keyStateRef.current.a = true;
+      if (e.key === 'd' || e.key === 'D') keyStateRef.current.d = true;
+      if (e.key === 'w' || e.key === 'W') keyStateRef.current.w = true;
+      if (e.key === 's' || e.key === 'S') keyStateRef.current.s = true;
+      if (e.key === 'ArrowLeft') keyStateRef.current.left = true;
+      if (e.key === 'ArrowRight') keyStateRef.current.right = true;
+      if (e.key === 'ArrowUp') keyStateRef.current.up = true;
+      if (e.key === 'ArrowDown') keyStateRef.current.down = true;
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'a' || e.key === 'A') keyStateRef.current.a = false;
+      if (e.key === 'd' || e.key === 'D') keyStateRef.current.d = false;
+      if (e.key === 'w' || e.key === 'W') keyStateRef.current.w = false;
+      if (e.key === 's' || e.key === 'S') keyStateRef.current.s = false;
+      if (e.key === 'ArrowLeft') keyStateRef.current.left = false;
+      if (e.key === 'ArrowRight') keyStateRef.current.right = false;
+      if (e.key === 'ArrowUp') keyStateRef.current.up = false;
+      if (e.key === 'ArrowDown') keyStateRef.current.down = false;
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [moveLane, startGame, triggerJump]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [startGame, togglePause]);
 
+  // Main Three.js Stadium + First-Person Gameplay Loop
   useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    let world: PorteroWorld3D;
+    try {
+      world = new PorteroWorld3D(mount, playerCountRef.current, () => {
+        setWebglError(true);
+      });
+      worldRef.current = world;
+    } catch {
+      setWebglError(true);
+      return;
+    }
+
+    const ro = new ResizeObserver(() => world.resize());
+    ro.observe(mount);
+    const unregisterCleanup = registerMemoryCleanup(() => world.dispose());
+
     let rafId = 0;
-    let lastTime = performance.now();
-    let hudSyncAccum = 0;
-    let cachedSkyH = -1;
-    let cachedSkyGrad: CanvasGradient | null = null;
-    let lastHudRem = ROUND_SEC;
-    let lastHudP1 = 0;
-    let lastHudP2 = 0;
-    const tier = getPerformanceTier();
-    const maxDpr = tier === 'tv-low' ? 1 : 1.5;
+    let prevTs = performance.now();
+    let uiSyncAccum = 0;
+
+    const spawnBall = () => {
+      const id = nextBallIdRef.current++;
+      const totalScore = saves1Ref.current + saves2Ref.current;
+      const difficulty = clamp(totalScore / 18, 0, 1);
+      const isGolden = Math.random() < 0.16;
+
+      // Launch from around the penalty area / midfield toward a random spot in the goal mouth
+      const startX = (Math.random() - 0.5) * 4.4;
+      const startY = 0.5 + Math.random() * 0.55;
+      const targetX = (Math.random() - 0.5) * 5.2;
+      const targetY = 0.65 + Math.random() * 2.05;
+
+      const travelTime =
+        (isGolden ? 1.05 : 1.38) - difficulty * 0.32 + (Math.random() - 0.5) * 0.14;
+      const clampedT = clamp(travelTime, 0.85, 1.55);
+      const gravity = -5.2;
+
+      const vz = (GLOVE_PLANE_Z - BALL_START_Z) / clampedT;
+      const vx = (targetX - startX) / clampedT;
+      const vy = (targetY - startY - 0.5 * gravity * clampedT * clampedT) / clampedT;
+
+      ballsRef.current.push({
+        id,
+        x: startX,
+        y: startY,
+        z: BALL_START_Z,
+        vx,
+        vy,
+        vz,
+        isGolden,
+        spinX: (Math.random() - 0.5) * 14,
+        spinY: (Math.random() - 0.5) * 14,
+        resolved: false,
+        fadeTimer: 0,
+      });
+    };
 
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
+      prevTs = now;
 
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-        const w = Math.max(320, Math.round(rect.width));
-        const h = Math.max(240, Math.round(rect.height));
-        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-          canvas.width = Math.round(w * dpr);
-          canvas.height = Math.round(h * dpr);
+      // 1. Update Glove Targets from Mobile Pose Skeleton (or Mouse/Keyboard fallback)
+      const p1Fresh =
+        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 420
+          ? lastSkelP1Ref.current.pts
+          : undefined;
+      const p2Fresh =
+        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 420
+          ? lastSkelP2Ref.current.pts
+          : undefined;
+
+      const hands1 = extractHandsFromSkeleton(p1Fresh);
+      const hands2 = extractHandsFromSkeleton(p2Fresh);
+      const hasCamHands = Boolean(
+        hands1.left || hands1.right || (playerCountRef.current === 2 && (hands2.left || hands2.right)),
+      );
+
+      if (playerCountRef.current === 2) {
+        // 2P Co-op: P1 controls Left Blue Glove, P2 controls Right Red Glove
+        const h1 = hands1.right ?? hands1.left;
+        const h2 = hands2.left ?? hands2.right;
+        if (h1) {
+          leftGloveRef.current.x = h1.x;
+          leftGloveRef.current.y = h1.y;
         }
+        if (h2) {
+          rightGloveRef.current.x = h2.x;
+          rightGloveRef.current.y = h2.y;
+        }
+      } else if (hands1.left || hands1.right) {
+        if (hands1.left) {
+          leftGloveRef.current.x = hands1.left.x;
+          leftGloveRef.current.y = hands1.left.y;
+        }
+        if (hands1.right) {
+          rightGloveRef.current.x = hands1.right.x;
+          rightGloveRef.current.y = hands1.right.y;
+        }
+      } else if (now - pointerPosRef.current.activeAt < 3500) {
+        // Intuitive mouse/touch ready-stance steering
+        const centerX = (pointerPosRef.current.x - 0.5) * 6.0;
+        const centerY = clamp(2.85 - pointerPosRef.current.y * 2.35, 0.45, 2.95);
+        const halfSpread = pointerPosRef.current.spread ? 1.15 : 0.62;
+        leftGloveRef.current.x = clamp(centerX - halfSpread, -3.15, 3.15);
+        leftGloveRef.current.y = centerY;
+        rightGloveRef.current.x = clamp(centerX + halfSpread, -3.15, 3.15);
+        rightGloveRef.current.y = centerY;
+      }
 
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.save();
-          ctx.scale(dpr, dpr);
+      // Keyboard nudges (always responsive for desktop testing)
+      const ks = keyStateRef.current;
+      const keySpeed = 4.6 * dt;
+      if (ks.a) leftGloveRef.current.x = clamp(leftGloveRef.current.x - keySpeed, -3.15, 3.15);
+      if (ks.d) leftGloveRef.current.x = clamp(leftGloveRef.current.x + keySpeed, -3.15, 3.15);
+      if (ks.w) leftGloveRef.current.y = clamp(leftGloveRef.current.y + keySpeed, 0.45, 3.05);
+      if (ks.s) leftGloveRef.current.y = clamp(leftGloveRef.current.y - keySpeed, 0.45, 3.05);
+      if (ks.left) rightGloveRef.current.x = clamp(rightGloveRef.current.x - keySpeed, -3.15, 3.15);
+      if (ks.right) rightGloveRef.current.x = clamp(rightGloveRef.current.x + keySpeed, -3.15, 3.15);
+      if (ks.up) rightGloveRef.current.y = clamp(rightGloveRef.current.y + keySpeed, 0.45, 3.05);
+      if (ks.down) rightGloveRef.current.y = clamp(rightGloveRef.current.y - keySpeed, 0.45, 3.05);
 
-          if (phaseRef.current === 'PLAYING') {
-            const elapsedSec = (now - startTimeRef.current) / 1000;
-            const rem = Math.max(0, Math.ceil(ROUND_SEC - elapsedSec));
-            if (rem <= 0) {
-              phaseRef.current = 'FINISHED';
-              setPhase('FINISHED');
-              setRemainingSec(0);
-              soundFx.playRoundFinish();
-              if (!recordedFinishRef.current) {
-                recordedFinishRef.current = true;
-                const bestHuman = Math.max(
-                  keepersRef.current[0].saves,
-                  playerCountRef.current === 2 ? keepersRef.current[1].saves : 0,
+      // Gentle hand tilt based on screen side
+      leftGloveRef.current.tiltZ = clamp(-leftGloveRef.current.x * 0.08 + 0.1, -0.35, 0.35);
+      rightGloveRef.current.tiltZ = clamp(-rightGloveRef.current.x * 0.08 - 0.1, -0.35, 0.35);
+
+      // Decay glove flash & recoil
+      leftGloveRef.current.flash = Math.max(0, leftGloveRef.current.flash - dt * 3.4);
+      leftGloveRef.current.recoil = Math.max(0, leftGloveRef.current.recoil - dt * 4.5);
+      rightGloveRef.current.flash = Math.max(0, rightGloveRef.current.flash - dt * 3.4);
+      rightGloveRef.current.recoil = Math.max(0, rightGloveRef.current.recoil - dt * 4.5);
+
+      // 2. Gameplay Timer, Ball Spawning & Save/Goal Detection
+      if (phaseRef.current === 'PLAYING') {
+        remainingRef.current = Math.max(0, remainingRef.current - dt);
+        if (remainingRef.current <= 0) {
+          setRemainingSec(0);
+          finishGame();
+        } else {
+          spawnTimerRef.current -= dt;
+          if (spawnTimerRef.current <= 0) {
+            spawnBall();
+            const pace = clamp(1 - (saves1Ref.current + saves2Ref.current) * 0.025, 0.58, 1);
+            spawnTimerRef.current = (1.15 + Math.random() * 0.55) * pace;
+          }
+
+          const balls = ballsRef.current;
+          for (let i = balls.length - 1; i >= 0; i--) {
+            const b = balls[i];
+            if (!b.resolved) {
+              b.vy += -5.2 * dt;
+              b.x += b.vx * dt;
+              b.y = Math.max(0.42, b.y + b.vy * dt);
+              b.z += b.vz * dt;
+
+              // Check collision when ball reaches the glove plane (z around 2.0..3.1)
+              if (b.z >= GLOVE_PLANE_Z - 0.65 && b.z <= GLOVE_PLANE_Z + 0.55) {
+                const distL = Math.hypot(
+                  b.x - leftGloveRef.current.x,
+                  b.y - leftGloveRef.current.y,
                 );
-                const res = recordMokoGameResult({
-                  game: 'super-goalkeeper',
-                  score: bestHuman,
-                  playerCount: playerCountRef.current,
-                });
-                if (res.newlyUnlocked.length > 0) {
-                  setUnlockedBadge(res.newlyUnlocked[0].title);
-                  soundFx.playAchievementUnlock();
+                const distR = Math.hypot(
+                  b.x - rightGloveRef.current.x,
+                  b.y - rightGloveRef.current.y,
+                );
+
+                const HIT_RADIUS = 0.88;
+                if (distL <= HIT_RADIUS || distR <= HIT_RADIUS) {
+                  b.resolved = true;
+                  b.fadeTimer = 0.55;
+
+                  const savedByRight = distR < distL;
+                  const glove = savedByRight ? rightGloveRef.current : leftGloveRef.current;
+                  glove.flash = 1;
+                  glove.recoil = 1;
+
+                  // Rebound outward onto the pitch
+                  b.vz = -11.5;
+                  b.vy = 3.2 + Math.random() * 2.2;
+                  b.vx = (b.x - glove.x) * 4.5;
+
+                  const pts = b.isGolden ? 2 : 1;
+                  if (playerCountRef.current === 2 && savedByRight) {
+                    saves2Ref.current += pts;
+                    setSavesP2(saves2Ref.current);
+                  } else {
+                    saves1Ref.current += pts;
+                    setSavesP1(saves1Ref.current);
+                  }
+                  comboRef.current += 1;
+                  setCombo(comboRef.current);
+
+                  world.spawnSaveBurst(
+                    b.x,
+                    b.y,
+                    GLOVE_PLANE_Z,
+                    b.isGolden ? '#FACC15' : savedByRight && playerCountRef.current === 2 ? '#FF3B24' : '#38BDF8',
+                  );
+                  soundFx.playGoalSave();
+                  showBanner(
+                    b.isGolden
+                      ? '¡BALÓN DE ORO! +2'
+                      : comboRef.current >= 3
+                        ? `¡PARADÓN x${comboRef.current}!`
+                        : '¡PARADA! +1',
+                    b.isGolden ? 'gold' : 'save',
+                  );
+                }
+              }
+
+              // Passed goal line -> Goal conceded!
+              if (!b.resolved && b.z >= GOAL_PASS_Z) {
+                b.resolved = true;
+                b.fadeTimer = 0.25;
+                comboRef.current = 0;
+                setCombo(0);
+
+                livesRef.current = Math.max(0, livesRef.current - 1);
+                setLivesLeft(livesRef.current);
+                world.triggerGoalFlash();
+                soundFx.playObstacleBonk();
+                showBanner('¡GOL EN CONTRA!', 'goal');
+
+                if (livesRef.current <= 0) {
+                  finishGame();
                 }
               }
             } else {
-              // Sync P1
-              const t1 = telP1Ref.current;
-              const k1 = keepersRef.current[0];
-              if (t1) {
-                if (t1.lane !== k1.lastLane) {
-                  k1.lane = laneToIdx(t1.lane);
-                  k1.lastLane = t1.lane;
-                }
-                if (typeof t1.jumpSeq === 'number' && t1.jumpSeq !== k1.lastJumpSeq) {
-                  k1.lastJumpSeq = t1.jumpSeq;
-                  triggerJump(1);
-                } else if (
-                  (t1.activeActions.includes('JUMP') || t1.activeActions.includes('HANDS_UP')) &&
-                  k1.jumpOffset <= 2 &&
-                  k1.vy === 0
-                ) {
-                  triggerJump(1);
-                }
-              }
-
-              // Sync P2
-              const k2 = keepersRef.current[1];
-              if (playerCountRef.current === 2) {
-                const t2 = telP2Ref.current ?? (telP1Ref.current?.p2
-                  ? ({
-                      ...telP1Ref.current,
-                      calibrated: telP1Ref.current.p2.calibrated,
-                      activeActions: telP1Ref.current.p2.activeActions,
-                      primaryAction: telP1Ref.current.p2.primaryAction,
-                      jumpSeq: telP1Ref.current.p2.jumpSeq,
-                    } as TelemetryPacket)
-                  : null);
-                if (t2) {
-                  if (t2.activeActions.includes('MOVE_LEFT')) k2.lane = 0;
-                  else if (t2.activeActions.includes('MOVE_RIGHT')) k2.lane = 2;
-                  if (typeof t2.jumpSeq === 'number' && t2.jumpSeq !== k2.lastJumpSeq) {
-                    k2.lastJumpSeq = t2.jumpSeq;
-                    triggerJump(2);
-                  } else if (
-                    (t2.activeActions.includes('JUMP') || t2.activeActions.includes('HANDS_UP')) &&
-                    k2.jumpOffset <= 2 &&
-                    k2.vy === 0
-                  ) {
-                    triggerJump(2);
-                  }
-                }
-              }
-
-              // Spawn shots
-              spawnTimerRef.current -= dt;
-              if (spawnTimerRef.current <= 0) {
-                spawnTimerRef.current = Math.max(0.75, 1.35 - elapsedSec * 0.01);
-                const targetLane = Math.floor(Math.random() * 3) as 0 | 1 | 2;
-                ballsRef.current.push({
-                  id: nextIdRef.current++,
-                  targetLane,
-                  isHigh: Math.random() < 0.32,
-                  isGolden: Math.random() < 0.18,
-                  progress: 0,
-                  speed: 0.62 + Math.min(0.28, elapsedSec * 0.005),
-                  curve: (Math.random() - 0.5) * 40,
-                  resolved: false,
-                });
-              }
-
-              for (const k of keepersRef.current) {
-                k.x += (LANE_RATIOS[k.lane] - k.x) * Math.min(1, dt * 13);
-                if (k.jumpOffset > 0 || k.vy !== 0) {
-                  k.jumpOffset += k.vy * dt;
-                  k.vy -= 1480 * dt;
-                  if (k.jumpOffset <= 0) {
-                    k.jumpOffset = 0;
-                    k.vy = 0;
-                  }
-                }
-                k.diveTimer = Math.max(0, k.diveTimer - dt);
-              }
-
-              const goalLineY = h - 108;
-              const keptBalls: IncomingBall[] = [];
-              for (const ball of ballsRef.current) {
-                ball.progress += ball.speed * dt;
-                if (!ball.resolved && ball.progress >= 0.88) {
-                  ball.resolved = true;
-                  const ballX = LANE_RATIOS[ball.targetLane] * w;
-                  let savedByAny = false;
-
-                  for (const k of keepersRef.current) {
-                    if (playerCountRef.current === 1 && k.id === 2) continue;
-                    const kx = k.x * w;
-                    const laneMatch = Math.abs(kx - ballX) < w * 0.13;
-                    const heightMatch = !ball.isHigh || k.jumpOffset > 26 || k.diveTimer > 0.08;
-                    if (laneMatch && heightMatch) {
-                      const pts = ball.isGolden ? 2 : 1;
-                      k.saves += pts;
-                      savedByAny = true;
-                      soundFx.playGoalSave();
-                      popupsRef.current.push({
-                        id: nextIdRef.current++,
-                        x: kx,
-                        y: goalLineY - 96,
-                        text: ball.isGolden ? '¡PARADÓN +2!' : '¡PARADA!',
-                        color: ball.isGolden ? '#FACC15' : '#22C55E',
-                        life: 0.9,
-                      });
-                    }
-                  }
-
-                  if (!savedByAny) {
-                    soundFx.playObstacleBonk();
-                    popupsRef.current.push({
-                      id: nextIdRef.current++,
-                      x: ballX,
-                      y: goalLineY - 70,
-                      text: '¡GOL!',
-                      color: '#F87171',
-                      life: 0.75,
-                    });
-                  }
-                }
-                if (ball.progress < 1.15) keptBalls.push(ball);
-              }
-              ballsRef.current = keptBalls;
-
-              popupsRef.current = popupsRef.current
-                .map((pop) => ({ ...pop, y: pop.y - 40 * dt, life: pop.life - dt }))
-                .filter((pop) => pop.life > 0);
-
-              hudSyncAccum += dt;
-              if (hudSyncAccum >= 0.08) {
-                hudSyncAccum = 0;
-                const s1 = keepersRef.current[0].saves;
-                const s2 = keepersRef.current[1].saves;
-                if (rem !== lastHudRem || s1 !== lastHudP1 || s2 !== lastHudP2) {
-                  if (rem !== lastHudRem) setRemainingSec(rem);
-                  if (s1 !== lastHudP1) setSavesP1(s1);
-                  if (s2 !== lastHudP2) setSavesP2(s2);
-                  lastHudRem = rem;
-                  lastHudP1 = s1;
-                  lastHudP2 = s2;
-                  onGameStateRef.current?.({
-                    game: 'super-goalkeeper',
-                    status: 'PLAYING',
-                    jumps: s1,
-                    jumpsP2: s2,
-                    remainingSec: rem,
-                    durationSec: ROUND_SEC,
-                    playerCount: playerCountRef.current,
-                  });
-                }
+              b.x += b.vx * dt;
+              b.y = Math.max(0.42, b.y + b.vy * dt);
+              b.z += b.vz * dt;
+              b.fadeTimer -= dt;
+              if (b.fadeTimer <= 0) {
+                balls.splice(i, 1);
               }
             }
           }
-
-          // --- DRAW STADIUM & GOAL ---
-          if (!cachedSkyGrad || cachedSkyH !== h) {
-            cachedSkyH = h;
-            cachedSkyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.56);
-            cachedSkyGrad.addColorStop(0, '#0EA5E9');
-            cachedSkyGrad.addColorStop(1, '#BAE6FD');
-          }
-          ctx.fillStyle = cachedSkyGrad;
-          ctx.fillRect(0, 0, w, h);
-
-          // Stadium stands
-          ctx.fillStyle = '#1E293B';
-          ctx.fillRect(0, h * 0.34, w, h * 0.14);
-          for (let i = 0; i < 40; i++) {
-            ctx.fillStyle = i % 3 === 0 ? '#FACC15' : i % 3 === 1 ? '#38BDF8' : '#FB7185';
-            ctx.beginPath();
-            ctx.arc((w / 39) * i, h * 0.39 + (i % 2) * 8, 7, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          // Pitch turf stripes
-          const pitchTop = h * 0.45;
-          ctx.fillStyle = '#16A34A';
-          ctx.fillRect(0, pitchTop, w, h - pitchTop);
-          ctx.fillStyle = '#22C55E';
-          ctx.fillRect(0, pitchTop + 34, w, 46);
-          ctx.fillRect(0, pitchTop + 125, w, 58);
-
-          // Goal frame in foreground/midground
-          const goalLeft = w * 0.16;
-          const goalRight = w * 0.84;
-          const goalTop = h * 0.38;
-          const goalBottom = h - 78;
-
-          // Net lines
-          ctx.fillStyle = 'rgba(255,255,255,0.16)';
-          ctx.fillRect(goalLeft, goalTop, goalRight - goalLeft, goalBottom - goalTop);
-          ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-          ctx.lineWidth = 1.5;
-          for (let gx = goalLeft + 24; gx < goalRight; gx += 28) {
-            ctx.beginPath();
-            ctx.moveTo(gx, goalTop);
-            ctx.lineTo(gx, goalBottom);
-            ctx.stroke();
-          }
-          for (let gy = goalTop + 24; gy < goalBottom; gy += 28) {
-            ctx.beginPath();
-            ctx.moveTo(goalLeft, gy);
-            ctx.lineTo(goalRight, gy);
-            ctx.stroke();
-          }
-
-          // White goalposts
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 12;
-          ctx.lineJoin = 'round';
-          ctx.beginPath();
-          ctx.moveTo(goalLeft, goalBottom);
-          ctx.lineTo(goalLeft, goalTop);
-          ctx.lineTo(goalRight, goalTop);
-          ctx.lineTo(goalRight, goalBottom);
-          ctx.stroke();
-
-          // Draw Keepers (Blue Spiky P1, Red Cloud P2/CPU)
-          const activeKeepers =
-            playerCountRef.current === 2 ? keepersRef.current : [keepersRef.current[0]];
-          for (const k of activeKeepers) {
-            const kx = k.x * w;
-            const ky = goalBottom - 10 - k.jumpOffset;
-            ctx.save();
-            ctx.translate(kx, ky);
-
-            // Shadow
-            ctx.fillStyle = 'rgba(0,0,0,0.25)';
-            ctx.beginPath();
-            ctx.ellipse(0, k.jumpOffset + 10, 32, 8, 0, 0, Math.PI * 2);
-            ctx.fill();
-
-            if (k.id === 1) {
-              ctx.fillStyle = '#0055FF';
-              ctx.beginPath();
-              ctx.arc(0, -34, 30, 0, Math.PI * 2);
-              ctx.fill();
-              for (let a = -2.3; a <= 0.8; a += 0.58) {
-                ctx.beginPath();
-                ctx.moveTo(Math.cos(a - 0.25) * 24, -34 + Math.sin(a - 0.25) * 24);
-                ctx.lineTo(Math.cos(a) * 44, -34 + Math.sin(a) * 44);
-                ctx.lineTo(Math.cos(a + 0.25) * 24, -34 + Math.sin(a + 0.25) * 24);
-                ctx.closePath();
-                ctx.fill();
-              }
-            } else {
-              ctx.fillStyle = '#FF3B24';
-              for (const [lx, ly, lr] of [
-                [-20, -26, 15],
-                [20, -26, 15],
-                [-14, -46, 16],
-                [14, -46, 16],
-                [0, -52, 18],
-                [0, -30, 26],
-              ]) {
-                ctx.beginPath();
-                ctx.arc(lx, ly, lr, 0, Math.PI * 2);
-                ctx.fill();
-              }
-            }
-
-            // Keeper gloves stretched wide!
-            ctx.fillStyle = '#FDE047';
-            ctx.beginPath();
-            ctx.arc(-40, -38, 11, 0, Math.PI * 2);
-            ctx.arc(40, -38, 11, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Eyes
-            ctx.fillStyle = '#FFFFFF';
-            ctx.beginPath();
-            ctx.ellipse(-9, -36, 7.5, 9, 0, 0, Math.PI * 2);
-            ctx.ellipse(9, -36, 7.5, 9, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#0F172A';
-            ctx.beginPath();
-            ctx.arc(-8, -36, 4.2, 0, Math.PI * 2);
-            ctx.arc(10, -36, 4.2, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.restore();
-          }
-
-          // Draw incoming soccer balls (horizon -> foreground goal)
-          for (const ball of ballsRef.current) {
-            const p = Math.min(1.1, ball.progress);
-            const startX = w * 0.5;
-            const startY = h * 0.52;
-            const targetX = LANE_RATIOS[ball.targetLane] * w;
-            const targetY = ball.isHigh ? goalTop + 52 : goalBottom - 36;
-            const bx = startX + (targetX - startX) * p + Math.sin(p * Math.PI) * ball.curve;
-            const arcLift = Math.sin(p * Math.PI) * (ball.isHigh ? 75 : 35);
-            const by = startY + (targetY - startY) * p - arcLift;
-            const radius = 10 + p * 22;
-
-            ctx.save();
-            ctx.translate(bx, by);
-            if (ball.isGolden) {
-              ctx.fillStyle = 'rgba(250, 204, 21, 0.38)';
-              ctx.beginPath();
-              ctx.arc(0, 0, radius * 1.42, 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.fillStyle = ball.isGolden ? '#FDE047' : '#FFFFFF';
-            ctx.beginPath();
-            ctx.arc(0, 0, radius, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Classic soccer pentagon patches
-            ctx.fillStyle = ball.isGolden ? '#CA8A04' : '#0F172A';
-            ctx.beginPath();
-            ctx.arc(0, 0, radius * 0.34, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(-radius * 0.52, -radius * 0.36, radius * 0.22, 0, Math.PI * 2);
-            ctx.arc(radius * 0.52, -radius * 0.32, radius * 0.22, 0, Math.PI * 2);
-            ctx.arc(0, radius * 0.58, radius * 0.22, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          for (const pop of popupsRef.current) {
-            ctx.save();
-            ctx.globalAlpha = Math.min(1, pop.life * 1.3);
-            ctx.font = '800 24px Outfit, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.strokeStyle = '#0F172A';
-            ctx.lineWidth = 4;
-            ctx.strokeText(pop.text, pop.x, pop.y);
-            ctx.fillStyle = pop.color;
-            ctx.fillText(pop.text, pop.x, pop.y);
-            ctx.restore();
-          }
-
-          ctx.restore();
         }
       }
+
+      uiSyncAccum += dt;
+      if (uiSyncAccum >= 0.14) {
+        uiSyncAccum = 0;
+        setHandsConnected(hasCamHands);
+        if (phaseRef.current === 'PLAYING') {
+          const ceilSec = Math.max(0, Math.ceil(remainingRef.current));
+          setRemainingSec(ceilSec);
+          onGameStateRef.current?.({
+            game: 'super-goalkeeper',
+            status: 'PLAYING',
+            jumps: saves1Ref.current,
+            jumpsP2: saves2Ref.current,
+            remainingSec: ceilSec,
+            durationSec: ROUND_SEC,
+            playerCount: playerCountRef.current,
+          });
+        }
+      }
+
+      world.render({
+        balls: ballsRef.current,
+        leftGlove: leftGloveRef.current,
+        rightGlove: rightGloveRef.current,
+        nowMs: now,
+        dtSec: dt,
+      });
 
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [triggerJump]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      unregisterCleanup();
+      ro.disconnect();
+      world.dispose();
+      worldRef.current = null;
+    };
+  }, [finishGame, showBanner]);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    pointerPosRef.current = {
+      x: clamp((e.clientX - rect.left) / rect.width, 0.04, 0.96),
+      y: clamp((e.clientY - rect.top) / rect.height, 0.08, 0.92),
+      spread: e.buttons > 0 || e.shiftKey,
+      activeAt: performance.now(),
+    };
+  };
+
+  const totalSaves = savesP1 + (playerCount === 2 ? savesP2 : 0);
 
   return (
     <div
-      className={`relative w-full overflow-hidden select-none bg-sky-400 ${
-        fullscreenLayout ? 'h-full' : 'h-[620px] rounded-3xl border border-slate-700'
-      }`}
+      onPointerMove={handlePointerMove}
+      onPointerDown={handlePointerMove}
+      className={
+        fullscreenLayout
+          ? 'relative w-full h-full bg-[#38BDF8] overflow-hidden select-none touch-none'
+          : 'relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-[#93C5FD]/60 bg-[#38BDF8] shadow-2xl select-none touch-none'
+      }
     >
-      <canvas ref={canvasRef} className="w-full h-full block" />
+      {/* Full-bleed First-Person 3D Moko Stadium + Balls + Transparent Gloves */}
+      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Top HUD */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 bg-blue-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
-            <BlueHudHead className="w-7 h-7" />
-            <span className="font-display font-extrabold text-white text-xl tabular-nums">
-              {savesP1}
-            </span>
+      {/* WebGL fallback notice if unavailable */}
+      {webglError && (
+        <div className="absolute inset-0 z-40 bg-sky-950/90 flex items-center justify-center p-6 text-center">
+          <div className="bg-[#FFFDF8] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-6 max-w-md space-y-3">
+            <h2 className="font-cartoon text-2xl font-bold text-[#0044CC]">
+              WebGL no disponible
+            </h2>
+            <p className="text-sm text-slate-600 font-semibold">
+              Este navegador no ha podido inicializar la escena 3D de Súper Portero.
+            </p>
           </div>
+        </div>
+      )}
+
+      {/* TOP HUD (Exact match to diseño1: Points Capsule + SÚPER PORTERO Logo + Stopwatch & Pause) */}
+      <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2">
+        {/* Top-Left: Blue Spiky Moko Points Capsule */}
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">
+            <div className="scale-90 -my-2 -ml-1">
+              <BlueHudHead />
+            </div>
+            <div className="leading-none text-center">
+              <div className="font-cartoon text-[10px] sm:text-xs font-bold uppercase tracking-wider text-sky-100">
+                Puntos
+              </div>
+              <div
+                className="font-cartoon tabular-nums text-3xl sm:text-4xl font-bold text-white leading-none"
+                style={{ textShadow: '0 2px 0 #002280' }}
+              >
+                {savesP1}
+              </div>
+            </div>
+          </div>
+
           {playerCount === 2 && (
-            <div className="flex items-center gap-2 bg-red-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
-              <RedHudHead className="w-7 h-7" />
-              <span className="font-display font-extrabold text-white text-xl tabular-nums">
-                {savesP2}
-              </span>
+            <div className="flex items-center gap-2 bg-gradient-to-b from-[#FF5232] to-[#DC2626] border-[3px] border-[#FCA5A5] rounded-full pl-2 pr-4 py-1 shadow-[0_5px_0_#7F1D1D]">
+              <div className="scale-90 -my-2 -ml-1">
+                <RedHudHead />
+              </div>
+              <div className="leading-none text-center">
+                <div className="font-cartoon text-[10px] font-bold uppercase text-rose-100">
+                  J2
+                </div>
+                <div
+                  className="font-cartoon tabular-nums text-2xl sm:text-3xl font-bold text-white leading-none"
+                  style={{ textShadow: '0 2px 0 #7F1D1D' }}
+                >
+                  {savesP2}
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        <div className="bg-slate-950/90 border-2 border-white/80 rounded-2xl px-4 py-1.5 text-white font-mono tabular-nums font-extrabold text-lg shadow-lg">
-          ⚽ {remainingSec}s
+        {/* Top-Center: SÚPER PORTERO Logo */}
+        <div className="hidden sm:flex justify-center -mt-1">
+          <SuperPorteroLogoSvg />
+        </div>
+
+        {/* Top-Right: Yellow Stopwatch + 00:45 Capsule + Yellow Pause Button */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className="relative flex items-center bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1.5 shadow-[0_5px_0_#002280]">
+            <svg
+              viewBox="0 0 44 48"
+              className="w-11 h-12 absolute -left-2 -top-1.5 drop-shadow"
+              aria-hidden="true"
+            >
+              <rect x="17" y="1" width="10" height="5" rx="2" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1.5" />
+              <circle cx="22" cy="26" r="16" fill="#FACC15" stroke="#FFFFFF" strokeWidth="2.5" />
+              <circle cx="22" cy="26" r="12" fill="#FFFDF8" />
+              <line x1="22" y1="26" x2="22" y2="17" stroke="#0F172A" strokeWidth="2.8" strokeLinecap="round" />
+              <line x1="22" y1="26" x2="28" y2="29" stroke="#0F172A" strokeWidth="2.5" strokeLinecap="round" />
+            </svg>
+            <span
+              className="font-cartoon tabular-nums text-2xl sm:text-3xl font-bold text-white tracking-wider leading-none"
+              style={{ textShadow: '0 2px 0 #002280' }}
+            >
+              {formatClock(remainingSec)}
+            </span>
+          </div>
+
+          {(phase === 'PLAYING' || phase === 'PAUSED') && (
+            <button
+              type="button"
+              onClick={togglePause}
+              aria-label={phase === 'PAUSED' ? 'Reanudar partida' : 'Pausar partida'}
+              className="pointer-events-auto w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+            >
+              {phase === 'PAUSED' ? (
+                <Play className="w-5 h-5 fill-[#0033AA] ml-0.5" />
+              ) : (
+                <Pause className="w-5 h-5 fill-[#0033AA]" />
+              )}
+            </button>
+          )}
         </div>
       </div>
 
-      {phase === 'PLAYING' && (
-        <div className="absolute bottom-14 left-4 z-20 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => moveLane(1, -1)}
-            className="h-10 px-3 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/40 text-white text-xs font-bold cursor-pointer"
+      {/* LEFT VERTICAL LIVES BAR (Exact match to diseño1: 3 Soccer Balls in White Pill) */}
+      <div className="pointer-events-none absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 bg-[#FFFDF8] border-[4px] border-[#0055FF] rounded-full px-2 py-3 shadow-[0_6px_0_#002280]">
+        {[0, 1, 2].map((idx) => (
+          <SoccerBallIcon key={idx} lost={idx >= livesLeft} />
+        ))}
+        <div className="w-8 h-3.5 rounded-b-full bg-sky-200 border-t-2 border-[#0055FF]/30 mt-0.5" />
+      </div>
+
+      {/* Center Live Save / Goal Pop Cue */}
+      {cueBanner && phase === 'PLAYING' && (
+        <div className="pointer-events-none absolute top-24 sm:top-28 left-1/2 -translate-x-1/2 z-20 animate-pop-in">
+          <div
+            className={`px-6 py-1.5 rounded-full border-[3px] border-white font-cartoon text-lg sm:text-2xl font-bold text-white shadow-[0_5px_0_rgba(15,23,42,0.45)] whitespace-nowrap ${
+              cueBanner.tone === 'goal'
+                ? 'bg-[#EF4444]'
+                : cueBanner.tone === 'gold'
+                  ? 'bg-[#F59E0B]'
+                  : 'bg-[#22C55E]'
+            }`}
+            style={{ textShadow: '0 2px 0 rgba(15,23,42,0.45)' }}
           >
-            ⬅ Izq
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerJump(1)}
-            className="h-10 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer"
-          >
-            ¡PARADÓN!
-          </button>
-          <button
-            type="button"
-            onClick={() => moveLane(1, 1)}
-            className="h-10 px-3 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/40 text-white text-xs font-bold cursor-pointer"
-          >
-            Der ➡
-          </button>
+            {cueBanner.text}
+          </div>
         </div>
       )}
 
-      {phase !== 'PLAYING' && (
-        <div className="absolute inset-0 z-30 bg-slate-950/65 flex items-center justify-center p-4">
-          <div className="bg-white text-slate-900 border-4 border-sky-400 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
-            <div className="inline-flex items-center gap-2 bg-blue-600 text-white font-display font-extrabold text-sm px-4 py-1 rounded-full">
-              {phase === 'READY' ? '⚽ SÚPER PORTERO' : '🏆 ¡PITIDO FINAL!'}
+      {/* Subtle bottom-left control status during play */}
+      {phase === 'PLAYING' && (
+        <div className="pointer-events-none absolute bottom-16 sm:bottom-4 left-4 z-20 hidden sm:flex items-center gap-2 bg-[#0F2461]/85 border-2 border-[#93C5FD] text-white px-3.5 py-1.5 rounded-full text-xs font-bold shadow">
+          {handsConnected ? (
+            <>
+              <Hand className="w-4 h-4 text-[#FACC15]" />
+              <span>Manos en cámara activas{combo >= 2 ? ` · Racha x${combo}` : ''}</span>
+            </>
+          ) : (
+            <>
+              <MousePointer className="w-4 h-4 text-[#FACC15]" />
+              <span>Mueve el ratón o tus manos en la cámara</span>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* PAUSED OVERLAY */}
+      {phase === 'PAUSED' && (
+        <div className="absolute inset-0 z-30 bg-[#061529]/55 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-sm w-full text-center shadow-[0_12px_0_#002280] space-y-5">
+            <h2 className="font-cartoon text-3xl font-bold text-[#0044CC]">
+              Juego en Pausa
+            </h2>
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={togglePause}
+                className="w-full h-12 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-cartoon text-xl font-bold border-2 border-white shadow-[0_5px_0_#15803D] cursor-pointer"
+              >
+                Continuar
+              </button>
+              <button
+                type="button"
+                onClick={startGame}
+                className="w-full h-11 rounded-2xl bg-sky-100 hover:bg-sky-200 text-[#0044CC] font-cartoon text-base font-bold border-2 border-[#93C5FD] cursor-pointer"
+              >
+                Reiniciar partido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* READY SCREEN */}
+      {phase === 'READY' && (
+        <div className="absolute inset-0 z-30 bg-[#061529]/45 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-7 max-w-lg w-full text-center shadow-[0_12px_0_#002280] space-y-4">
+            <div className="flex justify-center -mt-2">
+              <SuperPorteroLogoSvg />
             </div>
 
-            {phase === 'READY' ? (
-              <>
-                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-                  ¡Para todos los balones!
-                </h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Colócate en <strong>Izquierda, Centro o Derecha</strong> para cubrir la portería y{' '}
-                  <strong>salta o levanta las manos</strong> para detener los tiros altos y balones
-                  dorados.
-                </p>
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onPlayerCountChange(1)}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold border-2 cursor-pointer ${
-                      playerCount === 1
-                        ? 'bg-blue-600 text-white border-blue-700'
-                        : 'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    1 Jugador (Solo)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onPlayerCountChange(2)}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold border-2 inline-flex items-center gap-1 cursor-pointer ${
-                      playerCount === 2
-                        ? 'bg-red-500 text-white border-red-600'
-                        : 'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />2 Jugadores
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-center gap-3">
-                  <Trophy className="w-10 h-10 text-amber-500" />
-                  <span className="font-display text-3xl font-extrabold text-slate-900">
-                    {playerCount === 1
-                      ? '¡Gran actuación!'
-                      : savesP1 >= savesP2
-                        ? '¡Gana Azul!'
-                        : '¡Gana Rojo!'}
+            <div className="space-y-1.5">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-[#0055FF]">
+                Primera Persona 3D · Récord: {bestScore} paradas
+              </div>
+              <p className="text-sm text-slate-700 font-semibold leading-relaxed">
+                ¡Ponte bajo los palos! Mueve tus <strong>dos manos</strong> frente a la cámara del
+                móvil para controlar los guantes transparentes y parar los balones 3D antes de
+                que entren.
+              </p>
+            </div>
+
+            <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl px-4 py-2.5 text-xs font-bold text-[#0044CC] flex items-center justify-center gap-2">
+              {handsConnected ? (
+                <>
+                  <Hand className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="text-emerald-700">
+                    ¡Detección de manos conectada! Mueve los brazos para probar los guantes
                   </span>
-                </div>
-                {playerCount === 1 ? (
-                  <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3 text-center">
-                    <div className="text-xs font-bold text-blue-600">Azul (J1)</div>
-                    <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
-                      {savesP1}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-3 text-center">
-                    <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
-                      <div className="text-xs font-bold text-blue-600">Azul (J1)</div>
-                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
-                        {savesP1}
-                      </div>
-                    </div>
-                    <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
-                      <div className="text-xs font-bold text-red-600">Rojo (J2)</div>
-                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
-                        {savesP2}
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {unlockedBadge && (
-                  <div className="bg-amber-100 border-2 border-amber-400 rounded-2xl px-3 py-2 text-xs font-extrabold text-amber-900">
-                    🏅 ¡Nuevo logro desbloqueado: {unlockedBadge}!
-                  </div>
-                )}
-              </>
-            )}
+                </>
+              ) : (
+                <>
+                  <MousePointer className="w-4 h-4 shrink-0" />
+                  <span>
+                    Conecta la cámara móvil para jugar con tus manos (o usa ratón / WASD y flechas)
+                  </span>
+                </>
+              )}
+            </div>
+
+            {/* 1P / 2P Toggle */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 bg-sky-100 border-2 border-[#93C5FD] rounded-2xl">
+              <button
+                type="button"
+                onClick={() => onPlayerCountChange(1)}
+                className={`h-10 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  playerCount === 1
+                    ? 'bg-[#0055FF] text-white shadow-[0_3px_0_#002280]'
+                    : 'text-[#0044CC] hover:bg-white/70'
+                }`}
+              >
+                <User className="w-4 h-4" />
+                1 Portero (2 Guantes)
+              </button>
+              <button
+                type="button"
+                onClick={() => onPlayerCountChange(2)}
+                className={`h-10 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  playerCount === 2
+                    ? 'bg-[#F03A17] text-white shadow-[0_3px_0_#991B1B]'
+                    : 'text-[#0044CC] hover:bg-white/70'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                2 Jugadores (1 Guante c/u)
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={startGame}
-              className="w-full h-12 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-700 hover:brightness-105 text-white font-display font-extrabold text-lg shadow-lg inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#15803D] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
             >
-              <RotateCcw className="w-5 h-5" />
-              {phase === 'READY' ? '¡A DEFENDER LA PORTERÍA!' : 'JUGAR OTRA VEZ'}
+              <Play className="w-6 h-6 fill-white" />
+              ¡A PARAR BALONES!
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* FINISHED SCREEN */}
+      {phase === 'FINISHED' && (
+        <div className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#002280] space-y-5">
+            <div>
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_5px_0_#B45309] flex items-center justify-center">
+                <Trophy className="w-9 h-9 text-[#78350F]" />
+              </div>
+              <h2 className="font-cartoon text-3xl sm:text-4xl font-bold text-[#0044CC] mt-3">
+                {livesLeft === 0 ? '¡Fin de los 3 Balones!' : '¡Final del Partido!'}
+              </h2>
+              <p className="text-sm text-slate-600 font-semibold mt-1">
+                {totalSaves >= 10
+                  ? '¡Reflejos de muro profesional en la portería!'
+                  : '¡Buen calentamiento bajo los palos!'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-sky-50 border-[3px] border-[#0044CC] rounded-2xl p-3 shadow-[0_4px_0_#002280]">
+                <div className="font-cartoon text-xs font-bold uppercase text-[#0044CC]">
+                  Paradas
+                </div>
+                <div className="font-cartoon text-4xl font-bold text-[#003399] tabular-nums">
+                  {totalSaves}
+                </div>
+              </div>
+              <div className="bg-amber-50 border-[3px] border-[#F59E0B] rounded-2xl p-3 shadow-[0_4px_0_#B45309]">
+                <div className="font-cartoon text-xs font-bold uppercase text-[#B45309]">
+                  Récord
+                </div>
+                <div className="font-cartoon text-4xl font-bold text-[#B45309] tabular-nums">
+                  {bestScore}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={startGame}
+              className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#002280] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
+            >
+              <RotateCcw className="w-6 h-6" />
+              ¡JUGAR OTRA VEZ!
             </button>
           </div>
         </div>

@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { soundFx } from '../../audio/soundEffects';
-import type { GameId, RoomPresence } from '../../types/game';
+import type { GameId, MiniSkeletonPoint, RoomPresence } from '../../types/game';
 import {
   clearMokoProgress,
   loadMokoProgress,
@@ -24,6 +24,7 @@ import {
   MOKO_GAME_LABELS,
   type MokoProgressState,
 } from '../../utils/mokoProgress';
+import { liveTelemetryBus } from '../../utils/telemetryBus';
 
 const ART_W = 1672;
 const ART_H = 941;
@@ -86,6 +87,105 @@ interface MokoTvMenuProps {
   onBackHome: () => void;
 }
 
+function clamp01(v: number): number {
+  return Math.max(0.02, Math.min(0.98, v));
+}
+
+function MokoBlueHandCursor({
+  tapping,
+  hovering,
+  dwellProgress,
+}: {
+  tapping: boolean;
+  hovering: boolean;
+  dwellProgress: number;
+}) {
+  const ringCircumference = 2 * Math.PI * 30;
+  const dashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, dwellProgress)));
+
+  return (
+    <div className="relative -translate-x-[34%] -translate-y-[16%] select-none pointer-events-none">
+      {/* Tap ripple burst */}
+      {tapping && (
+        <span className="absolute left-3 top-2 w-12 h-12 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-[#FACC15] bg-[#38BDF8]/35 animate-ping" />
+      )}
+
+      {/* Dwell / Hover feedback ring */}
+      <svg
+        viewBox="0 0 72 72"
+        className={`absolute -left-3 -top-3 w-16 h-16 transition-opacity duration-150 ${
+          hovering ? 'opacity-100' : 'opacity-0'
+        }`}
+        aria-hidden="true"
+      >
+        <circle
+          cx="36"
+          cy="36"
+          r="30"
+          fill="none"
+          stroke="rgba(255,255,255,0.45)"
+          strokeWidth="5"
+        />
+        <circle
+          cx="36"
+          cy="36"
+          r="30"
+          fill="none"
+          stroke="#FACC15"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeDasharray={ringCircumference}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 36 36)"
+        />
+      </svg>
+
+      {/* Blue Moko Protagonist Hand Silhouette */}
+      <svg
+        viewBox="0 0 84 96"
+        className={`w-16 h-18 sm:w-20 sm:h-22 drop-shadow-[0_6px_10px_rgba(0,25,90,0.45)] transition-transform duration-100 ${
+          tapping ? 'scale-75 rotate-[-10deg]' : hovering ? 'scale-110' : 'scale-100'
+        }`}
+        aria-hidden="true"
+      >
+        {/* Spiky Moko Blue wrist aura */}
+        <path
+          d="M25,74 L17,84 L32,82 L37,92 L46,83 L58,90 L57,76 Z"
+          fill="#0044CC"
+          stroke="#FFFFFF"
+          strokeWidth="3.5"
+          strokeLinejoin="round"
+        />
+        {/* Blue Protagonist Cartoon Hand / Pointing Glove */}
+        <path
+          d="M32,10 C32,4 44,4 44,10 L44,36 C47,33 54,34 55,40 C58,38 65,39 65,46 C69,45 74,49 73,56 L70,69 C68,78 58,83 45,83 C32,83 24,76 20,66 L12,52 C8,46 15,39 21,44 L29,51 L29,12 C29,11 32,10 32,10 Z"
+          fill={hovering ? '#2575FF' : '#1166FF'}
+          stroke="#FFFFFF"
+          strokeWidth="4.5"
+          strokeLinejoin="round"
+        />
+        {/* Glossy Moko highlight & cuff band */}
+        <path
+          d="M35,15 L35,34"
+          stroke="#93C5FD"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+        <rect
+          x="27"
+          y="71"
+          width="32"
+          height="8"
+          rx="4"
+          fill="#FACC15"
+          stroke="#FFFFFF"
+          strokeWidth="2"
+        />
+      </svg>
+    </div>
+  );
+}
+
 export function MokoTvMenu({
   roomCode,
   transport,
@@ -107,8 +207,17 @@ export function MokoTvMenu({
   const [modal, setModal] = useState<ActiveModal>('none');
   const [progress, setProgress] = useState<MokoProgressState>(() => loadMokoProgress());
 
+  // Hand skeleton cursor state
+  const [handActive, setHandActive] = useState(false);
+  const [handHovering, setHandHovering] = useState(false);
+  const [handTapping, setHandTapping] = useState(false);
+  const [handDwell, setHandDwell] = useState(0);
+
   const pressTimerRef = useRef<number | null>(null);
   const launchTimerRef = useRef<number | null>(null);
+  const cursorElRef = useRef<HTMLDivElement | null>(null);
+  const latestSkelRef = useRef<{ pts: MiniSkeletonPoint[]; at: number } | null>(null);
+  const hoveredBtnRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (modal === 'records' || modal === 'achievements') {
@@ -282,6 +391,203 @@ export function MokoTvMenu({
     return () => cancelAnimationFrame(rafId);
   }, [activateIndex, focusedIdx, modal, moveFocus]);
 
+  // Hand-skeleton cursor & air-tap navigation via mobile camera telemetry
+  useEffect(() => {
+    const pushSkel = (pkt: { playerSlot?: 1 | 2; skeleton?: MiniSkeletonPoint[] } | null) => {
+      if (!pkt || pkt.playerSlot === 2) return;
+      if (pkt.skeleton && pkt.skeleton.length >= 7) {
+        latestSkelRef.current = { pts: pkt.skeleton, at: performance.now() };
+      }
+    };
+    pushSkel(liveTelemetryBus.getLatest(1));
+    const unsub = liveTelemetryBus.subscribeTelemetry(pushSkel);
+
+    let rafId = 0;
+    let lastMs = performance.now();
+    let smoothX = 0.5;
+    let smoothY = 0.5;
+    let activeSide: 'left' | 'right' = 'right';
+    let prevHandY = 0.5;
+    let prevForearmRatio = 0.5;
+    let peakDownVel = 0;
+    let lastJabMs = 0;
+    let lastClickMs = 0;
+    let dwellStartMs = 0;
+    let lastHoveredEl: HTMLElement | null = null;
+    let wasActive = false;
+    let wasHovering = false;
+    let tapFlashUntil = 0;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) / 1000));
+      lastMs = now;
+
+      const sk = latestSkelRef.current;
+      const isFresh = Boolean(sk && now - sk.at < 750);
+
+      if (isFresh && sk) {
+        const pts = sk.pts;
+        const lw = pts[5]?.v >= 0.18 ? pts[5] : pts[3]?.v >= 0.25 ? pts[3] : null;
+        const rw = pts[6]?.v >= 0.18 ? pts[6] : pts[4]?.v >= 0.25 ? pts[4] : null;
+
+        if (lw || rw) {
+          if (!wasActive) {
+            wasActive = true;
+            setHandActive(true);
+          }
+
+          // Pick active hand with mild hysteresis (prefer whichever hand is raised higher)
+          if (lw && rw) {
+            const bias = activeSide === 'right' ? 0.065 : -0.065;
+            activeSide = rw.y - bias < lw.y ? 'right' : 'left';
+          } else {
+            activeSide = rw ? 'right' : 'left';
+          }
+
+          const handPt = activeSide === 'right' ? rw! : lw!;
+          const elbowPt = activeSide === 'right' ? pts[4] : pts[3];
+          const ls = pts[1];
+          const rs = pts[2];
+          const hasShoulders = Boolean(ls?.v >= 0.22 && rs?.v >= 0.22);
+          const shCenterX = hasShoulders ? (ls.x + rs.x) * 0.5 : 0.5;
+          const shCenterY = hasShoulders ? (ls.y + rs.y) * 0.5 : 0.45;
+          const shoulderSpan = hasShoulders
+            ? Math.max(0.1, Math.hypot(rs.x - ls.x, rs.y - ls.y))
+            : 0.22;
+
+          // Map comfortable hand range around torso to full TV viewport
+          const targetX = clamp01(0.5 + (handPt.x - shCenterX) * 2.15 + (shCenterX - 0.5) * 0.85);
+          const targetY = clamp01(0.54 + (handPt.y - (shCenterY - 0.04)) * 2.35);
+
+          const alpha = 1 - Math.exp(-15 * dt);
+          smoothX += (targetX - smoothX) * alpha;
+          smoothY += (targetY - smoothY) * alpha;
+
+          const px = smoothX * window.innerWidth;
+          const py = smoothY * window.innerHeight;
+
+          if (cursorElRef.current) {
+            cursorElRef.current.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+          }
+
+          // Hit-test interactive buttons beneath the Blue Moko Hand
+          const hitEl = document.elementFromPoint(px, py);
+          const btnEl = hitEl?.closest('button, [role="button"]') as HTMLElement | null;
+          const isValidBtn = Boolean(
+            btnEl && !btnEl.hasAttribute('disabled') && btnEl.offsetParent !== null,
+          );
+          const activeBtn = isValidBtn ? btnEl : null;
+
+          if (activeBtn !== lastHoveredEl) {
+            if (lastHoveredEl) {
+              lastHoveredEl.removeAttribute('data-hand-hover');
+            }
+            lastHoveredEl = activeBtn;
+            hoveredBtnRef.current = activeBtn;
+            dwellStartMs = activeBtn ? now : 0;
+
+            if (activeBtn) {
+              activeBtn.setAttribute('data-hand-hover', 'true');
+              const idxAttr = activeBtn.getAttribute('data-moko-btn-idx');
+              if (idxAttr !== null) {
+                const parsed = Number(idxAttr);
+                if (!Number.isNaN(parsed)) setFocusedIdx(parsed);
+              }
+            }
+          }
+
+          const hoveringNow = Boolean(activeBtn);
+          if (hoveringNow !== wasHovering) {
+            wasHovering = hoveringNow;
+            setHandHovering(hoveringNow);
+            if (!hoveringNow) setHandDwell(0);
+          }
+
+          // Detect Air-Tap ("toque de pantalla") gestures:
+          // 1) Sharp wrist jab/tap flick (downward speed burst or forearm foreshortening push toward camera)
+          const velY = (handPt.y - prevHandY) / dt;
+          prevHandY = handPt.y;
+          if (velY > 0.72) {
+            peakDownVel = Math.max(peakDownVel, velY);
+            lastJabMs = now;
+          }
+
+          let forearmRatio = prevForearmRatio;
+          if (elbowPt && elbowPt.v >= 0.2) {
+            forearmRatio =
+              Math.hypot(handPt.x - elbowPt.x, handPt.y - elbowPt.y) / shoulderSpan;
+          }
+          const forearmSnap = prevForearmRatio - forearmRatio;
+          prevForearmRatio = forearmRatio;
+
+          const wristFlickCompleted =
+            peakDownVel > 0.78 && velY < 0.22 && now - lastJabMs < 360;
+          const forwardScreenTouch = forearmSnap > 0.26 && forearmRatio < 0.62;
+          const twoHandClap = Boolean(
+            lw && rw && Math.hypot(lw.x - rw.x, lw.y - rw.y) < 0.085,
+          );
+
+          // 2) Accessible steady-hover dwell ring (1.15s) if user prefers holding over a button
+          let dwellFrac = 0;
+          if (activeBtn && dwellStartMs > 0) {
+            dwellFrac = Math.min(1, (now - dwellStartMs) / 1150);
+            setHandDwell(dwellFrac);
+          }
+
+          const shouldClick =
+            activeBtn &&
+            now - lastClickMs > 720 &&
+            (wristFlickCompleted || forwardScreenTouch || twoHandClap || dwellFrac >= 1);
+
+          if (shouldClick && activeBtn) {
+            lastClickMs = now;
+            peakDownVel = 0;
+            dwellStartMs = now + 260;
+            tapFlashUntil = now + 260;
+            setHandTapping(true);
+            setHandDwell(0);
+            soundFx.playHit();
+            activeBtn.click();
+          }
+        } else if (wasActive) {
+          wasActive = false;
+          setHandActive(false);
+          setHandHovering(false);
+          setHandDwell(0);
+          wasHovering = false;
+          if (lastHoveredEl) {
+            lastHoveredEl.removeAttribute('data-hand-hover');
+            lastHoveredEl = null;
+          }
+        }
+      } else if (wasActive) {
+        wasActive = false;
+        setHandActive(false);
+        setHandHovering(false);
+        setHandDwell(0);
+        wasHovering = false;
+        if (lastHoveredEl) {
+          lastHoveredEl.removeAttribute('data-hand-hover');
+          lastHoveredEl = null;
+        }
+      }
+
+      if (tapFlashUntil > 0 && now >= tapFlashUntil) {
+        tapFlashUntil = 0;
+        setHandTapping(false);
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      unsub();
+      if (lastHoveredEl) lastHoveredEl.removeAttribute('data-hand-hover');
+    };
+  }, []);
+
   const unlockedCount = progress.unlockedAchievementIds.length;
 
   return (
@@ -330,6 +636,7 @@ export function MokoTvMenu({
             <button
               key={item.key}
               type="button"
+              data-moko-btn-idx={idx}
               aria-label={item.label}
               onMouseEnter={() => selectIndex(idx)}
               onFocus={() => selectIndex(idx)}
@@ -783,6 +1090,22 @@ export function MokoTvMenu({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Floating Blue Moko Hand Skeleton Cursor (tracks camera hand & clicks on air-tap) */}
+      {handActive && (
+        <div
+          ref={cursorElRef}
+          className="fixed left-0 top-0 z-[70] pointer-events-none will-change-transform"
+          style={{ transform: 'translate3d(50vw, 50vh, 0)' }}
+          aria-hidden="true"
+        >
+          <MokoBlueHandCursor
+            tapping={handTapping}
+            hovering={handHovering}
+            dwellProgress={handDwell}
+          />
         </div>
       )}
     </div>

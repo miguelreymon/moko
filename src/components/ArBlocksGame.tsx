@@ -1,12 +1,17 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { Box, Brush, Camera, Keyboard, Play, RotateCcw, Star, Trophy, User, Users } from 'lucide-react';
+import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
+import { MokoBlocks3DRenderer, type ArBlockRenderItem } from '../three/arBlocks/mokoBlocks3d';
 import type {
   GameStateSnapshot,
   MiniSkeletonPoint,
   TelemetryPacket,
 } from '../types/game';
+import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { MokoMascotsPeeking } from './mokoMenu/MokoMenuArt';
 
 interface ArBlocksGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -20,17 +25,18 @@ interface ArBlocksGameProps {
 
 type Phase = 'READY' | 'COUNTDOWN' | 'JUDGING' | 'GAME_OVER';
 type JudgeOutcome = 'SAFE' | 'HIT_P1' | 'HIT_P2' | 'HIT_BOTH';
+type BlockVisualStyle = '3d' | '2d';
 
-interface BlockRect {
+interface BlockRect extends ArBlockRenderItem {
   id: number;
-  x: number; // normalized 0..1
-  y: number; // normalized 0..1
-  w: number; // normalized 0..1
-  h: number; // normalized 0..1
+  x: number;
+  y: number;
+  w: number;
+  h: number;
   fill: string;
-  stroke: string;
+  accent: string;
   darkShadow: string;
-  label: string;
+  faceMood: 'cheeky' | 'grumpy' | 'dizzy';
 }
 
 interface CollisionResult {
@@ -43,91 +49,109 @@ const CANVAS_W = 1280;
 const CANVAS_H = 720;
 const COUNTDOWN_SEC = 3.0;
 const JUDGE_FREEZE_SEC = 0.95;
+const STYLE_STORAGE_KEY = 'moko-ar-blocks-style';
 
-const BLOCK_PALETTE = [
-  { fill: '#FF3B30', stroke: '#FFFFFF', darkShadow: '#991B1B', label: 'BLOQUE 1' },
-  { fill: '#FF9500', stroke: '#FFFFFF', darkShadow: '#9A3412', label: 'BLOQUE 2' },
-  { fill: '#8B5CF6', stroke: '#FFFFFF', darkShadow: '#4C1D95', label: 'BLOQUE 3' },
-  { fill: '#EC4899', stroke: '#FFFFFF', darkShadow: '#831843', label: 'BLOQUE 1' },
-  { fill: '#0EA5E9', stroke: '#FFFFFF', darkShadow: '#075985', label: 'BLOQUE 2' },
-  { fill: '#F43F5E', stroke: '#FFFFFF', darkShadow: '#881337', label: 'BLOQUE 3' },
+// Authentic Moko Toy Palette (Royal Blue, Coral Red, Sunny Gold, Emerald Mint, Moko Violet)
+const MOKO_BLOCK_PALETTE = [
+  { fill: '#1166FF', accent: '#60A5FA', darkShadow: '#0038A8' },
+  { fill: '#FF3B24', accent: '#FCA5A5', darkShadow: '#B91C1C' },
+  { fill: '#F59E0B', accent: '#FDE047', darkShadow: '#B45309' },
+  { fill: '#8B5CF6', accent: '#C4B5FD', darkShadow: '#5B21B6' },
+  { fill: '#10B981', accent: '#6EE7B7', darkShadow: '#047857' },
+  { fill: '#EC4899', accent: '#F9A8D4', darkShadow: '#9D174D' },
 ];
 
 type LayoutTemplate = Array<{ x: number; y: number; w: number; h: number }>;
 
-// 12 varied 3-block layouts engineered so there is always clear space for 1 or 2 people
+// 14 compact, well-spaced Moko toy block formations:
+// Smaller cubes/tiles that keep >65% of the live camera open and never clash with the top HUD.
 const BLOCK_LAYOUTS: LayoutTemplate[] = [
-  // 1. Center safe aisle
+  // 1. Center safe aisle with compact side cubes
   [
-    { x: 0.04, y: 0.14, w: 0.27, h: 0.78 },
-    { x: 0.69, y: 0.14, w: 0.27, h: 0.78 },
-    { x: 0.35, y: 0.05, w: 0.30, h: 0.21 },
+    { x: 0.08, y: 0.28, w: 0.19, h: 0.30 },
+    { x: 0.73, y: 0.28, w: 0.19, h: 0.30 },
+    { x: 0.41, y: 0.18, w: 0.18, h: 0.17 },
   ],
-  // 2. Center pillar (left or right safe)
+  // 2. Center floating cube (dodge left or right)
   [
-    { x: 0.38, y: 0.16, w: 0.24, h: 0.78 },
-    { x: 0.04, y: 0.05, w: 0.23, h: 0.22 },
-    { x: 0.73, y: 0.05, w: 0.23, h: 0.22 },
+    { x: 0.40, y: 0.34, w: 0.20, h: 0.32 },
+    { x: 0.09, y: 0.19, w: 0.16, h: 0.19 },
+    { x: 0.75, y: 0.19, w: 0.16, h: 0.19 },
   ],
-  // 3. Left zone open
+  // 3. Left zone open — 3 playful cubes on center-right
   [
-    { x: 0.42, y: 0.16, w: 0.24, h: 0.76 },
-    { x: 0.71, y: 0.12, w: 0.25, h: 0.80 },
-    { x: 0.04, y: 0.05, w: 0.30, h: 0.22 },
+    { x: 0.46, y: 0.25, w: 0.17, h: 0.26 },
+    { x: 0.72, y: 0.22, w: 0.18, h: 0.30 },
+    { x: 0.56, y: 0.62, w: 0.20, h: 0.24 },
   ],
-  // 4. Right zone open
+  // 4. Right zone open — 3 playful cubes on center-left
   [
-    { x: 0.04, y: 0.12, w: 0.25, h: 0.80 },
-    { x: 0.34, y: 0.16, w: 0.24, h: 0.76 },
-    { x: 0.66, y: 0.05, w: 0.30, h: 0.22 },
+    { x: 0.10, y: 0.22, w: 0.18, h: 0.30 },
+    { x: 0.37, y: 0.25, w: 0.17, h: 0.26 },
+    { x: 0.24, y: 0.62, w: 0.20, h: 0.24 },
   ],
-  // 5. Crouch tunnel! Wide upper block + edges
+  // 5. Crouch canopy! 3 overhead blocks (duck underneath!)
   [
-    { x: 0.16, y: 0.08, w: 0.68, h: 0.38 },
-    { x: 0.03, y: 0.18, w: 0.11, h: 0.74 },
-    { x: 0.86, y: 0.18, w: 0.11, h: 0.74 },
+    { x: 0.16, y: 0.20, w: 0.20, h: 0.21 },
+    { x: 0.40, y: 0.20, w: 0.20, h: 0.21 },
+    { x: 0.64, y: 0.20, w: 0.20, h: 0.21 },
   ],
-  // 6. Diagonal push right
+  // 6. Diagonal staircase right
   [
-    { x: 0.05, y: 0.08, w: 0.30, h: 0.38 },
-    { x: 0.33, y: 0.28, w: 0.28, h: 0.44 },
-    { x: 0.06, y: 0.54, w: 0.30, h: 0.38 },
+    { x: 0.09, y: 0.21, w: 0.17, h: 0.25 },
+    { x: 0.30, y: 0.42, w: 0.17, h: 0.25 },
+    { x: 0.11, y: 0.65, w: 0.17, h: 0.23 },
   ],
-  // 7. Diagonal push left
+  // 7. Diagonal staircase left
   [
-    { x: 0.65, y: 0.08, w: 0.30, h: 0.38 },
-    { x: 0.39, y: 0.28, w: 0.28, h: 0.44 },
-    { x: 0.64, y: 0.54, w: 0.30, h: 0.38 },
+    { x: 0.74, y: 0.21, w: 0.17, h: 0.25 },
+    { x: 0.53, y: 0.42, w: 0.17, h: 0.25 },
+    { x: 0.72, y: 0.65, w: 0.17, h: 0.23 },
   ],
-  // 8. Twin pillars with middle & side gaps
+  // 8. Twin side windows (great for 1P or 2P)
   [
-    { x: 0.22, y: 0.16, w: 0.17, h: 0.76 },
-    { x: 0.61, y: 0.16, w: 0.17, h: 0.76 },
-    { x: 0.40, y: 0.05, w: 0.20, h: 0.22 },
+    { x: 0.23, y: 0.32, w: 0.15, h: 0.30 },
+    { x: 0.62, y: 0.32, w: 0.15, h: 0.30 },
+    { x: 0.42, y: 0.19, w: 0.16, h: 0.18 },
   ],
-  // 9. Twin low corners (stand tall in middle)
+  // 9. Low corner hurdles (step to center)
   [
-    { x: 0.05, y: 0.44, w: 0.31, h: 0.48 },
-    { x: 0.64, y: 0.44, w: 0.31, h: 0.48 },
-    { x: 0.35, y: 0.05, w: 0.30, h: 0.21 },
+    { x: 0.08, y: 0.54, w: 0.21, h: 0.30 },
+    { x: 0.71, y: 0.54, w: 0.21, h: 0.30 },
+    { x: 0.41, y: 0.19, w: 0.18, h: 0.18 },
   ],
-  // 10. High ceiling wings (crouch or lower arms)
+  // 10. Four floating mini-cubes (checkerboard)
   [
-    { x: 0.04, y: 0.07, w: 0.32, h: 0.36 },
-    { x: 0.37, y: 0.07, w: 0.26, h: 0.39 },
-    { x: 0.64, y: 0.07, w: 0.32, h: 0.36 },
+    { x: 0.11, y: 0.23, w: 0.15, h: 0.22 },
+    { x: 0.42, y: 0.54, w: 0.16, h: 0.24 },
+    { x: 0.74, y: 0.23, w: 0.15, h: 0.22 },
+    { x: 0.42, y: 0.19, w: 0.16, h: 0.18 },
   ],
-  // 11. Two side windows (great for 1P or 2P!)
+  // 11. Center totem (two stacked small cubes, wide left & right lanes)
   [
-    { x: 0.30, y: 0.06, w: 0.40, h: 0.23 },
-    { x: 0.42, y: 0.29, w: 0.16, h: 0.63 },
-    { x: 0.31, y: 0.70, w: 0.38, h: 0.22 },
+    { x: 0.42, y: 0.22, w: 0.16, h: 0.23 },
+    { x: 0.42, y: 0.53, w: 0.16, h: 0.25 },
+    { x: 0.08, y: 0.65, w: 0.15, h: 0.21 },
+    { x: 0.77, y: 0.65, w: 0.15, h: 0.21 },
   ],
-  // 12. Floating trio checker
+  // 12. High wings + mid center step
   [
-    { x: 0.05, y: 0.12, w: 0.23, h: 0.44 },
-    { x: 0.40, y: 0.40, w: 0.22, h: 0.50 },
-    { x: 0.72, y: 0.12, w: 0.23, h: 0.44 },
+    { x: 0.08, y: 0.21, w: 0.20, h: 0.23 },
+    { x: 0.72, y: 0.21, w: 0.20, h: 0.23 },
+    { x: 0.41, y: 0.61, w: 0.18, h: 0.24 },
+  ],
+  // 13. Asymmetric diamond
+  [
+    { x: 0.42, y: 0.20, w: 0.16, h: 0.21 },
+    { x: 0.20, y: 0.44, w: 0.16, h: 0.24 },
+    { x: 0.64, y: 0.44, w: 0.16, h: 0.24 },
+  ],
+  // 14. Playful quartet corners (center completely free!)
+  [
+    { x: 0.09, y: 0.22, w: 0.16, h: 0.22 },
+    { x: 0.75, y: 0.22, w: 0.16, h: 0.22 },
+    { x: 0.09, y: 0.62, w: 0.16, h: 0.22 },
+    { x: 0.75, y: 0.62, w: 0.16, h: 0.22 },
   ],
 ];
 
@@ -155,15 +179,16 @@ function generateRoundBlocks(prevIdx: number): { blocks: BlockRect[]; layoutIdx:
   }
   const tpl = BLOCK_LAYOUTS[idx];
   const mirror = Math.random() < 0.5;
-  const paletteOffset = Math.floor(Math.random() * 3) * 3;
-  const jitterX = (Math.random() - 0.5) * 0.03;
-  const jitterY = (Math.random() - 0.5) * 0.025;
+  const paletteOffset = Math.floor(Math.random() * MOKO_BLOCK_PALETTE.length);
+  const jitterX = (Math.random() - 0.5) * 0.025;
+  const jitterY = (Math.random() - 0.5) * 0.02;
+  const moods: Array<'cheeky' | 'grumpy' | 'dizzy'> = ['cheeky', 'grumpy', 'dizzy'];
 
   const blocks: BlockRect[] = tpl.map((rect, i) => {
     const rawX = mirror ? 1 - rect.x - rect.w : rect.x;
-    const x = clamp(rawX + jitterX, 0.02, 0.98 - rect.w);
-    const y = clamp(rect.y + jitterY, 0.04, 0.96 - rect.h);
-    const pal = BLOCK_PALETTE[(paletteOffset + i) % BLOCK_PALETTE.length];
+    const x = clamp(rawX + jitterX, 0.03, 0.97 - rect.w);
+    const y = clamp(rect.y + jitterY, 0.16, 0.93 - rect.h);
+    const pal = MOKO_BLOCK_PALETTE[(paletteOffset + i) % MOKO_BLOCK_PALETTE.length];
     return {
       id: i + 1,
       x,
@@ -171,9 +196,9 @@ function generateRoundBlocks(prevIdx: number): { blocks: BlockRect[]; layoutIdx:
       w: rect.w,
       h: rect.h,
       fill: pal.fill,
-      stroke: pal.stroke,
+      accent: pal.accent,
       darkShadow: pal.darkShadow,
-      label: pal.label,
+      faceMood: moods[(paletteOffset + i) % moods.length],
     };
   });
 
@@ -190,7 +215,6 @@ function circleIntersectsRect(
   const nearestY = clamp(cy, rect.y, rect.y + rect.h);
   const dx = cx - nearestX;
   const dy = cy - nearestY;
-  // Convert to aspect-corrected squared distance (16:9 canvas)
   const dxPx = dx * 16;
   const dyPx = dy * 9;
   const rPx = r * 16;
@@ -220,23 +244,22 @@ function evaluateBodyVsBlocks(
 
   const samples: Array<{ x: number; y: number; r: number }> = [];
 
-  // Head circle
-  let headR = 0.036;
+  let headR = 0.034;
   if (lSh.v >= 0.22 && rSh.v >= 0.22) {
     const shDist = Math.hypot(lSh.x - rSh.x, (lSh.y - rSh.y) * (9 / 16));
-    headR = clamp(shDist * 0.42, 0.028, 0.062);
+    headR = clamp(shDist * 0.4, 0.026, 0.058);
   }
   if (nose.v >= 0.22) {
     samples.push({ x: nose.x, y: nose.y + headR * 0.18, r: headR });
   }
 
-  // Limb & torso bone segments
   for (const [a, b] of SKELETON_LINKS) {
     const p1 = pts[a];
     const p2 = pts[b];
     if (!p1 || !p2 || p1.v < 0.22 || p2.v < 0.22) continue;
-    const isTorsoSide = (a === 1 && b === 7) || (a === 2 && b === 8) || (a === 1 && b === 2) || (a === 7 && b === 8);
-    const segR = isTorsoSide ? 0.022 : 0.017;
+    const isTorsoSide =
+      (a === 1 && b === 7) || (a === 2 && b === 8) || (a === 1 && b === 2) || (a === 7 && b === 8);
+    const segR = isTorsoSide ? 0.021 : 0.016;
     const steps = 5;
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
@@ -248,7 +271,6 @@ function evaluateBodyVsBlocks(
     }
   }
 
-  // Torso interior fill points so narrow/center blocks inside chest always register
   if (lSh.v >= 0.22 && rSh.v >= 0.22 && lHip.v >= 0.22 && rHip.v >= 0.22) {
     for (let u = 0.25; u <= 0.75; u += 0.25) {
       const topX = lSh.x + (rSh.x - lSh.x) * u;
@@ -259,22 +281,21 @@ function evaluateBodyVsBlocks(
         samples.push({
           x: topX + (botX - topX) * v,
           y: topY + (botY - topY) * v,
-          r: 0.024,
+          r: 0.022,
         });
       }
     }
   }
 
-  // Extrapolate shins/ankles down from knees when visible
   if (lHip.v >= 0.22 && lKnee.v >= 0.22) {
     const shinDy = clamp((lKnee.y - lHip.y) * 0.78, 0.04, 0.22);
-    samples.push({ x: lKnee.x, y: clamp(lKnee.y + shinDy * 0.5, 0, 0.98), r: 0.017 });
-    samples.push({ x: lKnee.x, y: clamp(lKnee.y + shinDy, 0, 0.98), r: 0.018 });
+    samples.push({ x: lKnee.x, y: clamp(lKnee.y + shinDy * 0.5, 0, 0.98), r: 0.016 });
+    samples.push({ x: lKnee.x, y: clamp(lKnee.y + shinDy, 0, 0.98), r: 0.017 });
   }
   if (rHip.v >= 0.22 && rKnee.v >= 0.22) {
     const shinDy = clamp((rKnee.y - rHip.y) * 0.78, 0.04, 0.22);
-    samples.push({ x: rKnee.x, y: clamp(rKnee.y + shinDy * 0.5, 0, 0.98), r: 0.017 });
-    samples.push({ x: rKnee.x, y: clamp(rKnee.y + shinDy, 0, 0.98), r: 0.018 });
+    samples.push({ x: rKnee.x, y: clamp(rKnee.y + shinDy * 0.5, 0, 0.98), r: 0.016 });
+    samples.push({ x: rKnee.x, y: clamp(rKnee.y + shinDy, 0, 0.98), r: 0.017 });
   }
 
   const touchedSet = new Set<number>();
@@ -303,23 +324,23 @@ function evaluateBodyVsBlocks(
 }
 
 function buildDummySkeleton(cx: number, cy: number, crouch: boolean): MiniSkeletonPoint[] {
-  const hScale = crouch ? 0.58 : 1;
-  const top = cy - 0.24 * hScale;
+  const hScale = crouch ? 0.56 : 1;
+  const top = cy - 0.23 * hScale;
   const shY = top + 0.09 * hScale;
-  const hipY = top + 0.27 * hScale;
-  const kneeY = top + 0.42 * hScale;
+  const hipY = top + 0.26 * hScale;
+  const kneeY = top + 0.4 * hScale;
   return [
-    { x: cx, y: top, v: 0.95 }, // 0 nose
-    { x: cx - 0.045, y: shY, v: 0.95 }, // 1 lSh
-    { x: cx + 0.045, y: shY, v: 0.95 }, // 2 rSh
-    { x: cx - 0.075, y: shY + 0.08 * hScale, v: 0.95 }, // 3 lElb
-    { x: cx + 0.075, y: shY + 0.08 * hScale, v: 0.95 }, // 4 rElb
-    { x: cx - 0.085, y: shY + 0.16 * hScale, v: 0.95 }, // 5 lWrist
-    { x: cx + 0.085, y: shY + 0.16 * hScale, v: 0.95 }, // 6 rWrist
-    { x: cx - 0.032, y: hipY, v: 0.95 }, // 7 lHip
-    { x: cx + 0.032, y: hipY, v: 0.95 }, // 8 rHip
-    { x: cx - 0.035, y: kneeY, v: 0.95 }, // 9 lKnee
-    { x: cx + 0.035, y: kneeY, v: 0.95 }, // 10 rKnee
+    { x: cx, y: top, v: 0.95 },
+    { x: cx - 0.042, y: shY, v: 0.95 },
+    { x: cx + 0.042, y: shY, v: 0.95 },
+    { x: cx - 0.072, y: shY + 0.08 * hScale, v: 0.95 },
+    { x: cx + 0.072, y: shY + 0.08 * hScale, v: 0.95 },
+    { x: cx - 0.082, y: shY + 0.15 * hScale, v: 0.95 },
+    { x: cx + 0.082, y: shY + 0.15 * hScale, v: 0.95 },
+    { x: cx - 0.03, y: hipY, v: 0.95 },
+    { x: cx + 0.03, y: hipY, v: 0.95 },
+    { x: cx - 0.034, y: kneeY, v: 0.95 },
+    { x: cx + 0.034, y: kneeY, v: 0.95 },
   ];
 }
 
@@ -345,6 +366,250 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function drawMokoCartoonBackdrop(ctx: CanvasRenderingContext2D, now: number) {
+  // Bright Moko Sky gradient (matches JumpContest / SpeedRun / Moko Menu)
+  const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+  sky.addColorStop(0, '#0EA5E9');
+  sky.addColorStop(0.58, '#7DD3FC');
+  sky.addColorStop(1, '#E0F2FE');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // Soft sunlit rays from top center
+  ctx.save();
+  ctx.translate(CANVAS_W * 0.5, -60);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+  for (let i = 0; i < 8; i++) {
+    const a = -0.85 + i * 0.24 + Math.sin(now * 0.0004) * 0.03;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.sin(a) * 1100, Math.cos(a) * 1100);
+    ctx.lineTo(Math.sin(a + 0.1) * 1100, Math.cos(a + 0.1) * 1100);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Fluffy Cartoon Clouds
+  const drawCloud = (cx: number, cy: number, scale: number) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    ctx.arc(-38, 10, 26, 0, Math.PI * 2);
+    ctx.arc(0, -6, 36, 0, Math.PI * 2);
+    ctx.arc(40, 10, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  const drift = Math.sin(now * 0.00035) * 18;
+  drawCloud(210 + drift, 150, 1.25);
+  drawCloud(1050 - drift, 175, 1.1);
+  drawCloud(640 + drift * 0.6, 115, 0.85);
+
+  // Rolling Moko Meadow Hills
+  ctx.fillStyle = '#84CC16';
+  ctx.beginPath();
+  ctx.ellipse(320, CANVAS_H + 35, 520, 155, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#65A30D';
+  ctx.beginPath();
+  ctx.ellipse(980, CANVAS_H + 45, 540, 165, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#A3E635';
+  ctx.beginPath();
+  ctx.ellipse(640, CANVAS_H + 60, 760, 120, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawMoko2DCartoonBlock(
+  ctx: CanvasRenderingContext2D,
+  blk: BlockRect,
+  idx: number,
+  popScale: number,
+  isTouched: boolean,
+  showSafeGreen: boolean,
+  now: number,
+) {
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.022);
+  const rawW = blk.w * CANVAS_W;
+  const rawH = blk.h * CANVAS_H;
+  const floatY = Math.sin(now * 0.0034 + idx * 1.3) * 5;
+  const shakeX = isTouched ? Math.sin(now * 0.065 + idx) * 6 : 0;
+
+  const cx = blk.x * CANVAS_W + rawW * 0.5 + shakeX;
+  const cy = blk.y * CANVAS_H + rawH * 0.5 + floatY;
+  const w = rawW * popScale;
+  const h = rawH * popScale;
+  const x = cx - w * 0.5;
+  const y = cy - h * 0.5;
+  const radius = Math.min(28, Math.min(w, h) * 0.2);
+
+  const mainFill = showSafeGreen
+    ? '#10B981'
+    : isTouched
+      ? pulse > 0.5
+        ? '#FF2D55'
+        : '#EF4444'
+      : blk.fill;
+  const extrudeColor = showSafeGreen
+    ? '#047857'
+    : isTouched
+      ? '#991B1B'
+      : blk.darkShadow;
+  const highlightColor = showSafeGreen
+    ? '#6EE7B7'
+    : isTouched
+      ? '#FCA5A5'
+      : blk.accent;
+
+  ctx.save();
+
+  // Soft ground/ambient shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+  drawRoundedRectPath(ctx, x + 6, y + 14, w, h, radius);
+  ctx.fill();
+
+  // 3D Cartoon Bottom Extrude Lip (Moko toy block feel)
+  ctx.fillStyle = extrudeColor;
+  drawRoundedRectPath(ctx, x, y + 10, w, h, radius);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#0F172A';
+  ctx.stroke();
+
+  // Main Rounded Block Body
+  ctx.fillStyle = mainFill;
+  drawRoundedRectPath(ctx, x, y, w, h, radius);
+  ctx.fill();
+
+  // Glossy specular sheen & subtle Moko dots clipped inside
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  // Top glossy curved reflection
+  ctx.fillStyle = highlightColor;
+  ctx.globalAlpha = 0.42;
+  drawRoundedRectPath(ctx, x + 8, y + 6, w - 16, Math.max(16, h * 0.24), radius * 0.7);
+  ctx.fill();
+
+  // Subtle decorative Moko corner dots
+  ctx.fillStyle = '#FFFFFF';
+  ctx.globalAlpha = 0.22;
+  ctx.beginPath();
+  ctx.arc(x + 22, y + 22, 6, 0, Math.PI * 2);
+  ctx.arc(x + w - 22, y + 22, 6, 0, Math.PI * 2);
+  ctx.arc(x + 22, y + h - 22, 6, 0, Math.PI * 2);
+  ctx.arc(x + w - 22, y + h - 22, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Outer Sticker White Border + Bold Ink Outline
+  ctx.lineWidth = isTouched ? 9 : 7;
+  ctx.strokeStyle = isTouched ? '#FACC15' : '#FFFDF8';
+  drawRoundedRectPath(ctx, x, y, w, h, radius);
+  ctx.stroke();
+
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = '#0F172A';
+  drawRoundedRectPath(ctx, x, y, w, h, radius);
+  ctx.stroke();
+
+  // Cute Expressive Moko Cartoon Face in center
+  const faceScale = clamp(Math.min(w, h) / 145, 0.58, 1.15);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(faceScale, faceScale);
+
+  // Eyes
+  const eyeX = 21;
+  const eyeY = -8;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3;
+
+  ctx.beginPath();
+  ctx.ellipse(-eyeX, eyeY, 12, 14.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(eyeX, eyeY, 12, 14.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  if (showSafeGreen) {
+    // Happy curved celebration eyes
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(-eyeX, eyeY + 2, 6, Math.PI, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(eyeX, eyeY + 2, 6, Math.PI, 0);
+    ctx.stroke();
+
+    // Big happy grin
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(0, 14, 13, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Pupils + glossy eye dots
+    const lookX = Math.sin(now * 0.0025 + idx) * 2.5;
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(-eyeX + lookX, eyeY + 1, 6.2, 0, Math.PI * 2);
+    ctx.arc(eyeX + lookX, eyeY + 1, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(-eyeX + lookX - 2.2, eyeY - 2.2, 2.2, 0, Math.PI * 2);
+    ctx.arc(eyeX + lookX - 2.2, eyeY - 2.2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cheeky / angry eyebrows
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    const browTilt = isTouched ? 7 : 4;
+    ctx.beginPath();
+    ctx.moveTo(-eyeX - 11, eyeY - 19 - browTilt * 0.4);
+    ctx.lineTo(-eyeX + 10, eyeY - 15 + browTilt);
+    ctx.moveTo(eyeX + 11, eyeY - 19 - browTilt * 0.4);
+    ctx.lineTo(eyeX - 10, eyeY - 15 + browTilt);
+    ctx.stroke();
+
+    // Mouth
+    if (isTouched) {
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.ellipse(0, 18, 10, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FB7185';
+      ctx.beginPath();
+      ctx.ellipse(0, 24, 6, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 14, 10, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.restore();
+}
+
 function drawPlayerSkeletonOverlay(
   ctx: CanvasRenderingContext2D,
   pts: MiniSkeletonPoint[] | undefined,
@@ -357,9 +622,9 @@ function drawPlayerSkeletonOverlay(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Dark outer outline
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-  ctx.lineWidth = 9;
+  // Crisp white Moko sticker outline
+  ctx.strokeStyle = '#FFFDF8';
+  ctx.lineWidth = 12;
   for (const [a, b] of SKELETON_LINKS) {
     const p1 = pts[a];
     const p2 = pts[b];
@@ -370,9 +635,9 @@ function drawPlayerSkeletonOverlay(
     ctx.stroke();
   }
 
-  // Colored inner glow skeleton
+  // Colored Moko body silhouette
   ctx.strokeStyle = isTouching ? '#FF2D55' : color;
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 6.5;
   for (const [a, b] of SKELETON_LINKS) {
     const p1 = pts[a];
     const p2 = pts[b];
@@ -383,32 +648,66 @@ function drawPlayerSkeletonOverlay(
     ctx.stroke();
   }
 
-  // Head ring
+  // Head ring + golden Moko mini-crown
   const nose = pts[0];
   const lSh = pts[1];
   const rSh = pts[2];
   if (nose.v >= 0.22) {
-    let headR = 32;
+    let headR = 30;
     if (lSh.v >= 0.22 && rSh.v >= 0.22) {
-      headR = clamp(Math.hypot(lSh.x - rSh.x, (lSh.y - rSh.y) * (9 / 16)) * CANVAS_W * 0.42, 24, 54);
+      headR = clamp(
+        Math.hypot(lSh.x - rSh.x, (lSh.y - rSh.y) * (9 / 16)) * CANVAS_W * 0.4,
+        22,
+        50,
+      );
     }
+    const hx = nose.x * CANVAS_W;
+    const hy = nose.y * CANVAS_H + headR * 0.18;
+
     ctx.beginPath();
-    ctx.arc(nose.x * CANVAS_W, nose.y * CANVAS_H + headR * 0.18, headR, 0, Math.PI * 2);
-    ctx.lineWidth = 4.5;
+    ctx.arc(hx, hy, headR, 0, Math.PI * 2);
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = '#FFFDF8';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(hx, hy, headR, 0, Math.PI * 2);
+    ctx.lineWidth = 3.5;
     ctx.strokeStyle = isTouching ? '#FF2D55' : color;
-    ctx.fillStyle = isTouching ? 'rgba(255, 45, 85, 0.22)' : 'rgba(56, 189, 248, 0.16)';
+    ctx.fillStyle = isTouching ? 'rgba(255, 45, 85, 0.22)' : 'rgba(17, 102, 255, 0.14)';
     ctx.fill();
+    ctx.stroke();
+
+    // Tiny golden Moko crown above head
+    const cw = Math.max(20, headR * 0.68);
+    const cy = hy - headR - 6;
+    ctx.beginPath();
+    ctx.moveTo(hx - cw * 0.55, cy);
+    ctx.lineTo(hx - cw * 0.65, cy - cw * 0.55);
+    ctx.lineTo(hx - cw * 0.2, cy - cw * 0.22);
+    ctx.lineTo(hx, cy - cw * 0.68);
+    ctx.lineTo(hx + cw * 0.2, cy - cw * 0.22);
+    ctx.lineTo(hx + cw * 0.65, cy - cw * 0.55);
+    ctx.lineTo(hx + cw * 0.55, cy);
+    ctx.closePath();
+    ctx.fillStyle = '#FACC15';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#FFFFFF';
     ctx.stroke();
   }
 
-  // Joints
+  // Cartoon rounded joints
   for (let i = 1; i < pts.length; i++) {
     const p = pts[i];
     if (!p || p.v < 0.22) continue;
     ctx.beginPath();
-    ctx.arc(p.x * CANVAS_W, p.y * CANVAS_H, 5.5, 0, Math.PI * 2);
+    ctx.arc(p.x * CANVAS_W, p.y * CANVAS_H, 6, 0, Math.PI * 2);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = isTouching ? '#FF2D55' : color;
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -433,11 +732,25 @@ export function ArBlocksGame({
   const [hasBodyDetected, setHasBodyDetected] = useState(false);
   const [touchWarning, setTouchWarning] = useState(false);
   const [useDummyControls, setUseDummyControls] = useState(false);
+  const [visualStyle, setVisualStyle] = useState<BlockVisualStyle>(() => {
+    try {
+      const saved = window.localStorage.getItem(STYLE_STORAGE_KEY);
+      return saved === '2d' ? '2d' : '3d';
+    } catch {
+      return '3d';
+    }
+  });
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const threeMountRef = useRef<HTMLDivElement | null>(null);
+  const threeRendererRef = useRef<MokoBlocks3DRenderer | null>(null);
+
   const phaseRef = useRef<Phase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
+  const visualStyleRef = useRef<BlockVisualStyle>(visualStyle);
   playerCountRef.current = playerCount;
+  visualStyleRef.current = visualStyle;
 
   const roundRef = useRef(0);
   const countdownLeftRef = useRef(COUNTDOWN_SEC);
@@ -450,20 +763,67 @@ export function ArBlocksGame({
   const touchedIdsRef = useRef<number[]>([]);
   const spawnPopRef = useRef(1);
 
-  // Camera preview frame image + frozen frame when losing
   const livePreviewImgRef = useRef<HTMLImageElement | null>(null);
   const hasRemotePreviewRef = useRef(false);
   const lastPreviewAtRef = useRef(0);
 
-  // Live telemetry cache (up to 350ms grace against single-frame drops)
   const latestP1Ref = useRef<TelemetryPacket | null>(telemetryP1);
   const latestP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
   const lastValidSkelP1Ref = useRef<{ pts: MiniSkeletonPoint[]; at: number } | null>(null);
   const lastValidSkelP2Ref = useRef<{ pts: MiniSkeletonPoint[]; at: number } | null>(null);
 
-  // Optional keyboard fallback avatar if playing without camera
-  const dummyPosRef = useRef({ x: 0.5, y: 0.62, crouch: false });
+  const dummyPosRef = useRef({ x: 0.5, y: 0.64, crouch: false });
   const dummyKeysRef = useRef({ left: false, right: false, down: false });
+
+  const handleStyleChange = useCallback((next: BlockVisualStyle) => {
+    setVisualStyle(next);
+    try {
+      window.localStorage.setItem(STYLE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
+
+  // Initialize / dispose transparent 3D Three.js overlay when style === '3d'
+  useEffect(() => {
+    if (visualStyle !== '3d' || webglUnavailable) {
+      threeRendererRef.current?.dispose();
+      threeRendererRef.current = null;
+      return;
+    }
+
+    const mount = threeMountRef.current;
+    if (!mount) return;
+
+    let renderer: MokoBlocks3DRenderer | null = null;
+    try {
+      renderer = new MokoBlocks3DRenderer(mount, () => {
+        setWebglUnavailable(true);
+        setVisualStyle('2d');
+      });
+      threeRendererRef.current = renderer;
+    } catch {
+      setWebglUnavailable(true);
+      setVisualStyle('2d');
+      return;
+    }
+
+    const ro = new ResizeObserver(() => {
+      renderer?.resize();
+    });
+    ro.observe(mount);
+
+    const unregister = registerMemoryCleanup(() => {
+      renderer?.dispose();
+    });
+
+    return () => {
+      unregister();
+      ro.disconnect();
+      renderer?.dispose();
+      threeRendererRef.current = null;
+    };
+  }, [visualStyle, webglUnavailable]);
 
   useEffect(() => {
     if (telemetryP1) {
@@ -572,7 +932,7 @@ export function ArBlocksGame({
     };
   }, []);
 
-  // Keyboard shortcuts (Space/Enter to start/retry, Arrows/WASD for fallback tester)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.code === 'Enter') {
@@ -611,7 +971,7 @@ export function ArBlocksGame({
     };
   }, [startGame]);
 
-  // Main 60FPS render + countdown + collision loop
+  // Main 60FPS loop (handles physics/collisions + 2D canvas + 3D WebGL overlay)
   useEffect(() => {
     let rafId = 0;
     let prevTs = performance.now();
@@ -644,14 +1004,20 @@ export function ArBlocksGame({
       const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
       prevTs = now;
 
-      // Update optional test character movement
-      if (dummyKeysRef.current.left) dummyPosRef.current.x = clamp(dummyPosRef.current.x - dt * 0.55, 0.08, 0.92);
-      if (dummyKeysRef.current.right) dummyPosRef.current.x = clamp(dummyPosRef.current.x + dt * 0.55, 0.08, 0.92);
+      if (dummyKeysRef.current.left) {
+        dummyPosRef.current.x = clamp(dummyPosRef.current.x - dt * 0.55, 0.08, 0.92);
+      }
+      if (dummyKeysRef.current.right) {
+        dummyPosRef.current.x = clamp(dummyPosRef.current.x + dt * 0.55, 0.08, 0.92);
+      }
       dummyPosRef.current.crouch = dummyKeysRef.current.down;
 
       const localVideo = localVideoRef?.current;
-      const localVideoActive = Boolean(localVideo && localVideo.readyState >= 2 && localVideo.videoWidth > 0);
-      const remoteCamActive = hasRemotePreviewRef.current && now - lastPreviewAtRef.current < 3500;
+      const localVideoActive = Boolean(
+        localVideo && localVideo.readyState >= 2 && localVideo.videoWidth > 0,
+      );
+      const remoteCamActive =
+        hasRemotePreviewRef.current && now - lastPreviewAtRef.current < 3500;
       const camActive = localVideoActive || remoteCamActive;
 
       const { p1, p2 } = getSkeletons(now);
@@ -670,7 +1036,6 @@ export function ArBlocksGame({
 
       spawnPopRef.current = Math.min(1, spawnPopRef.current + dt * 6);
 
-      // Phase transitions
       if (phaseRef.current === 'COUNTDOWN') {
         countdownLeftRef.current = Math.max(0, countdownLeftRef.current - dt);
         touchedIdsRef.current = activeTouched;
@@ -684,7 +1049,6 @@ export function ArBlocksGame({
         }
 
         if (countdownLeftRef.current <= 0) {
-          // Evaluate final instant at 0!
           const p1Hit = res1.touchedBlockIds.length > 0;
           const p2Hit = playerCountRef.current === 2 && res2.touchedBlockIds.length > 0;
 
@@ -705,15 +1069,30 @@ export function ArBlocksGame({
             setBestScore((b) => Math.max(b, roundRef.current));
             soundFx.playResumeSuccess();
             emitSnapshot('PLAYING', roundRef.current, COUNTDOWN_SEC);
+
+            if (threeRendererRef.current) {
+              for (const blk of blocks) {
+                threeRendererRef.current.spawnBurst(
+                  blk.x + blk.w * 0.5,
+                  blk.y + blk.h * 0.5,
+                  '#10B981',
+                  7,
+                );
+              }
+            }
           } else {
             soundFx.playObstacleBonk();
+            if (threeRendererRef.current) {
+              for (const hp of activeHits.slice(0, 4)) {
+                threeRendererRef.current.spawnBurst(hp.x, hp.y, '#FF2D55', 10);
+              }
+            }
           }
         }
       } else if (phaseRef.current === 'JUDGING') {
         judgeLeftRef.current -= dt;
         if (judgeLeftRef.current <= 0) {
           if (judgeOutcomeRef.current === 'SAFE') {
-            // Change block positions and start a fresh 3-second countdown!
             spawnNextBlocks();
             countdownLeftRef.current = COUNTDOWN_SEC;
             lastBeatIntRef.current = 4;
@@ -746,13 +1125,19 @@ export function ArBlocksGame({
         setTouchWarning(activeTouched.length > 0);
       }
 
-      // Render 1280x720 AR scene onto canvas
+      const popScale = 0.78 + 0.22 * Math.sin(spawnPopRef.current * Math.PI * 0.5);
+      const showSafeGreen =
+        phaseRef.current === 'JUDGING' && judgeOutcomeRef.current === 'SAFE';
+      const blocksVisible = phaseRef.current !== 'READY';
+      const render3D =
+        visualStyleRef.current === '3d' && Boolean(threeRendererRef.current);
+
+      // 1) Render 2D camera / Moko backdrop + skeleton + optional 2D cartoon blocks
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (canvas && ctx) {
         ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-        // 1) Real Camera Feed Background
         if (localVideoActive && localVideo) {
           ctx.save();
           ctx.translate(CANVAS_W, 0);
@@ -762,148 +1147,72 @@ export function ArBlocksGame({
         } else if (livePreviewImgRef.current && livePreviewImgRef.current.complete) {
           ctx.drawImage(livePreviewImgRef.current, 0, 0, CANVAS_W, CANVAS_H);
         } else {
-          // Crisp fallback studio backdrop when camera hasn't arrived yet
-          const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-          grad.addColorStop(0, '#0F172A');
-          grad.addColorStop(1, '#1E293B');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-          // Subtle grid
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
-          ctx.lineWidth = 2;
-          for (let gx = 80; gx < CANVAS_W; gx += 80) {
-            ctx.beginPath();
-            ctx.moveTo(gx, 0);
-            ctx.lineTo(gx, CANVAS_H);
-            ctx.stroke();
-          }
-          for (let gy = 80; gy < CANVAS_H; gy += 80) {
-            ctx.beginPath();
-            ctx.moveTo(0, gy);
-            ctx.lineTo(CANVAS_W, gy);
-            ctx.stroke();
-          }
+          drawMokoCartoonBackdrop(ctx, now);
         }
 
-        // Slight vignette to make blocks & countdown pop over real living room lighting
+        // Gentle vignette for contrast
         const vig = ctx.createRadialGradient(
           CANVAS_W * 0.5,
           CANVAS_H * 0.5,
-          CANVAS_H * 0.35,
+          CANVAS_H * 0.36,
           CANVAS_W * 0.5,
           CANVAS_H * 0.5,
-          CANVAS_W * 0.72,
+          CANVAS_W * 0.75,
         );
         vig.addColorStop(0, 'rgba(0,0,0,0)');
-        vig.addColorStop(1, 'rgba(2, 6, 23, 0.38)');
+        vig.addColorStop(1, 'rgba(0, 34, 128, 0.22)');
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-        // 2) Draw 3 Fixed Superimposed Blocks (visible during COUNTDOWN, JUDGING, and preview behind GAME_OVER)
-        if (phaseRef.current !== 'READY') {
-          const popScale = 0.82 + 0.18 * Math.sin(spawnPopRef.current * Math.PI * 0.5);
-          const flashPulse = 0.5 + 0.5 * Math.sin(now * 0.022);
-          const showSafeGreen =
-            phaseRef.current === 'JUDGING' && judgeOutcomeRef.current === 'SAFE';
-
-          for (const blk of blocks) {
+        // Draw 2D Moko Cartoon Blocks when in 2D mode (or WebGL fallback)
+        if (blocksVisible && !render3D) {
+          blocks.forEach((blk, idx) => {
             const isTouched = touchedIdsRef.current.includes(blk.id);
-            const rawW = blk.w * CANVAS_W;
-            const rawH = blk.h * CANVAS_H;
-            const cx = blk.x * CANVAS_W + rawW * 0.5;
-            const cy = blk.y * CANVAS_H + rawH * 0.5;
-            const w = rawW * popScale;
-            const h = rawH * popScale;
-            const x = cx - w * 0.5;
-            const y = cy - h * 0.5;
-
-            ctx.save();
-
-            // Outer drop shadow
-            ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
-            drawRoundedRectPath(ctx, x + 5, y + 8, w, h, 22);
-            ctx.fill();
-
-            // Block base body
-            let fillCol = blk.fill;
-            if (showSafeGreen) {
-              fillCol = '#22C55E';
-            } else if (isTouched) {
-              fillCol = flashPulse > 0.5 ? '#FF1744' : '#DC2626';
-            }
-
-            ctx.globalAlpha = isTouched ? 0.92 : 0.82;
-            ctx.fillStyle = fillCol;
-            drawRoundedRectPath(ctx, x, y, w, h, 22);
-            ctx.fill();
-            ctx.globalAlpha = 1;
-
-            // Diagonal warning stripes clipped inside block
-            ctx.save();
-            drawRoundedRectPath(ctx, x, y, w, h, 22);
-            ctx.clip();
-            ctx.fillStyle = isTouched
-              ? 'rgba(255, 255, 255, 0.28)'
-              : 'rgba(255, 255, 255, 0.14)';
-            for (let sx = x - h; sx < x + w + h; sx += 44) {
-              ctx.beginPath();
-              ctx.moveTo(sx, y);
-              ctx.lineTo(sx + 20, y);
-              ctx.lineTo(sx + 20 - h * 0.55, y + h);
-              ctx.lineTo(sx - h * 0.55, y + h);
-              ctx.closePath();
-              ctx.fill();
-            }
-
-            // Top glossy bevel highlight
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-            ctx.fillRect(x, y, w, Math.min(20, h * 0.18));
-            ctx.restore();
-
-            // Crisp thick border
-            ctx.lineWidth = isTouched ? 8 : 5;
-            ctx.strokeStyle = isTouched ? '#FACC15' : '#FFFFFF';
-            drawRoundedRectPath(ctx, x, y, w, h, 22);
-            ctx.stroke();
-
-            // Center warning icon inside block
-            ctx.fillStyle = '#FFFFFF';
-            ctx.font = '900 26px system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.shadowColor = 'rgba(0,0,0,0.6)';
-            ctx.shadowBlur = 6;
-            ctx.fillText(
-              isTouched ? '💥 ¡TOCADO!' : showSafeGreen ? '✅ ¡LIBRE!' : '⛔ NO TOCAR',
-              cx,
-              cy,
-            );
-
-            ctx.restore();
-          }
+            drawMoko2DCartoonBlock(ctx, blk, idx, popScale, isTouched, showSafeGreen, now);
+          });
         }
 
-        // 3) Draw Live Player Skeleton(s) Over Camera + Impact Dots
+        // Draw Moko Player Skeleton(s)
         if (p1) {
-          drawPlayerSkeletonOverlay(ctx, p1, '#38BDF8', res1.touchedBlockIds.length > 0);
+          drawPlayerSkeletonOverlay(ctx, p1, '#1166FF', res1.touchedBlockIds.length > 0);
         }
         if (playerCountRef.current === 2 && p2) {
-          drawPlayerSkeletonOverlay(ctx, p2, '#FB7185', res2.touchedBlockIds.length > 0);
+          drawPlayerSkeletonOverlay(ctx, p2, '#FF3B24', res2.touchedBlockIds.length > 0);
         }
 
-        // Impact sparks where body touches a block
+        // Comic starburst dots where body touches a block
         for (const hp of hitPointsRef.current) {
           ctx.save();
-          ctx.beginPath();
-          ctx.arc(hp.x * CANVAS_W, hp.y * CANVAS_H, 16, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
-          ctx.fill();
+          ctx.translate(hp.x * CANVAS_W, hp.y * CANVAS_H);
+          ctx.fillStyle = '#FACC15';
+          ctx.strokeStyle = '#FF2D55';
           ctx.lineWidth = 4;
-          ctx.strokeStyle = '#FF1744';
+          ctx.beginPath();
+          for (let i = 0; i < 12; i++) {
+            const r = i % 2 === 0 ? 18 : 9;
+            const a = (Math.PI * 2 * i) / 12 + now * 0.008;
+            if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+            else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
           ctx.stroke();
           ctx.restore();
         }
+      }
+
+      // 2) Render 3D WebGL Moko Toy Blocks overlay when in 3D mode
+      if (render3D && threeRendererRef.current) {
+        threeRendererRef.current.render({
+          blocks,
+          visible: blocksVisible,
+          touchedIds: touchedIdsRef.current,
+          showSafeGreen,
+          outcome: judgeOutcomeRef.current,
+          popScale,
+          nowMs: now,
+          dtSec: dt,
+        });
       }
 
       rafId = requestAnimationFrame(tick);
@@ -915,17 +1224,18 @@ export function ArBlocksGame({
 
   const progressRatio =
     phase === 'COUNTDOWN' ? clamp(countdownLeftRef.current / COUNTDOWN_SEC, 0, 1) : 0;
+  const stopwatchAngle = (1 - progressRatio) * 360;
 
   return (
     <div
       className={
         fullscreenLayout
           ? 'relative w-full h-full bg-[#061529] flex items-center justify-center overflow-hidden select-none'
-          : 'relative w-full aspect-video bg-[#061529] rounded-3xl overflow-hidden border-4 border-sky-400/50 shadow-2xl select-none'
+          : 'relative w-full aspect-video bg-[#061529] rounded-3xl overflow-hidden border-4 border-[#93C5FD]/60 shadow-2xl select-none'
       }
     >
-      {/* 16:9 Stage Container ensures 1:1 coordinate lock between camera feed, skeleton, and blocks */}
-      <div className="relative w-full h-full max-w-full max-h-full aspect-video flex items-center justify-center bg-slate-950">
+      {/* 16:9 Stage Container: 1:1 coordinate lock between camera feed, skeleton, 2D and 3D blocks */}
+      <div className="relative w-full h-full max-w-full max-h-full aspect-video flex items-center justify-center bg-[#0EA5E9]">
         <canvas
           ref={canvasRef}
           width={CANVAS_W}
@@ -933,68 +1243,192 @@ export function ArBlocksGame({
           className="w-full h-full object-contain block"
         />
 
-        {/* TOP HUD: Round Counter, Center 3-Second Countdown, Record */}
+        {/* Transparent 3D Three.js Overlay aligned 1:1 with the 16:9 canvas */}
+        <div
+          ref={threeMountRef}
+          className="pointer-events-none absolute inset-0 w-full h-full z-10"
+          aria-hidden="true"
+        />
+
+        {/* MOKO BRAND TOP HUD */}
         {phase !== 'READY' && (
-          <div className="pointer-events-none absolute top-3 inset-x-4 flex items-start justify-between gap-3 z-20">
-            {/* Rounds survived */}
-            <div className="bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-white rounded-2xl px-4 py-2 shadow-[0_5px_0_#002280] text-white">
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-sky-100">
-                Ronda
+          <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 flex items-start justify-between gap-2 z-20">
+            {/* Top-Left: Blue Spiky Mascot Rounds Counter */}
+            <div className="relative flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">
+              {/* Comic yellow rays */}
+              <div
+                className="pointer-events-none absolute -top-2.5 -left-2 flex gap-1"
+                aria-hidden="true"
+              >
+                <span className="block w-1.5 h-3.5 bg-[#FDE047] rounded-full -rotate-12" />
+                <span className="block w-1.5 h-3 bg-[#FDE047] rounded-full rotate-12" />
               </div>
-              <div className="font-cartoon text-2xl sm:text-3xl font-extrabold tabular-nums leading-none">
-                {rounds}
+
+              <div className="scale-90 -my-2 -ml-1">
+                <BlueHudHead />
+              </div>
+              <div className="leading-none">
+                <div className="font-cartoon text-[10px] sm:text-xs font-bold uppercase tracking-wider text-sky-100">
+                  Rondas
+                </div>
+                <div
+                  className="font-cartoon tabular-nums text-3xl sm:text-4xl font-bold text-white leading-none"
+                  style={{ textShadow: '0 2px 0 #002280' }}
+                >
+                  {rounds}
+                </div>
               </div>
             </div>
 
-            {/* Big 3-Second Countdown Pill */}
-            <div className="flex flex-col items-center">
-              <div
-                className={`border-[4px] border-white rounded-3xl px-6 py-2 shadow-[0_6px_0_rgba(15,23,42,0.55)] text-center transition-colors ${
-                  phase === 'JUDGING'
-                    ? judgeOutcome === 'SAFE'
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-red-600 text-white'
-                    : touchWarning
-                      ? 'bg-red-600 text-white'
-                      : 'bg-[#FACC15] text-slate-950'
-                }`}
-              >
-                {phase === 'COUNTDOWN' ? (
-                  <div className="flex items-center gap-3">
-                    <span className="font-cartoon text-3xl sm:text-5xl font-extrabold tabular-nums leading-none">
-                      {countdownDisplay}
-                    </span>
-                    <div className="text-left leading-tight">
-                      <div className="font-cartoon text-sm sm:text-base font-extrabold uppercase">
-                        {touchWarning ? '¡APÁRTATE!' : '¡COLÓCATE!'}
-                      </div>
-                      <div className="text-[11px] font-bold opacity-85">
-                        Sin tocar los 3 bloques
+            {/* Top-Center: Moko Cartoon Stopwatch + Golden Progress Bar + Status */}
+            <div className="flex flex-col items-center gap-1.5">
+              <div className="flex items-center gap-2">
+                {/* Left Comic Rays */}
+                <svg
+                  viewBox="0 0 34 28"
+                  className="hidden sm:block w-7 h-6 shrink-0 -rotate-6"
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points="2,4 28,11 25,17 2,13"
+                    fill="#FACC15"
+                    stroke="#CA8A04"
+                    strokeWidth="1.2"
+                  />
+                  <polygon
+                    points="8,20 30,20 29,26 6,27"
+                    fill="#FACC15"
+                    stroke="#CA8A04"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+
+                <div
+                  className={`relative flex items-center border-[3px] rounded-full pl-11 sm:pl-12 pr-5 py-1 shadow-[0_5px_0_rgba(15,23,42,0.5)] transition-colors ${
+                    phase === 'JUDGING'
+                      ? judgeOutcome === 'SAFE'
+                        ? 'bg-gradient-to-b from-[#22C55E] to-[#15803D] border-white'
+                        : 'bg-gradient-to-b from-[#FF5232] to-[#DC2626] border-white'
+                      : touchWarning
+                        ? 'bg-gradient-to-b from-[#FF5232] to-[#DC2626] border-[#FDE047]'
+                        : 'bg-gradient-to-b from-[#1E3A8A] to-[#0F2461] border-[#93C5FD]'
+                  }`}
+                >
+                  {/* Moko Cartoon Stopwatch */}
+                  <svg
+                    viewBox="0 0 56 60"
+                    className="w-12 h-13 sm:w-13 sm:h-14 absolute -left-2.5 -top-1.5 drop-shadow"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      x="22"
+                      y="2"
+                      width="12"
+                      height="6"
+                      rx="2.5"
+                      fill="#0044CC"
+                      stroke="#FFFFFF"
+                      strokeWidth="1.8"
+                    />
+                    <rect
+                      x="42"
+                      y="10"
+                      width="7"
+                      height="5"
+                      rx="1.5"
+                      transform="rotate(42 45 12)"
+                      fill="#0044CC"
+                      stroke="#FFFFFF"
+                      strokeWidth="1.5"
+                    />
+                    <circle
+                      cx="28"
+                      cy="33"
+                      r="20"
+                      fill="#0055FF"
+                      stroke="#FFFFFF"
+                      strokeWidth="3"
+                    />
+                    <circle cx="28" cy="33" r="15" fill="#FFFDF8" />
+                    <g transform={`rotate(${stopwatchAngle} 28 33)`}>
+                      <line
+                        x1="28"
+                        y1="33"
+                        x2="28"
+                        y2="21"
+                        stroke="#EF4444"
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                    <circle cx="28" cy="33" r="3" fill="#0F172A" />
+                  </svg>
+
+                  {phase === 'COUNTDOWN' ? (
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="font-cartoon tabular-nums text-3xl sm:text-4xl font-bold text-[#FACC15] leading-none"
+                        style={{ textShadow: '0 2px 0 #09153E' }}
+                      >
+                        {countdownDisplay}
+                      </span>
+                      <div className="text-left leading-tight">
+                        <div className="font-cartoon text-sm sm:text-base font-bold text-white uppercase tracking-wide whitespace-nowrap">
+                          {touchWarning ? '¡APÁRTATE!' : '¡COLÓCATE!'}
+                        </div>
+                        <div className="text-[10px] sm:text-[11px] font-bold text-sky-100/90 whitespace-nowrap">
+                          Hueco libre
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ) : phase === 'JUDGING' ? (
-                  <div className="font-cartoon text-xl sm:text-3xl font-extrabold px-2">
-                    {judgeOutcome === 'SAFE'
-                      ? '🎉 ¡SALVADO! +1'
-                      : judgeOutcome === 'HIT_P2'
-                        ? '💥 ¡TOCÓ ROJO (J2)!'
-                        : judgeOutcome === 'HIT_BOTH'
-                          ? '💥 ¡TOCASTEIS!'
-                          : '💥 ¡TOCASTE UN BLOQUE!'}
-                  </div>
-                ) : (
-                  <div className="font-cartoon text-xl sm:text-2xl font-extrabold px-2">
-                    FIN DE PARTIDA
-                  </div>
-                )}
+                  ) : phase === 'JUDGING' ? (
+                    <div
+                      className="font-cartoon text-lg sm:text-2xl font-bold text-white px-1 whitespace-nowrap"
+                      style={{ textShadow: '0 2px 0 rgba(15,23,42,0.45)' }}
+                    >
+                      {judgeOutcome === 'SAFE'
+                        ? '¡SALVADO! +1'
+                        : judgeOutcome === 'HIT_P2'
+                          ? '¡TOCÓ ROJO (J2)!'
+                          : judgeOutcome === 'HIT_BOTH'
+                            ? '¡TOCASTEIS!'
+                            : '¡TOCASTE UN BLOQUE!'}
+                    </div>
+                  ) : (
+                    <div className="font-cartoon text-lg sm:text-xl font-bold text-white px-1">
+                      FIN DE PARTIDA
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Comic Rays */}
+                <svg
+                  viewBox="0 0 34 28"
+                  className="hidden sm:block w-7 h-6 shrink-0 rotate-6"
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points="32,4 6,11 9,17 32,13"
+                    fill="#FACC15"
+                    stroke="#CA8A04"
+                    strokeWidth="1.2"
+                  />
+                  <polygon
+                    points="26,20 4,20 5,26 28,27"
+                    fill="#FACC15"
+                    stroke="#CA8A04"
+                    strokeWidth="1.2"
+                  />
+                </svg>
               </div>
 
               {phase === 'COUNTDOWN' && (
-                <div className="w-44 sm:w-56 h-2.5 mt-1.5 rounded-full bg-slate-950/80 border border-white/60 overflow-hidden">
+                <div className="w-40 sm:w-56 h-3.5 rounded-full bg-[#0F2461] border-2 border-[#93C5FD] p-0.5 shadow-[0_3px_0_rgba(15,23,42,0.45)] overflow-hidden">
                   <div
-                    className={`h-full transition-[width] duration-75 ${
-                      touchWarning ? 'bg-red-500' : 'bg-lime-400'
+                    className={`h-full rounded-full transition-[width] duration-75 ${
+                      touchWarning
+                        ? 'bg-gradient-to-r from-[#FF5232] to-[#EF4444]'
+                        : 'bg-gradient-to-r from-[#FDE047] via-[#FACC15] to-[#EAB308]'
                     }`}
                     style={{ width: `${Math.round(progressRatio * 100)}%` }}
                   />
@@ -1002,148 +1436,290 @@ export function ArBlocksGame({
               )}
             </div>
 
-            {/* Best Record */}
-            <div className="bg-slate-950/85 border-[3px] border-amber-400 rounded-2xl px-4 py-2 shadow-lg text-right text-white">
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                Récord
-              </div>
-              <div className="font-cartoon text-2xl sm:text-3xl font-extrabold tabular-nums leading-none">
-                {bestScore}
-              </div>
+            {/* Top-Right: Best Record (or Red Cloud J2 + Record in 2P mode) */}
+            <div className="flex flex-col items-end gap-1.5">
+              {playerCount === 2 ? (
+                <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#FF5232] to-[#DC2626] border-[3px] border-[#FCA5A5] rounded-full pl-2 pr-4 py-1 shadow-[0_5px_0_#7F1D1D]">
+                  <div className="scale-90 -my-2 -ml-1">
+                    <RedHudHead />
+                  </div>
+                  <div className="leading-none text-right">
+                    <div className="font-cartoon text-[10px] sm:text-xs font-bold uppercase text-rose-100">
+                      J2 Equipo
+                    </div>
+                    <div
+                      className="font-cartoon tabular-nums text-xl sm:text-2xl font-bold text-white leading-none"
+                      style={{ textShadow: '0 2px 0 #7F1D1D' }}
+                    >
+                      ★ {bestScore}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="relative flex items-center gap-2.5 bg-[#FFFDF8] border-[3px] border-[#FACC15] rounded-full pl-2.5 pr-5 py-1 shadow-[0_5px_0_#B45309]">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-2 border-white flex items-center justify-center shadow-sm">
+                    <Trophy className="w-5 h-5 text-[#78350F]" />
+                  </div>
+                  <div className="leading-none text-right">
+                    <div className="font-cartoon text-[10px] sm:text-xs font-bold uppercase tracking-wider text-[#B45309]">
+                      Récord
+                    </div>
+                    <div className="font-cartoon tabular-nums text-2xl sm:text-3xl font-bold text-[#0044CC] leading-none">
+                      {bestScore}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* Helpful live camera prompt when camera is active but nobody stands in view */}
+        {/* Quick 3D / 2D Dibujo Switcher during play (bottom-left corner) */}
+        {phase !== 'READY' && !webglUnavailable && (
+          <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1 p-1 rounded-2xl bg-[#0F2461]/90 border-2 border-[#93C5FD] shadow-[0_4px_0_#002280]">
+            <button
+              type="button"
+              onClick={() => handleStyleChange('3d')}
+              className={`h-8 px-2.5 rounded-xl font-cartoon text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                visualStyle === '3d'
+                  ? 'bg-[#FACC15] text-[#0F172A]'
+                  : 'text-sky-100 hover:text-white'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" />
+              3D
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStyleChange('2d')}
+              className={`h-8 px-2.5 rounded-xl font-cartoon text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                visualStyle === '2d'
+                  ? 'bg-[#FACC15] text-[#0F172A]'
+                  : 'text-sky-100 hover:text-white'
+              }`}
+            >
+              <Brush className="w-3.5 h-3.5" />
+              2D
+            </button>
+          </div>
+        )}
+
+        {/* Camera prompt if active without body in view */}
         {phase === 'COUNTDOWN' && hasLiveCamera && !hasBodyDetected && (
-          <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-20 bg-slate-950/85 border-2 border-amber-400 text-amber-200 px-4 py-1.5 rounded-2xl text-xs sm:text-sm font-extrabold shadow-lg whitespace-nowrap">
+          <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-20 bg-[#FFFDF8] border-[3px] border-[#0044CC] text-[#0044CC] px-5 py-1.5 rounded-full font-cartoon text-xs sm:text-sm font-bold shadow-[0_4px_0_#002280] whitespace-nowrap">
             ¡Colócate delante de la cámara para ver tu cuerpo!
           </div>
         )}
 
-        {/* READY SCREEN */}
+        {/* READY SCREEN (Authentic Moko Mascots + Cream Card + Style Switcher) */}
         {phase === 'READY' && (
-          <div className="absolute inset-0 z-30 bg-slate-950/65 flex items-center justify-center p-4">
-            <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-lg w-full text-center shadow-[0_12px_0_#002280] space-y-5">
-              <div>
-                <span className="inline-block px-3 py-1 rounded-full bg-[#FF3B30] text-white text-xs font-extrabold uppercase tracking-wide">
-                  Cámara AR en directo
-                </span>
-                <h1 className="font-cartoon text-3xl sm:text-4xl font-extrabold text-[#003399] mt-2">
-                  ¡No Toques los Bloques!
-                </h1>
-                <p className="text-sm text-slate-600 font-semibold mt-1 leading-relaxed">
-                  Tu imagen real sale en la pantalla. Cada <strong>3 segundos</strong> aparecen{' '}
-                  <strong>3 bloques fijos</strong>: ¡muévete al hueco libre sin tocarlos!
-                </p>
+          <div className="absolute inset-0 z-30 bg-[#061529]/55 flex items-center justify-center p-4">
+            <div className="relative max-w-lg w-full pt-10">
+              {/* Peeking Moko Mascots on top rim */}
+              <div className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 w-56 sm:w-64 z-10">
+                <MokoMascotsPeeking className="w-full h-auto drop-shadow-md" />
               </div>
 
-              {/* Status indicator */}
-              <div className="bg-sky-50 border-2 border-sky-200 rounded-2xl p-3 text-xs font-bold text-slate-700 space-y-2">
-                {hasLiveCamera ? (
-                  <div className="text-emerald-700 font-extrabold">
-                    ✅ Cámara conectada en directo {hasBodyDetected ? '· ¡Te vemos!' : '· Ponte frente a la cámara'}
+              <div className="relative bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-7 pt-9 text-center shadow-[0_12px_0_#002280] space-y-4">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#0055FF]">
+                    Moko Cámara AR · Récord: {bestScore} rondas
                   </div>
-                ) : (
-                  <div className="text-amber-700 font-extrabold">
-                    📷 Conecta tu móvil con el código QR para ver tu imagen aquí en la TV
+
+                  <div className="flex items-center justify-center gap-2">
+                    <svg viewBox="0 0 34 28" className="w-7 h-6 shrink-0 -rotate-6" aria-hidden="true">
+                      <polygon points="2,4 28,11 25,17 2,13" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.2" />
+                      <polygon points="8,20 30,20 29,26 6,27" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.2" />
+                    </svg>
+                    <h1
+                      className="font-cartoon text-2xl sm:text-4xl font-bold leading-none"
+                      style={{
+                        WebkitTextStroke: '5px #003BB5',
+                        paintOrder: 'stroke fill',
+                        textShadow: '0 4px 0 #002375',
+                      }}
+                    >
+                      <span className="text-white">¡NO TOQUES </span>
+                      <span className="text-[#FACC15]">LOS BLOQUES!</span>
+                    </h1>
+                    <svg viewBox="0 0 34 28" className="w-7 h-6 shrink-0 rotate-6" aria-hidden="true">
+                      <polygon points="32,4 6,11 9,17 32,13" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.2" />
+                      <polygon points="26,20 4,20 5,26 28,27" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.2" />
+                    </svg>
                   </div>
-                )}
 
-                {!hasLiveCamera && (
-                  <button
-                    type="button"
-                    onClick={() => setUseDummyControls((v) => !v)}
-                    className="text-[11px] font-extrabold text-blue-700 underline cursor-pointer"
-                  >
-                    {useDummyControls
-                      ? 'Silueta de prueba activada (usa Flechas / WASD)'
-                      : 'Activar silueta de prueba sin cámara (Flechas / WASD)'}
-                  </button>
-                )}
-              </div>
-
-              {/* 1P / 2P selector */}
-              {onPlayerCountChange && (
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onPlayerCountChange(1)}
-                    className={`h-10 px-4 rounded-2xl font-extrabold text-xs border-2 transition-colors cursor-pointer ${
-                      playerCount === 1
-                        ? 'bg-[#0055FF] text-white border-[#003399]'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    1 Jugador
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onPlayerCountChange(2)}
-                    className={`h-10 px-4 rounded-2xl font-extrabold text-xs border-2 transition-colors cursor-pointer ${
-                      playerCount === 2
-                        ? 'bg-[#EC4899] text-white border-[#9D174D]'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    2 Jugadores
-                  </button>
+                  <p className="text-sm text-slate-700 font-semibold leading-relaxed pt-1">
+                    Cada <strong>3 segundos</strong> aparecen bloques Moko en tu cámara. ¡Muévete al
+                    hueco libre antes de que el crono llegue a cero!
+                  </p>
                 </div>
-              )}
 
-              <button
-                type="button"
-                onClick={startGame}
-                className="w-full h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-2xl font-extrabold shadow-[0_6px_0_#15803D] border-2 border-white transition-transform active:translate-y-0.5 cursor-pointer"
-              >
-                ¡EMPEZAR! (3s)
-              </button>
+                {/* Camera & Keyboard Fallback Info */}
+                <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl px-4 py-2.5 text-xs font-bold text-slate-700 space-y-1.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <Camera className="w-4 h-4 text-[#0055FF] shrink-0" />
+                    {hasLiveCamera ? (
+                      <span className="text-emerald-700 font-extrabold">
+                        Cámara conectada en directo{' '}
+                        {hasBodyDetected ? '· ¡Te vemos!' : '· Ponte frente a la cámara'}
+                      </span>
+                    ) : (
+                      <span className="text-[#0044CC]">
+                        Conecta tu móvil con el QR o activa tu webcam para salir en pantalla
+                      </span>
+                    )}
+                  </div>
+
+                  {!hasLiveCamera && (
+                    <button
+                      type="button"
+                      onClick={() => setUseDummyControls((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#0044CC] hover:text-[#002B80] underline cursor-pointer"
+                    >
+                      <Keyboard className="w-3.5 h-3.5" />
+                      {useDummyControls
+                        ? 'Silueta de prueba activa (usa Flechas / WASD)'
+                        : 'Probar sin cámara con teclado (Flechas / WASD)'}
+                    </button>
+                  )}
+                </div>
+
+                {/* Visual Style + Player Count Selectors */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {!webglUnavailable && (
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-sky-100 border-2 border-[#93C5FD] rounded-2xl">
+                      <button
+                        type="button"
+                        onClick={() => handleStyleChange('3d')}
+                        className={`h-9 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          visualStyle === '3d'
+                            ? 'bg-[#0055FF] text-white shadow-[0_3px_0_#002B80]'
+                            : 'text-[#0044CC] hover:bg-white/70'
+                        }`}
+                      >
+                        <Box className="w-3.5 h-3.5" />
+                        Bloques 3D
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStyleChange('2d')}
+                        className={`h-9 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          visualStyle === '2d'
+                            ? 'bg-[#0055FF] text-white shadow-[0_3px_0_#002B80]'
+                            : 'text-[#0044CC] hover:bg-white/70'
+                        }`}
+                      >
+                        <Brush className="w-3.5 h-3.5" />
+                        Dibujo 2D
+                      </button>
+                    </div>
+                  )}
+
+                  {onPlayerCountChange && (
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-sky-100 border-2 border-[#93C5FD] rounded-2xl">
+                      <button
+                        type="button"
+                        onClick={() => onPlayerCountChange(1)}
+                        className={`h-9 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          playerCount === 1
+                            ? 'bg-[#0055FF] text-white shadow-[0_3px_0_#002B80]'
+                            : 'text-[#0044CC] hover:bg-white/70'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        1 Jugador
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onPlayerCountChange(2)}
+                        className={`h-9 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          playerCount === 2
+                            ? 'bg-[#F03A17] text-white shadow-[0_3px_0_#991B1B]'
+                            : 'text-[#0044CC] hover:bg-white/70'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        2 Jugadores
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={startGame}
+                  className="w-full h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#15803D] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
+                >
+                  <Play className="w-6 h-6 fill-white" />
+                  ¡EMPEZAR A JUGAR!
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* GAME OVER SCREEN */}
+        {/* GAME OVER SCREEN (Moko Cartoon Card) */}
         {phase === 'GAME_OVER' && (
-          <div className="absolute inset-0 z-30 bg-slate-950/70 flex items-center justify-center p-4">
-            <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#FF3B30] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#991B1B] space-y-5">
-              <div>
-                <div className="text-4xl">💥</div>
-                <h2 className="font-cartoon text-3xl sm:text-4xl font-extrabold text-[#DC2626] mt-1">
-                  {judgeOutcome === 'HIT_P2'
-                    ? '¡Gana Jugador 1 (Azul)!'
-                    : judgeOutcome === 'HIT_P1' && playerCount === 2
-                      ? '¡Gana Jugador 2 (Rojo)!'
-                      : '¡Tocaste un bloque!'}
-                </h2>
-                <p className="text-sm text-slate-600 font-semibold mt-1">
-                  {playerCount === 2 && judgeOutcome === 'HIT_BOTH'
-                    ? 'Los dos tocasteis un bloque al terminar la cuenta atrás.'
-                    : 'El cronómetro llegó a cero mientras tocabas un bloque.'}
-                </p>
+          <div className="absolute inset-0 z-30 bg-[#061529]/65 flex items-center justify-center p-4">
+            <div className="relative max-w-md w-full pt-8">
+              <div className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 w-52 z-10">
+                <MokoMascotsPeeking className="w-full h-auto drop-shadow-md" />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-sky-50 border-2 border-sky-200 rounded-2xl p-3">
-                  <div className="text-xs font-bold text-sky-700">Rondas superadas</div>
-                  <div className="font-cartoon text-3xl font-extrabold text-slate-900 tabular-nums">
-                    {rounds}
-                  </div>
+              <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#F03A17] rounded-[32px] p-6 sm:p-7 pt-9 text-center shadow-[0_12px_0_#991B1B] space-y-5">
+                <div>
+                  <h2
+                    className="font-cartoon text-3xl sm:text-4xl font-bold leading-none"
+                    style={{
+                      WebkitTextStroke: '4px #991B1B',
+                      paintOrder: 'stroke fill',
+                      textShadow: '0 3px 0 #7F1D1D',
+                    }}
+                  >
+                    <span className="text-white">
+                      {judgeOutcome === 'HIT_P2'
+                        ? '¡GANA JUGADOR 1!'
+                        : judgeOutcome === 'HIT_P1' && playerCount === 2
+                          ? '¡GANA JUGADOR 2!'
+                          : '¡TOCASTE UN BLOQUE!'}
+                    </span>
+                  </h2>
+                  <p className="text-sm text-slate-600 font-semibold mt-2">
+                    {playerCount === 2 && judgeOutcome === 'HIT_BOTH'
+                      ? 'Los dos tocasteis un bloque al terminar la cuenta atrás.'
+                      : 'El cronómetro Moko llegó a cero mientras rozabas un bloque.'}
+                  </p>
                 </div>
-                <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3">
-                  <div className="text-xs font-bold text-amber-700">Tu récord</div>
-                  <div className="font-cartoon text-3xl font-extrabold text-slate-900 tabular-nums">
-                    {bestScore}
-                  </div>
-                </div>
-              </div>
 
-              <button
-                type="button"
-                onClick={startGame}
-                className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#2563EB] to-[#1D4ED8] hover:brightness-110 text-white font-cartoon text-2xl font-extrabold shadow-[0_6px_0_#1E3A8A] border-2 border-white transition-transform active:translate-y-0.5 cursor-pointer"
-              >
-                ¡JUGAR OTRA VEZ!
-              </button>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-gradient-to-b from-sky-50 to-sky-100 border-[3px] border-[#0044CC] rounded-2xl p-3 shadow-[0_4px_0_#002280]">
+                    <div className="font-cartoon text-xs font-bold uppercase text-[#0044CC]">
+                      Rondas
+                    </div>
+                    <div className="font-cartoon text-3xl sm:text-4xl font-bold text-[#003399] tabular-nums leading-tight">
+                      {rounds}
+                    </div>
+                  </div>
+                  <div className="bg-gradient-to-b from-amber-50 to-amber-100 border-[3px] border-[#F59E0B] rounded-2xl p-3 shadow-[0_4px_0_#B45309]">
+                    <div className="font-cartoon text-xs font-bold uppercase text-[#B45309] inline-flex items-center gap-1">
+                      <Star className="w-3.5 h-3.5 fill-[#F59E0B] text-[#F59E0B]" />
+                      Récord
+                    </div>
+                    <div className="font-cartoon text-3xl sm:text-4xl font-bold text-[#B45309] tabular-nums leading-tight">
+                      {bestScore}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={startGame}
+                  className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#002280] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-6 h-6" />
+                  ¡JUGAR OTRA VEZ!
+                </button>
+              </div>
             </div>
           </div>
         )}
