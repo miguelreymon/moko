@@ -465,7 +465,7 @@ export function MokoTvMenu({
                 className="h-12 px-4 rounded-2xl border-2 border-slate-200 hover:border-blue-400 bg-slate-50 text-slate-800 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Users className="w-4 h-4 text-blue-600" />
-                {playerCount === 1 ? '1 Jugador (+CPU)' : '2 Jugadores'}
+                {playerCount === 1 ? '1 Jugador (Solo)' : '2 Jugadores'}
               </button>
 
               <button

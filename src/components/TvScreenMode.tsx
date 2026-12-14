@@ -25,25 +25,29 @@ import type {
   VideoCue,
 } from '../types/game';
 import { ACTION_META } from '../types/game';
+import {
+  buildTvUrl,
+  cleanNavigateTo,
+  getStoredMuted,
+  getStoredPlayerCount,
+  getStoredRoomCode,
+  loadStoredCupSession,
+  registerMemoryCleanup,
+  saveStoredCupSession,
+  saveStoredMuted,
+  saveStoredPlayerCount,
+  saveStoredRoomCode,
+} from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
-import { CartoonJumpGame } from './CartoonJumpGame';
-import { CazafrutasGame } from './CazafrutasGame';
-import { JumpContestGame } from './JumpContestGame';
 import { MiniSkeletonView } from './MiniSkeletonView';
-import { MokoDanceGame } from './MokoDanceGame';
-import { MonkyJumpGame } from './MonkyJumpGame';
-import { MokoTvMenu } from './mokoMenu/MokoTvMenu';
-import { PauseChallengeOverlay } from './PauseChallengeOverlay';
-import { QueNoTePilleGame } from './QueNoTePilleGame';
-import { QuickCueEditor } from './QuickCueEditor';
-import { SuperPorteroGame } from './SuperPorteroGame';
-import { TorneosHubGame, type TournamentCup } from './TorneosHubGame';
-import { VideoLoaderBar } from './VideoLoaderBar';
-import { YouTubePlayerBox } from './YouTubePlayerBox';
+import type { TournamentCup } from './TorneosHubGame';
 
+const MokoTvMenu = lazy(() =>
+  import('./mokoMenu/MokoTvMenu').then((m) => ({ default: m.MokoTvMenu })),
+);
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
@@ -53,9 +57,48 @@ const FloorIsLava3DGame = lazy(() =>
 const Cazafrutas3DGame = lazy(() =>
   import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
 );
+const CartoonJumpGame = lazy(() =>
+  import('./CartoonJumpGame').then((m) => ({ default: m.CartoonJumpGame })),
+);
+const CazafrutasGame = lazy(() =>
+  import('./CazafrutasGame').then((m) => ({ default: m.CazafrutasGame })),
+);
+const JumpContestGame = lazy(() =>
+  import('./JumpContestGame').then((m) => ({ default: m.JumpContestGame })),
+);
+const MokoDanceGame = lazy(() =>
+  import('./MokoDanceGame').then((m) => ({ default: m.MokoDanceGame })),
+);
+const MonkyJumpGame = lazy(() =>
+  import('./MonkyJumpGame').then((m) => ({ default: m.MonkyJumpGame })),
+);
+const QueNoTePilleGame = lazy(() =>
+  import('./QueNoTePilleGame').then((m) => ({ default: m.QueNoTePilleGame })),
+);
+const SuperPorteroGame = lazy(() =>
+  import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
+);
+const TorneosHubGame = lazy(() =>
+  import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
+);
+const VideoLoaderBar = lazy(() =>
+  import('./VideoLoaderBar').then((m) => ({ default: m.VideoLoaderBar })),
+);
+const YouTubePlayerBox = lazy(() =>
+  import('./YouTubePlayerBox').then((m) => ({ default: m.YouTubePlayerBox })),
+);
+const PauseChallengeOverlay = lazy(() =>
+  import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
+);
+const QuickCueEditor = lazy(() =>
+  import('./QuickCueEditor').then((m) => ({ default: m.QuickCueEditor })),
+);
 
 interface TvScreenModeProps {
   initialGame?: GameId;
+  initialRoom?: string;
+  initialPlayers?: 1 | 2;
+  initialMuted?: boolean;
   startInMenu?: boolean;
   onBack: () => void;
 }
@@ -71,13 +114,20 @@ interface ActiveCupSession {
 
 export function TvScreenMode({
   initialGame = 'speed-run-3d',
+  initialRoom,
+  initialPlayers,
+  initialMuted,
   startInMenu = true,
   onBack,
 }: TvScreenModeProps) {
-  const [tvView, setTvView] = useState<'menu' | 'playing'>(startInMenu ? 'menu' : 'playing');
-  const [activeGame, setActiveGame] = useState<GameId>(initialGame);
-  const [playerCount, setPlayerCount] = useState<1 | 2>(1);
-  const [cupSession, setCupSession] = useState<ActiveCupSession | null>(null);
+  const tvView: 'menu' | 'playing' = startInMenu ? 'menu' : 'playing';
+  const activeGame: GameId = initialGame;
+  const [playerCount, setPlayerCountState] = useState<1 | 2>(
+    () => initialPlayers ?? getStoredPlayerCount(),
+  );
+  const [cupSession, setCupSession] = useState<ActiveCupSession | null>(() =>
+    startInMenu ? null : loadStoredCupSession<ActiveCupSession>(),
+  );
 
   const initialPreset = PRESET_VIDEOS[0];
   const [videoId, setVideoId] = useState(initialPreset.videoId);
@@ -89,15 +139,17 @@ export function TvScreenMode({
   const [defaultCues, setDefaultCues] = useState<VideoCue[]>(initialPreset.cues);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => initialMuted ?? getStoredMuted());
   const [showEditor, setShowEditor] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const [roomCode, setRoomCode] = useState<string>('----');
+  const [roomCode, setRoomCode] = useState<string>(
+    () => (initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode() || '----'),
+  );
   const [transport, setTransport] = useState<'ws' | 'p2p'>('ws');
   const [presence, setPresence] = useState<RoomPresence>({
-    roomCode: '----',
+    roomCode: initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode() || '----',
     tvConnected: false,
     mobileConnected: false,
   });
@@ -109,6 +161,15 @@ export function TvScreenMode({
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const recordedSnapshotKeyRef = useRef<string>('');
 
+  useEffect(() => {
+    soundFx.setMuted(muted);
+  }, [muted]);
+
+  const setPlayerCount = useCallback((count: 1 | 2) => {
+    saveStoredPlayerCount(count);
+    setPlayerCountState(count);
+  }, []);
+
   const sync = useCueSyncEngine({
     playerRef,
     cues,
@@ -116,13 +177,19 @@ export function TvScreenMode({
     isPlaying: tvView === 'playing' && activeGame === 'youtube-runner' && isPlaying,
   });
 
-  // Connect WebSocket (or automatic PeerJS P2P fallback on Vercel) as TV
+  // Connect WebSocket (or automatic PeerJS P2P fallback) as TV, preserving roomCode across reloads
   useEffect(() => {
-    const client = new RoomWebSocketClient('tv', undefined, {
+    const requestedRoom =
+      initialRoom && /^\d{4}$/.test(initialRoom)
+        ? initialRoom
+        : getStoredRoomCode() || undefined;
+
+    const client = new RoomWebSocketClient('tv', requestedRoom, {
       onConnectionChange: (_connected, mode) => {
         if (mode) setTransport(mode);
       },
       onJoined: (code, pres) => {
+        saveStoredRoomCode(code);
         setRoomCode(code);
         setPresence(pres);
       },
@@ -143,12 +210,18 @@ export function TvScreenMode({
     });
     wsClientRef.current = client;
 
+    const unregister = registerMemoryCleanup(() => {
+      client.disconnect();
+      soundFx.close();
+    });
+
     return () => {
+      unregister();
       client.disconnect();
       wsClientRef.current = null;
       liveTelemetryBus.clear();
     };
-  }, []);
+  }, [initialRoom]);
 
   // Build QR code URL (substituting LAN IP when accessed from localhost on PC)
   useEffect(() => {
@@ -214,30 +287,62 @@ export function TvScreenMode({
 
   const toggleMute = () => {
     const next = !muted;
+    saveStoredMuted(next);
     setMuted(next);
     soundFx.setMuted(next);
   };
 
-  const handleLaunchGame = useCallback((game: GameId) => {
-    setCupSession(null);
-    setActiveGame(game);
-    setTvView('playing');
-    recordedSnapshotKeyRef.current = '';
-  }, []);
+  const navigateCleanMenu = useCallback(() => {
+    saveStoredCupSession(null);
+    cleanNavigateTo(
+      buildTvUrl({
+        view: 'menu',
+        room: roomCode,
+        playerCount,
+        muted,
+      }),
+    );
+  }, [muted, playerCount, roomCode]);
 
-  const handleStartCup = useCallback((cup: TournamentCup) => {
-    setCupSession({
-      cup,
-      roundIdx: 0,
-      totalP1: 0,
-      totalP2: 0,
-      roundDone: false,
-      finished: false,
-    });
-    setActiveGame(cup.games[0].id);
-    setTvView('playing');
-    recordedSnapshotKeyRef.current = '';
-  }, []);
+  const handleLaunchGame = useCallback(
+    (game: GameId) => {
+      saveStoredCupSession(null);
+      cleanNavigateTo(
+        buildTvUrl({
+          view: 'playing',
+          game,
+          room: roomCode,
+          playerCount,
+          muted,
+        }),
+      );
+    },
+    [muted, playerCount, roomCode],
+  );
+
+  const handleStartCup = useCallback(
+    (cup: TournamentCup) => {
+      const nextSession: ActiveCupSession = {
+        cup,
+        roundIdx: 0,
+        totalP1: 0,
+        totalP2: 0,
+        roundDone: false,
+        finished: false,
+      };
+      saveStoredCupSession(nextSession);
+      cleanNavigateTo(
+        buildTvUrl({
+          view: 'playing',
+          game: cup.games[0].id,
+          room: roomCode,
+          playerCount,
+          muted,
+        }),
+      );
+    },
+    [muted, playerCount, roomCode],
+  );
 
   const handleAdvanceCup = () => {
     if (!cupSession) return;
@@ -249,16 +354,25 @@ export function TvScreenMode({
         playerCount,
         tournamentCompleted: true,
       });
+      saveStoredCupSession(null);
       setCupSession({ ...cupSession, finished: true });
       return;
     }
-    setCupSession({
+    const nextSession: ActiveCupSession = {
       ...cupSession,
       roundIdx: nextIdx,
       roundDone: false,
-    });
-    setActiveGame(cupSession.cup.games[nextIdx].id);
-    recordedSnapshotKeyRef.current = '';
+    };
+    saveStoredCupSession(nextSession);
+    cleanNavigateTo(
+      buildTvUrl({
+        view: 'playing',
+        game: cupSession.cup.games[nextIdx].id,
+        room: roomCode,
+        playerCount,
+        muted,
+      }),
+    );
   };
 
   const handleSelectVideo = useCallback(
@@ -415,22 +529,30 @@ export function TvScreenMode({
   if (tvView === 'menu') {
     return (
       <div ref={stageRef}>
-        <MokoTvMenu
-          roomCode={roomCode}
-          transport={transport}
-          presence={presence}
-          qrDataUrl={qrDataUrl}
-          mobileJoinUrl={mobileJoinUrl}
-          playerCount={playerCount}
-          muted={muted}
-          isFullscreen={isFullscreen}
-          onPlayerCountChange={setPlayerCount}
-          onToggleMute={toggleMute}
-          onToggleFullscreen={toggleFullscreen}
-          onRecalibrateMobile={() => wsClientRef.current?.sendRecalibrate()}
-          onLaunchGame={handleLaunchGame}
-          onBackHome={onBack}
-        />
+        <Suspense
+          fallback={
+            <div className="w-screen h-screen bg-[#061529] flex items-center justify-center text-white font-display font-bold text-lg">
+              Cargando menú Moko...
+            </div>
+          }
+        >
+          <MokoTvMenu
+            roomCode={roomCode}
+            transport={transport}
+            presence={presence}
+            qrDataUrl={qrDataUrl}
+            mobileJoinUrl={mobileJoinUrl}
+            playerCount={playerCount}
+            muted={muted}
+            isFullscreen={isFullscreen}
+            onPlayerCountChange={setPlayerCount}
+            onToggleMute={toggleMute}
+            onToggleFullscreen={toggleFullscreen}
+            onRecalibrateMobile={() => wsClientRef.current?.sendRecalibrate()}
+            onLaunchGame={handleLaunchGame}
+            onBackHome={onBack}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -444,14 +566,14 @@ export function TvScreenMode({
         className="relative w-screen h-dvh min-h-screen bg-slate-950 text-slate-50 overflow-hidden"
       >
         <div className="absolute inset-0 w-full h-full">
-          {activeGame === 'speed-run-3d' ? (
-            <Suspense
-              fallback={
-                <div className="w-full h-full bg-sky-400 flex items-center justify-center text-lg font-extrabold text-white">
-                  Cargando Speed Run 3D...
-                </div>
-              }
-            >
+          <Suspense
+            fallback={
+              <div className="w-full h-full bg-[#061529] flex items-center justify-center text-lg font-extrabold text-white">
+                Limpiando memoria y cargando juego...
+              </div>
+            }
+          >
+            {activeGame === 'speed-run-3d' ? (
               <SpeedRun3DGame
                 telemetryP1={null}
                 telemetryP2={null}
@@ -460,25 +582,17 @@ export function TvScreenMode({
                 onGameStateChange={handleGameStateChange}
                 fullscreenLayout
               />
-            </Suspense>
-          ) : activeGame === 'fruit-catcher' ? (
-            <CazafrutasGame
-              telemetryP1={null}
-              telemetryP2={null}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              onSwitchTo3D={() => handleLaunchGame('fruit-catcher-3d')}
-              fullscreenLayout
-            />
-          ) : activeGame === 'fruit-catcher-3d' ? (
-            <Suspense
-              fallback={
-                <div className="w-full h-full bg-sky-400 flex items-center justify-center text-lg font-extrabold text-white">
-                  Cargando Cazafrutas 3D...
-                </div>
-              }
-            >
+            ) : activeGame === 'fruit-catcher' ? (
+              <CazafrutasGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                onSwitchTo3D={() => handleLaunchGame('fruit-catcher-3d')}
+                fullscreenLayout
+              />
+            ) : activeGame === 'fruit-catcher-3d' ? (
               <Cazafrutas3DGame
                 telemetryP1={null}
                 telemetryP2={null}
@@ -488,48 +602,40 @@ export function TvScreenMode({
                 onSwitchTo2D={() => handleLaunchGame('fruit-catcher')}
                 fullscreenLayout
               />
-            </Suspense>
-          ) : activeGame === 'super-goalkeeper' ? (
-            <SuperPorteroGame
-              telemetryP1={null}
-              telemetryP2={null}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          ) : activeGame === 'dont-get-caught' ? (
-            <QueNoTePilleGame
-              telemetryP1={null}
-              telemetryP2={null}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          ) : activeGame === 'moko-dance' ? (
-            <MokoDanceGame
-              telemetryP1={null}
-              telemetryP2={null}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          ) : activeGame === 'tournaments' ? (
-            <TorneosHubGame
-              onLaunchGame={handleLaunchGame}
-              onStartCup={handleStartCup}
-              onBackToMenu={() => setTvView('menu')}
-            />
-          ) : activeGame === 'floor-is-lava-3d' ? (
-            <Suspense
-              fallback={
-                <div className="w-full h-full bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
-                  Cargando El Suelo es Lava 3D...
-                </div>
-              }
-            >
+            ) : activeGame === 'super-goalkeeper' ? (
+              <SuperPorteroGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'dont-get-caught' ? (
+              <QueNoTePilleGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'moko-dance' ? (
+              <MokoDanceGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'tournaments' ? (
+              <TorneosHubGame
+                onLaunchGame={handleLaunchGame}
+                onStartCup={handleStartCup}
+                onBackToMenu={navigateCleanMenu}
+              />
+            ) : activeGame === 'floor-is-lava-3d' ? (
               <FloorIsLava3DGame
                 telemetryP1={null}
                 telemetryP2={null}
@@ -538,32 +644,32 @@ export function TvScreenMode({
                 onGameStateChange={handleGameStateChange}
                 fullscreenLayout
               />
-            </Suspense>
-          ) : activeGame === 'monky-jump' ? (
-            <MonkyJumpGame
-              telemetryP1={null}
-              telemetryP2={null}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          ) : activeGame === 'jump-contest' ? (
-            <JumpContestGame
-              telemetryP1={null}
-              telemetryP2={null}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          ) : (
-            <CartoonJumpGame
-              telemetry={null}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          )}
+            ) : activeGame === 'monky-jump' ? (
+              <MonkyJumpGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'jump-contest' ? (
+              <JumpContestGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : (
+              <CartoonJumpGame
+                telemetry={null}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            )}
+          </Suspense>
         </div>
 
         {/* Active Tournament Round Banner */}
@@ -610,10 +716,7 @@ export function TvScreenMode({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setCupSession(null);
-                  setTvView('menu');
-                }}
+                onClick={navigateCleanMenu}
                 className="w-full h-12 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-display font-extrabold text-base shadow cursor-pointer"
               >
                 Volver al Menú Moko
@@ -626,10 +729,7 @@ export function TvScreenMode({
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-slate-950/90 border border-slate-700/80 shadow-2xl max-w-[calc(100vw-24px)] overflow-x-auto">
           <button
             type="button"
-            onClick={() => {
-              setCupSession(null);
-              setTvView('menu');
-            }}
+            onClick={navigateCleanMenu}
             className="h-8 px-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Home className="w-3.5 h-3.5" />
@@ -706,7 +806,7 @@ export function TvScreenMode({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => setTvView('menu')}
+            onClick={navigateCleanMenu}
             className="h-10 px-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -810,48 +910,50 @@ export function TvScreenMode({
       </header>
 
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-4 space-y-4">
-        <VideoLoaderBar
-          activeVideoId={videoId}
-          activeTitle={videoTitle}
-          analysisSource={analysisSource}
-          onSelectVideo={handleSelectVideo}
-        />
-
-        <div className="relative w-full min-h-[420px] rounded-3xl overflow-hidden shadow-2xl">
-          <div className="relative w-full aspect-video max-h-[76vh] bg-black rounded-2xl overflow-hidden border border-slate-800">
-            <YouTubePlayerBox
-              videoId={videoId}
-              playerRef={playerRef}
-              onPlayingChange={setIsPlaying}
-            />
-
-            <PauseChallengeOverlay
-              upcomingCue={sync.upcomingCue}
-              waitingCue={sync.waitingCue}
-              feedbackBanner={sync.feedbackBanner}
-              onSkip={sync.skipWaitingCue}
-            />
-          </div>
-
-          <div className="pointer-events-none absolute bottom-3 right-3 z-20">
-            <MiniSkeletonView
-              connected={presence.mobileConnected}
-              label="Móvil"
-            />
-          </div>
-        </div>
-
-        {showEditor && (
-          <QuickCueEditor
-            cues={cues}
-            cueStatuses={sync.cueStatuses}
-            currentMs={sync.currentMs}
-            onAddCueAtNow={handleAddCueAtNow}
-            onDeleteCue={handleDeleteCue}
-            onSeekTo={handleSeekTo}
-            onResetToAuto={handleResetToAuto}
+        <Suspense fallback={<div className="min-h-[420px]" />}>
+          <VideoLoaderBar
+            activeVideoId={videoId}
+            activeTitle={videoTitle}
+            analysisSource={analysisSource}
+            onSelectVideo={handleSelectVideo}
           />
-        )}
+
+          <div className="relative w-full min-h-[420px] rounded-3xl overflow-hidden shadow-2xl">
+            <div className="relative w-full aspect-video max-h-[76vh] bg-black rounded-2xl overflow-hidden border border-slate-800">
+              <YouTubePlayerBox
+                videoId={videoId}
+                playerRef={playerRef}
+                onPlayingChange={setIsPlaying}
+              />
+
+              <PauseChallengeOverlay
+                upcomingCue={sync.upcomingCue}
+                waitingCue={sync.waitingCue}
+                feedbackBanner={sync.feedbackBanner}
+                onSkip={sync.skipWaitingCue}
+              />
+            </div>
+
+            <div className="pointer-events-none absolute bottom-3 right-3 z-20">
+              <MiniSkeletonView
+                connected={presence.mobileConnected}
+                label="Móvil"
+              />
+            </div>
+          </div>
+
+          {showEditor && (
+            <QuickCueEditor
+              cues={cues}
+              cueStatuses={sync.cueStatuses}
+              currentMs={sync.currentMs}
+              onAddCueAtNow={handleAddCueAtNow}
+              onDeleteCue={handleDeleteCue}
+              onSeekTo={handleSeekTo}
+              onResetToAuto={handleResetToAuto}
+            />
+          )}
+        </Suspense>
       </main>
 
       {pairingModal}

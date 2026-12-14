@@ -10,6 +10,13 @@ class SoundEffectsEngine {
     return this.muted;
   }
 
+  public close(): void {
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+  }
+
   private getCtx(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
     const AudioCtx =

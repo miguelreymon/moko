@@ -100,7 +100,7 @@ export function QueNoTePilleGame({
     },
     {
       id: 2,
-      isCpu: true,
+      isCpu: false,
       lane: 2,
       x: 0.74,
       jumpOffset: 0,
@@ -122,7 +122,7 @@ export function QueNoTePilleGame({
   }, [telemetryP2]);
   useEffect(() => {
     playerCountRef.current = playerCount;
-    runnersRef.current[1].isCpu = playerCount === 1;
+    runnersRef.current[1].isCpu = false;
   }, [playerCount]);
   useEffect(() => {
     onGameStateRef.current = onGameStateChange;
@@ -228,7 +228,7 @@ export function QueNoTePilleGame({
     };
     runnersRef.current[1] = {
       id: 2,
-      isCpu: playerCountRef.current === 1,
+      isCpu: false,
       lane: 2,
       x: LANE_RATIOS[2],
       jumpOffset: 0,
@@ -360,6 +360,7 @@ export function QueNoTePilleGame({
               if (surviveScoreAccum >= 1) {
                 surviveScoreAccum -= 1;
                 for (const r of runnersRef.current) {
+                  if (playerCountRef.current === 1 && r.id === 2) continue;
                   if (r.hearts > 0) r.score += 1;
                 }
               }
@@ -380,9 +381,9 @@ export function QueNoTePilleGame({
                 }
               }
 
-              // Sync P2 or CPU
+              // Sync P2
               const r2 = runnersRef.current[1];
-              if (!r2.isCpu && r2.hearts > 0) {
+              if (playerCountRef.current === 2 && r2.hearts > 0) {
                 const t2 = telP2Ref.current ?? (telP1Ref.current?.p2
                   ? ({
                       ...telP1Ref.current,
@@ -400,29 +401,6 @@ export function QueNoTePilleGame({
                     triggerJump(2);
                   } else if (t2.activeActions.includes('JUMP') && r2.jumpOffset <= 2 && r2.vy === 0) {
                     triggerJump(2);
-                  }
-                }
-              } else if (r2.isCpu && r2.hearts > 0) {
-                r2.cpuTimer -= dt;
-                if (r2.cpuTimer <= 0) {
-                  r2.cpuTimer = 0.25 + Math.random() * 0.2;
-                  const danger = obstaclesRef.current.find(
-                    (o) => !o.resolved && o.kind !== 'coin' && o.lane === r2.lane && o.progress > 0.45,
-                  );
-                  if (danger) {
-                    if (danger.kind === 'log' && r2.jumpOffset <= 2) {
-                      r2.vy = 560;
-                    } else {
-                      const safeLanes = ([0, 1, 2] as const).filter(
-                        (ln) =>
-                          !obstaclesRef.current.some(
-                            (o) => !o.resolved && o.kind !== 'coin' && o.lane === ln && o.progress > 0.4,
-                          ),
-                      );
-                      if (safeLanes.length > 0) {
-                        r2.lane = safeLanes[Math.floor(Math.random() * safeLanes.length)];
-                      }
-                    }
                   }
                 }
               }
@@ -447,6 +425,7 @@ export function QueNoTePilleGame({
               }
 
               for (const r of runnersRef.current) {
+                if (playerCountRef.current === 1 && r.id === 2) continue;
                 r.x += (LANE_RATIOS[r.lane] - r.x) * Math.min(1, dt * 13);
                 if (r.jumpOffset > 0 || r.vy !== 0) {
                   r.jumpOffset += r.vy * dt;
@@ -465,6 +444,7 @@ export function QueNoTePilleGame({
                 obs.spin += dt * 7;
                 if (!obs.resolved && obs.progress >= 0.85 && obs.progress <= 0.98) {
                   for (const r of runnersRef.current) {
+                    if (playerCountRef.current === 1 && r.id === 2) continue;
                     if (r.hearts <= 0) continue;
                     if (r.lane === obs.lane) {
                       if (obs.kind === 'coin') {
@@ -629,9 +609,11 @@ export function QueNoTePilleGame({
             ctx.restore();
           }
 
-          // Draw Runners (Red Cloud P1, Blue Spiky P2/CPU)
+          // Draw Runners (Red Cloud P1, Blue Spiky P2)
           const groundY = h - 76;
-          for (const r of runnersRef.current) {
+          const activeRunners =
+            playerCountRef.current === 2 ? runnersRef.current : [runnersRef.current[0]];
+          for (const r of activeRunners) {
             if (r.hearts <= 0) continue;
             if (r.invulnTimer > 0 && Math.floor(runTime * 16) % 2 === 0) continue;
 
@@ -717,13 +699,15 @@ export function QueNoTePilleGame({
             </span>
             <span className="text-xs">{'❤️'.repeat(heartsP1)}</span>
           </div>
-          <div className="flex items-center gap-2 bg-blue-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
-            <BlueHudHead className="w-7 h-7" />
-            <span className="font-display font-extrabold text-white text-xl tabular-nums">
-              {scoreP2}
-            </span>
-            <span className="text-xs">{'❤️'.repeat(heartsP2)}</span>
-          </div>
+          {playerCount === 2 && (
+            <div className="flex items-center gap-2 bg-blue-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
+              <BlueHudHead className="w-7 h-7" />
+              <span className="font-display font-extrabold text-white text-xl tabular-nums">
+                {scoreP2}
+              </span>
+              <span className="text-xs">{'❤️'.repeat(heartsP2)}</span>
+            </div>
+          )}
         </div>
 
         <div className="bg-slate-950/90 border-2 border-white/80 rounded-2xl px-4 py-1.5 text-white font-mono tabular-nums font-extrabold text-lg shadow-lg">
@@ -783,7 +767,7 @@ export function QueNoTePilleGame({
                         : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
-                    1 Jugador (+CPU)
+                    1 Jugador (Solo)
                   </button>
                   <button
                     type="button"
@@ -803,25 +787,38 @@ export function QueNoTePilleGame({
                 <div className="flex items-center justify-center gap-3">
                   <Trophy className="w-10 h-10 text-amber-500" />
                   <span className="font-display text-3xl font-extrabold text-slate-900">
-                    {scoreP1 >= scoreP2 ? '¡Gana Rojo!' : '¡Gana Azul!'}
+                    {playerCount === 1
+                      ? heartsP1 > 0
+                        ? '¡Escapaste de la roca!'
+                        : '¡Fin de la carrera!'
+                      : scoreP1 >= scoreP2
+                        ? '¡Gana Rojo!'
+                        : '¡Gana Azul!'}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-center">
-                  <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
+                {playerCount === 1 ? (
+                  <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3 text-center">
                     <div className="text-xs font-bold text-red-600">Rojo (J1)</div>
                     <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
                       {scoreP1}
                     </div>
                   </div>
-                  <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
-                    <div className="text-xs font-bold text-blue-600">
-                      {playerCount === 1 ? 'Azul (CPU)' : 'Azul (J2)'}
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 text-center">
+                    <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
+                      <div className="text-xs font-bold text-red-600">Rojo (J1)</div>
+                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {scoreP1}
+                      </div>
                     </div>
-                    <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
-                      {scoreP2}
+                    <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
+                      <div className="text-xs font-bold text-blue-600">Azul (J2)</div>
+                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {scoreP2}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
                 {unlockedBadge && (
                   <div className="bg-amber-100 border-2 border-amber-400 rounded-2xl px-3 py-2 text-xs font-extrabold text-amber-900">
                     🏅 ¡Nuevo logro desbloqueado: {unlockedBadge}!

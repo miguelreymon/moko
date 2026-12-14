@@ -270,7 +270,7 @@ export function CazafrutasGame({
     },
     {
       id: 2,
-      isCpu: true,
+      isCpu: false,
       lane: 2,
       x: LANE_X[2],
       yOffset: 0,
@@ -296,7 +296,7 @@ export function CazafrutasGame({
   }, [telemetryP2]);
   useEffect(() => {
     playerCountRef.current = playerCount;
-    playersRef.current[1].isCpu = playerCount === 1;
+    playersRef.current[1].isCpu = false;
   }, [playerCount]);
   useEffect(() => {
     onGameStateRef.current = onGameStateChange;
@@ -448,7 +448,7 @@ export function CazafrutasGame({
       };
       playersRef.current[1] = {
         id: 2,
-        isCpu: playerCountRef.current === 1,
+        isCpu: false,
         lane: 2,
         x: LANE_X[2],
         yOffset: 0,
@@ -593,7 +593,7 @@ export function CazafrutasGame({
           }
 
           const p2 = playersRef.current[1];
-          if (!p2.isCpu) {
+          if (playerCountRef.current === 2) {
             const t2 =
               telP2Ref.current ??
               (telP1Ref.current?.p2
@@ -613,19 +613,6 @@ export function CazafrutasGame({
                 triggerJump(2);
               } else if (t2.activeActions.includes('JUMP') && !p2.airborne) {
                 triggerJump(2);
-              }
-            }
-          } else {
-            p2.cpuTimer -= dt;
-            if (p2.cpuTimer <= 0) {
-              p2.cpuTimer = 0.28 + Math.random() * 0.25;
-              const goodItems = itemsRef.current.filter((it) => it.kind !== 'pinecone');
-              if (goodItems.length > 0) {
-                const lowest = goodItems.reduce((a, b) => (a.y > b.y ? a : b));
-                p2.lane = lowest.lane;
-                if (lowest.highBonus && lowest.y > 330 && !p2.airborne) {
-                  triggerJump(2);
-                }
               }
             }
           }
@@ -672,6 +659,7 @@ export function CazafrutasGame({
 
             let caught = false;
             for (const p of playersRef.current) {
+              if (playerCountRef.current === 1 && p.id === 2) continue;
               const basketY = GROUND_Y - p.yOffset - 24;
               const dx = Math.abs(item.x - p.x);
               const dy = Math.abs(item.y - basketY);
@@ -751,6 +739,7 @@ export function CazafrutasGame({
 
       // Step player motion & squash/stretch imperatively via SVG refs
       for (const p of playersRef.current) {
+        if (playerCountRef.current === 1 && p.id === 2) continue;
         const targetX = LANE_X[p.lane];
         const dx = targetX - p.x;
         p.x += dx * Math.min(1, dt * 13);
@@ -839,16 +828,18 @@ export function CazafrutasGame({
         p1FlagsRef,
         setP1Flags,
       );
-      applyPlayerDom(
-        p2,
-        1.3,
-        p2GroupRef.current,
-        p2BasketRef.current,
-        p2LabelRef.current,
-        streak2GroupRef.current,
-        p2FlagsRef,
-        setP2Flags,
-      );
+      if (playerCountRef.current === 2) {
+        applyPlayerDom(
+          p2,
+          1.3,
+          p2GroupRef.current,
+          p2BasketRef.current,
+          p2LabelRef.current,
+          streak2GroupRef.current,
+          p2FlagsRef,
+          setP2Flags,
+        );
+      }
 
       // Step smoke puffs imperatively
       if (smokeRef.current.length > 0) {
@@ -945,13 +936,13 @@ export function CazafrutasGame({
   );
 
   const winnerTitle =
-    scoreP1 > scoreP2
-      ? '¡Ganó Chispa Azul!'
-      : scoreP2 > scoreP1
-        ? playerCount === 1
-          ? '¡Ganó Nube Roja (CPU)!'
-          : '¡Ganó Nube Roja!'
-        : '¡Empate de frutas!';
+    playerCount === 1
+      ? '¡Buena cosecha!'
+      : scoreP1 > scoreP2
+        ? '¡Ganó Chispa Azul!'
+        : scoreP2 > scoreP1
+          ? '¡Ganó Nube Roja!'
+          : '¡Empate de frutas!';
 
   return (
     <div
@@ -1019,9 +1010,11 @@ export function CazafrutasGame({
         <g ref={streak1GroupRef} style={{ display: 'none' }}>
           <TakeoffStreaks x={0} y={0} intensity={1} />
         </g>
-        <g ref={streak2GroupRef} style={{ display: 'none' }}>
-          <TakeoffStreaks x={0} y={0} intensity={1} />
-        </g>
+        {playerCount === 2 && (
+          <g ref={streak2GroupRef} style={{ display: 'none' }}>
+            <TakeoffStreaks x={0} y={0} intensity={1} />
+          </g>
+        )}
 
         {/* Pre-allocated Smoke Pool */}
         <g id="asset-smoke-puffs" pointerEvents="none">
@@ -1074,13 +1067,17 @@ export function CazafrutasGame({
           <WovenBasketSvg highlight={p1Flags.laughing} />
         </g>
 
-        {/* Player 2 / CPU: Red Cloud + Woven Basket */}
-        <g ref={p2GroupRef} transform={`translate(${LANE_X[2]}, ${GROUND_Y})`}>
-          <RedCloudCharacter x={0} baseY={0} pose={pose2Discrete} />
-        </g>
-        <g ref={p2BasketRef} transform={`translate(${LANE_X[2]}, ${GROUND_Y - 18})`}>
-          <WovenBasketSvg highlight={p2Flags.laughing} />
-        </g>
+        {/* Player 2: Red Cloud + Woven Basket */}
+        {playerCount === 2 && (
+          <>
+            <g ref={p2GroupRef} transform={`translate(${LANE_X[2]}, ${GROUND_Y})`}>
+              <RedCloudCharacter x={0} baseY={0} pose={pose2Discrete} />
+            </g>
+            <g ref={p2BasketRef} transform={`translate(${LANE_X[2]}, ${GROUND_Y - 18})`}>
+              <WovenBasketSvg highlight={p2Flags.laughing} />
+            </g>
+          </>
+        )}
 
         {/* Subtle Player Labels on Grass */}
         <g fontFamily="Outfit, system-ui, sans-serif" fontWeight="900" fontSize="16" textAnchor="middle">
@@ -1088,10 +1085,12 @@ export function CazafrutasGame({
             <rect x="-28" y="562" width="56" height="22" rx="11" fill="#0055FF" stroke="#FFFFFF" strokeWidth="2.5" />
             <text x="0" y="578" fill="#FFFFFF">TÚ</text>
           </g>
-          <g ref={p2LabelRef} transform={`translate(${LANE_X[2]}, 0)`}>
-            <rect x="-28" y="562" width="56" height="22" rx="11" fill="#F03A17" stroke="#FFFFFF" strokeWidth="2.5" />
-            <text x="0" y="578" fill="#FFFFFF">{playerCount === 1 ? 'CPU' : 'J2'}</text>
-          </g>
+          {playerCount === 2 && (
+            <g ref={p2LabelRef} transform={`translate(${LANE_X[2]}, 0)`}>
+              <rect x="-28" y="562" width="56" height="22" rx="11" fill="#F03A17" stroke="#FFFFFF" strokeWidth="2.5" />
+              <text x="0" y="578" fill="#FFFFFF">J2</text>
+            </g>
+          )}
         </g>
 
         <CornerFoliage />
@@ -1135,11 +1134,13 @@ export function CazafrutasGame({
           />
         </div>
 
-        <PlayerScoreSticker
-          player={2}
-          jumps={scoreP2}
-          label={playerCount === 1 ? 'CPU' : 'FRUTAS'}
-        />
+        {playerCount === 2 && (
+          <PlayerScoreSticker
+            player={2}
+            jumps={scoreP2}
+            label="FRUTAS"
+          />
+        )}
       </div>
 
       {/* Ready Modal */}
@@ -1184,7 +1185,7 @@ export function CazafrutasGame({
                       : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  <User className="w-4 h-4" />1 Persona (+CPU)
+                  <User className="w-4 h-4" />1 Persona (Solo)
                 </button>
                 <button
                   type="button"
@@ -1255,22 +1256,29 @@ export function CazafrutasGame({
               </h2>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {playerCount === 1 ? (
               <div className="rounded-2xl bg-blue-50 border-2 border-[#0055FF] p-3">
                 <div className="text-xs font-extrabold text-[#0055FF]">CHISPA AZUL</div>
                 <div className="font-display font-mono tabular-nums text-4xl font-extrabold text-[#0055FF]">
                   {scoreP1}
                 </div>
               </div>
-              <div className="rounded-2xl bg-rose-50 border-2 border-[#F03A17] p-3">
-                <div className="text-xs font-extrabold text-[#F03A17]">
-                  {playerCount === 1 ? 'NUBE ROJA (CPU)' : 'NUBE ROJA'}
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-blue-50 border-2 border-[#0055FF] p-3">
+                  <div className="text-xs font-extrabold text-[#0055FF]">CHISPA AZUL</div>
+                  <div className="font-display font-mono tabular-nums text-4xl font-extrabold text-[#0055FF]">
+                    {scoreP1}
+                  </div>
                 </div>
-                <div className="font-display font-mono tabular-nums text-4xl font-extrabold text-[#F03A17]">
-                  {scoreP2}
+                <div className="rounded-2xl bg-rose-50 border-2 border-[#F03A17] p-3">
+                  <div className="text-xs font-extrabold text-[#F03A17]">NUBE ROJA</div>
+                  <div className="font-display font-mono tabular-nums text-4xl font-extrabold text-[#F03A17]">
+                    {scoreP2}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -1282,7 +1290,7 @@ export function CazafrutasGame({
                     : 'bg-slate-100 text-slate-700 border-slate-300'
                 }`}
               >
-                1 Persona (+CPU)
+                1 Persona (Solo)
               </button>
               <button
                 type="button"

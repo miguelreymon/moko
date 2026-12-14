@@ -17,6 +17,7 @@ import {
 } from '../three/speedRun/characters3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
+import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
@@ -94,7 +95,7 @@ function createInitialPlayer(id: 1 | 2, playerCount: 1 | 2): PlayerRuntime3D {
   const lane: 0 | 1 | 2 = id === 1 ? (playerCount === 1 ? 1 : 0) : 2;
   return {
     id,
-    isCpu: id === 2 && playerCount === 1,
+    isCpu: false,
     lane,
     x: ORCHARD_LANE_X[lane],
     y: 0,
@@ -267,8 +268,6 @@ export function Cazafrutas3DGame({
   useEffect(() => {
     if (phaseRef.current === 'READY') {
       resetArenaState('READY');
-    } else {
-      playersRef.current[1].isCpu = playerCount === 1;
     }
   }, [playerCount, resetArenaState]);
 
@@ -585,8 +584,8 @@ export function Cazafrutas3DGame({
             }
           }
 
-          // Camera telemetry P2 or CPU
-          if (!p2.isCpu) {
+          // Camera telemetry P2 (only in 2-player mode)
+          if (playerCountRef.current === 2) {
             const t2 =
               telemetryP2Ref.current ??
               (telemetryP1Ref.current?.p2
@@ -606,19 +605,6 @@ export function Cazafrutas3DGame({
                 triggerJump3D(p2);
               } else if (t2.activeActions.includes('JUMP') && p2.grounded) {
                 triggerJump3D(p2);
-              }
-            }
-          } else {
-            p2.cpuTimer -= dt;
-            if (p2.cpuTimer <= 0) {
-              p2.cpuTimer = 0.28 + Math.random() * 0.25;
-              const good = fruitsRef.current.filter((f) => f.kind !== 'pinecone');
-              if (good.length > 0) {
-                const lowest = good.reduce((a, b) => (a.y < b.y ? a : b));
-                p2.lane = lowest.lane;
-                if (lowest.highBonus && lowest.y < 3.6 && p2.grounded) {
-                  triggerJump3D(p2);
-                }
               }
             }
           }
@@ -682,6 +668,7 @@ export function Cazafrutas3DGame({
 
             let caught = false;
             for (const p of playersRef.current) {
+              if (playerCountRef.current === 1 && p.id === 2) continue;
               const basketY = p.y + 0.85;
               const dx = Math.abs(fruit.x - p.x);
               const dy = Math.abs(fruit.y - basketY);
@@ -770,7 +757,12 @@ export function Cazafrutas3DGame({
       };
 
       stepPlayerRig(p1, blueRig, 0.12);
-      stepPlayerRig(p2, redRig, -0.12);
+      if (playerCountRef.current === 1) {
+        redRig.root.visible = false;
+      } else {
+        redRig.root.visible = true;
+        stepPlayerRig(p2, redRig, -0.12);
+      }
 
       // Gentle floating clouds
       world.clouds.forEach((c, idx) => {
@@ -858,7 +850,8 @@ export function Cazafrutas3DGame({
     if (isSoftwareGl) tick();
     else rafId = requestAnimationFrame(tick);
 
-    return () => {
+    const disposeAll = () => {
+      if (disposed) return;
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(syncTimerId);
@@ -878,12 +871,24 @@ export function Cazafrutas3DGame({
       envTarget?.dispose();
       pmremGenerator?.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if context already lost
+      }
 
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
       worldRef.current = null;
       fruitsGroupRef.current = null;
+    };
+
+    const unregisterMemory = registerMemoryCleanup(disposeAll);
+
+    return () => {
+      unregisterMemory();
+      disposeAll();
     };
   }, [clearAllFruits, showBanner]);
 
@@ -913,14 +918,16 @@ export function Cazafrutas3DGame({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 bg-[#F03A17] border-4 border-white rounded-2xl px-2.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
-            <div className="scale-75 -my-2 -mx-1.5">
-              <RedHudHead />
+          {playerCount === 2 && (
+            <div className="flex items-center gap-2 bg-[#F03A17] border-4 border-white rounded-2xl px-2.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
+              <div className="scale-75 -my-2 -mx-1.5">
+                <RedHudHead />
+              </div>
+              <span className="font-display font-mono tabular-nums text-2xl sm:text-3xl font-extrabold text-white pr-1">
+                {scoreP2}
+              </span>
             </div>
-            <span className="font-display font-mono tabular-nums text-2xl sm:text-3xl font-extrabold text-white pr-1">
-              {scoreP2}
-            </span>
-          </div>
+          )}
         </div>
 
         {/* Top-Center: Stopwatch Pill */}
@@ -1045,7 +1052,7 @@ export function Cazafrutas3DGame({
                     : 'text-slate-700 hover:bg-white/70'
                 }`}
               >
-                1 Niño (vs Nube CPU)
+                1 Niño (Solo)
               </button>
               <button
                 type="button"
@@ -1104,31 +1111,38 @@ export function Cazafrutas3DGame({
               </div>
             )}
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-              {scoreP1 > scoreP2
-                ? '¡Chispa Azul gana la cosecha!'
-                : scoreP2 > scoreP1
-                  ? playerCount === 1
-                    ? '¡Nube Roja (CPU) gana!'
-                    : '¡Nube Roja gana la cosecha!'
-                  : '¡Empate de frutas!'}
+              {playerCount === 1
+                ? '¡Cosecha completada!'
+                : scoreP1 > scoreP2
+                  ? '¡Chispa Azul gana la cosecha!'
+                  : scoreP2 > scoreP1
+                    ? '¡Nube Roja gana la cosecha!'
+                    : '¡Empate de frutas!'}
             </h2>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div className="bg-[#0055FF] text-white rounded-2xl p-3 border-2 border-white">
-                <div className="text-xs font-bold opacity-90">🔵 Chispa Azul</div>
-                <div className="font-mono tabular-nums text-3xl font-extrabold">
+            {playerCount === 1 ? (
+              <div className="bg-[#0055FF] text-white rounded-2xl p-4 border-2 border-white">
+                <div className="text-xs font-bold opacity-90">🔵 Chispa Azul · Frutas</div>
+                <div className="font-mono tabular-nums text-4xl font-extrabold">
                   {scoreP1} 🍎
                 </div>
               </div>
-              <div className="bg-[#F03A17] text-white rounded-2xl p-3 border-2 border-white">
-                <div className="text-xs font-bold opacity-90">
-                  🔴 Nube Roja {playerCount === 1 ? '(CPU)' : ''}
+            ) : (
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="bg-[#0055FF] text-white rounded-2xl p-3 border-2 border-white">
+                  <div className="text-xs font-bold opacity-90">🔵 Chispa Azul</div>
+                  <div className="font-mono tabular-nums text-3xl font-extrabold">
+                    {scoreP1} 🍎
+                  </div>
                 </div>
-                <div className="font-mono tabular-nums text-3xl font-extrabold">
-                  {scoreP2} 🍎
+                <div className="bg-[#F03A17] text-white rounded-2xl p-3 border-2 border-white">
+                  <div className="text-xs font-bold opacity-90">🔴 Nube Roja</div>
+                  <div className="font-mono tabular-nums text-3xl font-extrabold">
+                    {scoreP2} 🍎
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <button
               type="button"

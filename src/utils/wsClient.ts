@@ -261,14 +261,37 @@ export class RoomWebSocketClient {
             tvConnected: false,
             mobileConnected: true,
           });
+          if (!this.closedManually) {
+            if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = window.setTimeout(() => {
+              if (!this.closedManually) {
+                this.peer?.destroy();
+                this.peer = null;
+                this.mode = 'ws';
+                this.startP2pFallback();
+              }
+            }, 900);
+          }
         });
       });
 
       peer.on('error', () => {
         this.callbacks.onConnectionChange?.(false, 'p2p');
-        this.callbacks.onError?.(
-          `No se encontró la sala ${code}. Comprueba que la pantalla TV esté abierta.`,
-        );
+        if (!this.closedManually) {
+          if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = window.setTimeout(() => {
+            if (!this.closedManually) {
+              this.peer?.destroy();
+              this.peer = null;
+              this.mode = 'ws';
+              this.startP2pFallback();
+            }
+          }, 1200);
+        } else {
+          this.callbacks.onError?.(
+            `No se encontró la sala ${code}. Comprueba que la pantalla TV esté abierta.`,
+          );
+        }
       });
     }
   }

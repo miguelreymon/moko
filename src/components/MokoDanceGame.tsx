@@ -271,11 +271,6 @@ export function MokoDanceGame({
           comboRef.current = 0;
           setCombo(0);
         }
-        // CPU rival scores steadily on 1P
-        if (playerCountRef.current === 1 && Math.random() < 0.72) {
-          score2Ref.current += 2;
-          setScoreP2(score2Ref.current);
-        }
         lastStepIndex = stepIdx;
         p1HitStepRef.current = false;
         p2HitStepRef.current = false;
@@ -338,12 +333,14 @@ export function MokoDanceGame({
               {scoreP1}
             </span>
           </div>
-          <div className="flex items-center gap-2 bg-red-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
-            <RedHudHead className="w-7 h-7" />
-            <span className="font-display font-extrabold text-white text-xl tabular-nums">
-              {scoreP2}
-            </span>
-          </div>
+          {playerCount === 2 && (
+            <div className="flex items-center gap-2 bg-red-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
+              <RedHudHead className="w-7 h-7" />
+              <span className="font-display font-extrabold text-white text-xl tabular-nums">
+                {scoreP2}
+              </span>
+            </div>
+          )}
           {combo >= 2 && (
             <div className="bg-amber-400 text-slate-950 font-display font-extrabold text-xs px-3 py-1 rounded-xl border-2 border-white shadow">
               COMBO x{combo}
@@ -397,19 +394,19 @@ export function MokoDanceGame({
             <span className="mt-1 text-xs font-bold text-sky-200">Azul (J1)</span>
           </div>
 
-          <div
-            className="flex flex-col items-center transition-transform duration-200"
-            style={{
-              transform: `translateY(${beatPulse % 2 === 1 ? -14 : 0}px) rotate(${
-                beatPulse === 0 ? 8 : beatPulse === 2 ? -8 : 0
-              }deg)`,
-            }}
-          >
-            <RedHudHead className="w-24 h-24 sm:w-32 sm:h-32 drop-shadow-2xl" />
-            <span className="mt-1 text-xs font-bold text-rose-200">
-              {playerCount === 1 ? 'Rojo (CPU)' : 'Rojo (J2)'}
-            </span>
-          </div>
+          {playerCount === 2 && (
+            <div
+              className="flex flex-col items-center transition-transform duration-200"
+              style={{
+                transform: `translateY(${beatPulse % 2 === 1 ? -14 : 0}px) rotate(${
+                  beatPulse === 0 ? 8 : beatPulse === 2 ? -8 : 0
+                }deg)`,
+              }}
+            >
+              <RedHudHead className="w-24 h-24 sm:w-32 sm:h-32 drop-shadow-2xl" />
+              <span className="mt-1 text-xs font-bold text-rose-200">Rojo (J2)</span>
+            </div>
+          )}
         </div>
 
         {phase === 'PLAYING' && (
@@ -453,7 +450,7 @@ export function MokoDanceGame({
                         : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
-                    1 Jugador (+CPU)
+                    1 Jugador (Solo)
                   </button>
                   <button
                     type="button"
@@ -473,25 +470,36 @@ export function MokoDanceGame({
                 <div className="flex items-center justify-center gap-3">
                   <Trophy className="w-10 h-10 text-amber-500" />
                   <span className="font-display text-3xl font-extrabold text-slate-900">
-                    {scoreP1 >= scoreP2 ? '¡Estrella Azul!' : '¡Estrella Roja!'}
+                    {playerCount === 1
+                      ? '¡Gran baile!'
+                      : scoreP1 >= scoreP2
+                        ? '¡Estrella Azul!'
+                        : '¡Estrella Roja!'}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-center">
-                  <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
+                {playerCount === 1 ? (
+                  <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3 text-center">
                     <div className="text-xs font-bold text-blue-600">Azul (J1)</div>
                     <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
                       {scoreP1}
                     </div>
                   </div>
-                  <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
-                    <div className="text-xs font-bold text-red-600">
-                      {playerCount === 1 ? 'Rojo (CPU)' : 'Rojo (J2)'}
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 text-center">
+                    <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
+                      <div className="text-xs font-bold text-blue-600">Azul (J1)</div>
+                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {scoreP1}
+                      </div>
                     </div>
-                    <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
-                      {scoreP2}
+                    <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
+                      <div className="text-xs font-bold text-red-600">Rojo (J2)</div>
+                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {scoreP2}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
                 {unlockedBadge && (
                   <div className="bg-amber-100 border-2 border-amber-400 rounded-2xl px-3 py-2 text-xs font-extrabold text-amber-900">
                     🏅 ¡Nuevo logro desbloqueado: {unlockedBadge}!

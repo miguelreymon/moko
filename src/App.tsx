@@ -1,6 +1,15 @@
 import { lazy, Suspense, useState } from 'react';
 import { MonitorPlay, Smartphone, Tv } from 'lucide-react';
 import type { GameId } from './types/game';
+import {
+  buildHomeUrl,
+  buildSingleUrl,
+  buildTvUrl,
+  cleanNavigateTo,
+  getStoredMuted,
+  getStoredPlayerCount,
+  getStoredRoomCode,
+} from './utils/memoryCleanup';
 
 const TvScreenMode = lazy(() =>
   import('./components/TvScreenMode').then((m) => ({ default: m.TvScreenMode })),
@@ -14,13 +23,40 @@ const SingleScreenMode = lazy(() =>
 
 type AppMode = 'home' | 'tv' | 'mobile' | 'single';
 
-function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
+function readInitialRoute(): {
+  mode: AppMode;
+  room: string;
+  game: GameId;
+  tvView: 'menu' | 'playing';
+  players: 1 | 2;
+  muted: boolean;
+} {
   if (typeof window === 'undefined') {
-    return { mode: 'home', room: '', game: 'monky-jump' };
+    return {
+      mode: 'home',
+      room: '',
+      game: 'monky-jump',
+      tvView: 'menu',
+      players: 1,
+      muted: false,
+    };
   }
   const params = new URLSearchParams(window.location.search);
   const m = params.get('mode');
-  const room = params.get('room') ?? '';
+  const room = params.get('room') ?? getStoredRoomCode();
+  const tvView = params.get('view') === 'play' ? 'playing' : 'menu';
+  const players: 1 | 2 =
+    params.get('players') === '2'
+      ? 2
+      : params.get('players') === '1'
+        ? 1
+        : getStoredPlayerCount();
+  const muted =
+    params.get('muted') === '1'
+      ? true
+      : params.get('muted') === '0'
+        ? false
+        : getStoredMuted();
   const g = params.get('game');
   const game: GameId =
     g === 'youtube-runner'
@@ -34,36 +70,41 @@ function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
             : g === 'fruit-catcher-3d'
               ? 'fruit-catcher-3d'
               : g === 'super-goalkeeper'
-              ? 'super-goalkeeper'
-              : g === 'dont-get-caught'
-                ? 'dont-get-caught'
-                : g === 'moko-dance'
-                  ? 'moko-dance'
-                  : g === 'tournaments'
-                    ? 'tournaments'
-                    : g === 'speed-run-3d'
-                      ? 'speed-run-3d'
-                      : g === 'jump-contest'
-                        ? 'jump-contest'
-                        : g === 'monky-jump'
-                          ? 'monky-jump'
-                          : 'speed-run-3d';
+                ? 'super-goalkeeper'
+                : g === 'dont-get-caught'
+                  ? 'dont-get-caught'
+                  : g === 'moko-dance'
+                    ? 'moko-dance'
+                    : g === 'tournaments'
+                      ? 'tournaments'
+                      : g === 'speed-run-3d'
+                        ? 'speed-run-3d'
+                        : g === 'jump-contest'
+                          ? 'jump-contest'
+                          : g === 'monky-jump'
+                            ? 'monky-jump'
+                            : 'speed-run-3d';
   if (m === 'tv' || m === 'mobile' || m === 'single') {
-    return { mode: m, room, game };
+    return { mode: m, room, game, tvView, players, muted };
   }
-  return { mode: 'home', room, game };
+  return { mode: 'home', room, game, tvView, players, muted };
 }
 
 export default function App() {
   const initial = readInitialRoute();
-  const [mode, setMode] = useState<AppMode>(initial.mode);
   const [selectedGame, setSelectedGame] = useState<GameId>(initial.game);
-  const [initialRoom] = useState(initial.room);
 
   const goHome = () => {
-    setMode('home');
-    if (window.location.search) {
-      window.history.replaceState({}, '', window.location.pathname);
+    cleanNavigateTo(buildHomeUrl());
+  };
+
+  const openModeClean = (target: 'tv' | 'mobile' | 'single') => {
+    if (target === 'tv') {
+      cleanNavigateTo(buildTvUrl({ view: 'menu', room: initial.room }));
+    } else if (target === 'mobile') {
+      cleanNavigateTo(`${window.location.pathname}?mode=mobile`);
+    } else {
+      cleanNavigateTo(buildSingleUrl({ game: selectedGame }));
     }
   };
 
@@ -83,26 +124,38 @@ export default function App() {
     </div>
   );
 
-  if (mode === 'tv') {
+  if (initial.mode === 'tv') {
     return (
       <Suspense fallback={suspenseFallback}>
-        <TvScreenMode initialGame={selectedGame} startInMenu onBack={goHome} />
+        <TvScreenMode
+          initialGame={initial.game}
+          initialRoom={initial.room}
+          initialPlayers={initial.players}
+          initialMuted={initial.muted}
+          startInMenu={initial.tvView !== 'playing'}
+          onBack={goHome}
+        />
       </Suspense>
     );
   }
 
-  if (mode === 'mobile') {
+  if (initial.mode === 'mobile') {
     return (
       <Suspense fallback={suspenseFallback}>
-        <MobileControllerMode initialRoomCode={initialRoom} onBack={goHome} />
+        <MobileControllerMode initialRoomCode={initial.room} onBack={goHome} />
       </Suspense>
     );
   }
 
-  if (mode === 'single') {
+  if (initial.mode === 'single') {
     return (
       <Suspense fallback={suspenseFallback}>
-        <SingleScreenMode initialGame={selectedGame} onBack={goHome} />
+        <SingleScreenMode
+          initialGame={initial.game}
+          initialPlayers={initial.players}
+          initialMuted={initial.muted}
+          onBack={goHome}
+        />
       </Suspense>
     );
   }
@@ -118,21 +171,21 @@ export default function App() {
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
           <button
             type="button"
-            onClick={() => setMode('tv')}
+            onClick={() => openModeClean('tv')}
             className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Pantalla TV
           </button>
           <button
             type="button"
-            onClick={() => setMode('mobile')}
+            onClick={() => openModeClean('mobile')}
             className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Cámara Móvil
           </button>
           <button
             type="button"
-            onClick={() => setMode('single')}
+            onClick={() => openModeClean('single')}
             className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Modo 1 Pantalla
@@ -141,7 +194,7 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setMode('single')}
+          onClick={() => openModeClean('single')}
           className="px-4 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           Probar ahora
@@ -261,7 +314,7 @@ export default function App() {
         <section className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
           <button
             type="button"
-            onClick={() => setMode('tv')}
+            onClick={() => openModeClean('tv')}
             className="group text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-400/60 rounded-3xl p-6 flex flex-col justify-between gap-6 transition-all cursor-pointer"
           >
             <div className="space-y-4">
@@ -289,7 +342,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMode('mobile')}
+            onClick={() => openModeClean('mobile')}
             className="group text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-400/60 rounded-3xl p-6 flex flex-col justify-between gap-6 transition-all cursor-pointer"
           >
             <div className="space-y-4">
@@ -317,7 +370,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMode('single')}
+            onClick={() => openModeClean('single')}
             className="group text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-sky-400/60 rounded-3xl p-6 flex flex-col justify-between gap-6 transition-all cursor-pointer"
           >
             <div className="space-y-4">

@@ -7,6 +7,7 @@ import { buildLavaArenaWorld, LAVA_LANE_X, type LavaArenaWorld } from '../three/
 import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../three/speedRun/characters3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
 
@@ -59,7 +60,7 @@ function createInitialPlayer(id: 1 | 2, playerCount: 1 | 2): LavaPlayerRuntime {
   const laneIdx: 0 | 1 | 2 = id === 1 ? (playerCount === 1 ? 1 : 0) : 2;
   return {
     id,
-    isCpu: id === 2 && playerCount === 1,
+    isCpu: false,
     x: LAVA_LANE_X[laneIdx],
     y: ISLAND_TOP_Y,
     z: id === 1 ? 0.15 : -0.15,
@@ -548,37 +549,6 @@ export function FloorIsLava3DGame({
       }
     };
 
-    const stepCpu = (cpu: LavaPlayerRuntime, dt: number) => {
-      if (!cpu.isCpu || cpu.eliminated) return;
-      cpu.cpuThinkTimer -= dt;
-
-      // Jump over oncoming lava wave!
-      if (world.wave.active && world.wave.z > -3.5 && world.wave.z < -0.4 && cpu.grounded) {
-        if (Math.random() < 0.85) triggerJump(cpu);
-      }
-
-      // Move off warning/sinking pillars onto safe ones
-      const curPillar = world.pillars[cpu.laneIdx];
-      if ((curPillar.state === 'WARNING' || curPillar.state === 'SUNK') && cpu.cpuThinkTimer <= 0) {
-        cpu.cpuThinkTimer = 0.45;
-        const safe = world.pillars.filter((pl) => pl.state === 'SAFE');
-        if (safe.length > 0) {
-          cpu.laneIdx = safe[Math.floor(Math.random() * safe.length)].laneIdx;
-        }
-      } else if (cpu.cpuThinkTimer <= 0) {
-        cpu.cpuThinkTimer = 0.8 + Math.random() * 0.6;
-        const activeStar = world.stars.find(
-          (s) => s.active && world.pillars[s.laneIdx].state === 'SAFE',
-        );
-        if (activeStar) {
-          cpu.laneIdx = activeStar.laneIdx;
-          if (cpu.laneIdx === activeStar.laneIdx && cpu.grounded && Math.abs(cpu.x - LAVA_LANE_X[cpu.laneIdx]) < 0.35) {
-            triggerJump(cpu);
-          }
-        }
-      }
-    };
-
     const stepPlayer = (
       p: LavaPlayerRuntime,
       rig: Character3DRig,
@@ -782,6 +752,7 @@ export function FloorIsLava3DGame({
       }
 
       const [p1, p2] = playersRef.current;
+      const isSolo = playerCountRef.current === 1;
 
       // 3. Hazards & Countdown during PLAYING
       if (phaseRef.current === 'PLAYING') {
@@ -793,7 +764,7 @@ export function FloorIsLava3DGame({
         if (scoreTickAccumRef.current >= 1) {
           scoreTickAccumRef.current -= 1;
           if (!p1.eliminated) p1.score += 1;
-          if (!p2.eliminated) p2.score += 1;
+          if (!isSolo && !p2.eliminated) p2.score += 1;
         }
 
         // Trigger Alternating Hazards (Sinking Islands vs Sweeping Lava Wave)
@@ -889,7 +860,7 @@ export function FloorIsLava3DGame({
             }
           }
 
-          if (Math.abs(world.wave.z - p2.z) < 0.72 && !world.wave.hitP2 && !p2.eliminated) {
+          if (!isSolo && Math.abs(world.wave.z - p2.z) < 0.72 && !world.wave.hitP2 && !p2.eliminated) {
             world.wave.hitP2 = true;
             if (p2.y < ISLAND_TOP_Y + 0.65) {
               burnInLava(p2);
@@ -907,17 +878,16 @@ export function FloorIsLava3DGame({
         }
 
         // End Round Conditions
-        const endByKnockout =
-          playerCountRef.current === 1
-            ? p1.eliminated
-            : p1.eliminated || p2.eliminated;
+        const endByKnockout = isSolo
+          ? p1.eliminated
+          : p1.eliminated || p2.eliminated;
 
         if (leftSec <= 0 || endByKnockout) {
           phaseRef.current = 'FINISHED';
           setPhase('FINISHED');
           setAlertBanner(null);
           soundFx.playRoundFinish();
-          if (playerCountRef.current === 1) {
+          if (isSolo) {
             setWinnerId(p1.eliminated ? 2 : 1);
           } else if (p1.eliminated && !p2.eliminated) {
             setWinnerId(2);
@@ -929,11 +899,15 @@ export function FloorIsLava3DGame({
         }
 
         applyPlayerInputs(p1, p2, dt);
-        stepCpu(p2, dt);
       }
 
       stepPlayer(p1, blueRig, dt, elapsedSec);
-      stepPlayer(p2, redRig, dt, elapsedSec);
+      if (isSolo) {
+        redRig.root.visible = false;
+      } else {
+        redRig.root.visible = true;
+        stepPlayer(p2, redRig, dt, elapsedSec);
+      }
 
       // Update Smoke Particles
       for (const s of smokePool) {
@@ -985,7 +959,8 @@ export function FloorIsLava3DGame({
 
     rafId = requestAnimationFrame(tick);
 
-    return () => {
+    const disposeAll = () => {
+      if (disposed) return;
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(rafId);
@@ -1006,6 +981,22 @@ export function FloorIsLava3DGame({
       envTarget?.dispose();
       pmremGenerator?.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if context already lost
+      }
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      worldRef.current = null;
+    };
+
+    const unregisterMemory = registerMemoryCleanup(disposeAll);
+
+    return () => {
+      unregisterMemory();
+      disposeAll();
     };
   }, []);
 
@@ -1079,20 +1070,22 @@ export function FloorIsLava3DGame({
         </div>
 
         {/* P2 Nube Roja */}
-        <div className="bg-slate-950/88 border-2 border-[#F03A17] rounded-2xl px-3 py-1.5 flex items-center gap-2.5 shadow-xl flex-row-reverse text-right">
-          <RedHudHead />
-          <div>
-            <div className="text-[11px] font-extrabold text-rose-300">
-              {playerCount === 1 ? 'NUBE (CPU)' : 'NUBE ROJA'}
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <span className="text-xs">{renderHearts(heartsP2)}</span>
-              <span className="font-mono tabular-nums text-xl sm:text-2xl font-extrabold text-white">
-                {scoreP2}
-              </span>
+        {playerCount === 2 ? (
+          <div className="bg-slate-950/88 border-2 border-[#F03A17] rounded-2xl px-3 py-1.5 flex items-center gap-2.5 shadow-xl flex-row-reverse text-right">
+            <RedHudHead />
+            <div>
+              <div className="text-[11px] font-extrabold text-rose-300">NUBE ROJA</div>
+              <div className="flex items-center justify-end gap-2">
+                <span className="text-xs">{renderHearts(heartsP2)}</span>
+                <span className="font-mono tabular-nums text-xl sm:text-2xl font-extrabold text-white">
+                  {scoreP2}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="w-1" />
+        )}
       </div>
 
       {/* Start Overlay */}
@@ -1122,7 +1115,7 @@ export function FloorIsLava3DGame({
                     : 'bg-slate-800 text-slate-300 border-slate-700'
                 }`}
               >
-                1 Jugador (+CPU)
+                1 Jugador (Solo)
               </button>
               <button
                 type="button"
@@ -1154,29 +1147,40 @@ export function FloorIsLava3DGame({
           <div className="animate-pop-in bg-slate-900 text-white border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full text-center shadow-2xl space-y-4">
             <div className="text-4xl">🏆</div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold">
-              {winnerId === 1
-                ? '¡Ganó Chispa Azul!'
-                : winnerId === 2
-                  ? playerCount === 1
-                    ? '¡Te atrapó la lava!'
-                    : '¡Ganó Nube Roja!'
-                  : '¡Empate en el volcán!'}
+              {playerCount === 1
+                ? winnerId === 1
+                  ? '¡Sobreviviste al volcán!'
+                  : '¡Te atrapó la lava!'
+                : winnerId === 1
+                  ? '¡Ganó Chispa Azul!'
+                  : winnerId === 2
+                    ? '¡Ganó Nube Roja!'
+                    : '¡Empate en el volcán!'}
             </h2>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-2xl bg-[#0055FF]/20 border border-[#0055FF] p-3">
+            {playerCount === 1 ? (
+              <div className="rounded-2xl bg-[#0055FF]/20 border border-[#0055FF] p-4">
                 <div className="text-xs font-extrabold text-sky-300">CHISPA AZUL</div>
-                <div className="font-mono tabular-nums text-3xl font-extrabold text-white mt-0.5">
+                <div className="font-mono tabular-nums text-4xl font-extrabold text-white mt-0.5">
                   {scoreP1} pts
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#F03A17]/20 border border-[#F03A17] p-3">
-                <div className="text-xs font-extrabold text-rose-300">NUBE ROJA</div>
-                <div className="font-mono tabular-nums text-3xl font-extrabold text-white mt-0.5">
-                  {scoreP2} pts
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-[#0055FF]/20 border border-[#0055FF] p-3">
+                  <div className="text-xs font-extrabold text-sky-300">CHISPA AZUL</div>
+                  <div className="font-mono tabular-nums text-3xl font-extrabold text-white mt-0.5">
+                    {scoreP1} pts
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-[#F03A17]/20 border border-[#F03A17] p-3">
+                  <div className="text-xs font-extrabold text-rose-300">NUBE ROJA</div>
+                  <div className="font-mono tabular-nums text-3xl font-extrabold text-white mt-0.5">
+                    {scoreP2} pts
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <button
               type="button"

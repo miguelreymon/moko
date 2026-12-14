@@ -107,7 +107,7 @@ export function SuperPorteroGame({
     },
     {
       id: 2,
-      isCpu: true,
+      isCpu: false,
       lane: 0,
       x: 0.27,
       jumpOffset: 0,
@@ -129,7 +129,7 @@ export function SuperPorteroGame({
   }, [telemetryP2]);
   useEffect(() => {
     playerCountRef.current = playerCount;
-    keepersRef.current[1].isCpu = playerCount === 1;
+    keepersRef.current[1].isCpu = false;
   }, [playerCount]);
   useEffect(() => {
     onGameStateRef.current = onGameStateChange;
@@ -245,7 +245,7 @@ export function SuperPorteroGame({
     };
     keepersRef.current[1] = {
       id: 2,
-      isCpu: playerCountRef.current === 1,
+      isCpu: false,
       lane: 0,
       x: LANE_RATIOS[0],
       jumpOffset: 0,
@@ -375,9 +375,9 @@ export function SuperPorteroGame({
                 }
               }
 
-              // Sync P2 or CPU
+              // Sync P2
               const k2 = keepersRef.current[1];
-              if (!k2.isCpu) {
+              if (playerCountRef.current === 2) {
                 const t2 = telP2Ref.current ?? (telP1Ref.current?.p2
                   ? ({
                       ...telP1Ref.current,
@@ -399,20 +399,6 @@ export function SuperPorteroGame({
                     k2.vy === 0
                   ) {
                     triggerJump(2);
-                  }
-                }
-              } else {
-                k2.cpuTimer -= dt;
-                if (k2.cpuTimer <= 0) {
-                  k2.cpuTimer = 0.35 + Math.random() * 0.35;
-                  const closest = ballsRef.current.find((b) => !b.resolved && b.progress > 0.3);
-                  if (closest && Math.random() < 0.72) {
-                    k2.lane = closest.targetLane;
-                    if (closest.isHigh && closest.progress > 0.65 && k2.jumpOffset <= 2) {
-                      k2.vy = 540;
-                    }
-                  } else {
-                    k2.lane = Math.floor(Math.random() * 3) as 0 | 1 | 2;
                   }
                 }
               }
@@ -474,15 +460,6 @@ export function SuperPorteroGame({
                         color: ball.isGolden ? '#FACC15' : '#22C55E',
                         life: 0.9,
                       });
-                    }
-                  }
-
-                  // CPU save simulation if 1P
-                  if (playerCountRef.current === 1) {
-                    const cpu = keepersRef.current[1];
-                    const kx = cpu.x * w;
-                    if (Math.abs(kx - ballX) < w * 0.13 && (!ball.isHigh || cpu.jumpOffset > 20)) {
-                      cpu.saves += ball.isGolden ? 2 : 1;
                     }
                   }
 
@@ -740,12 +717,14 @@ export function SuperPorteroGame({
               {savesP1}
             </span>
           </div>
-          <div className="flex items-center gap-2 bg-red-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
-            <RedHudHead className="w-7 h-7" />
-            <span className="font-display font-extrabold text-white text-xl tabular-nums">
-              {savesP2}
-            </span>
-          </div>
+          {playerCount === 2 && (
+            <div className="flex items-center gap-2 bg-red-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
+              <RedHudHead className="w-7 h-7" />
+              <span className="font-display font-extrabold text-white text-xl tabular-nums">
+                {savesP2}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="bg-slate-950/90 border-2 border-white/80 rounded-2xl px-4 py-1.5 text-white font-mono tabular-nums font-extrabold text-lg shadow-lg">
@@ -806,7 +785,7 @@ export function SuperPorteroGame({
                         : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
-                    1 Jugador (+CPU)
+                    1 Jugador (Solo)
                   </button>
                   <button
                     type="button"
@@ -826,25 +805,36 @@ export function SuperPorteroGame({
                 <div className="flex items-center justify-center gap-3">
                   <Trophy className="w-10 h-10 text-amber-500" />
                   <span className="font-display text-3xl font-extrabold text-slate-900">
-                    {savesP1 >= savesP2 ? '¡Gana Azul!' : '¡Gana Rojo!'}
+                    {playerCount === 1
+                      ? '¡Gran actuación!'
+                      : savesP1 >= savesP2
+                        ? '¡Gana Azul!'
+                        : '¡Gana Rojo!'}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-center">
-                  <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
+                {playerCount === 1 ? (
+                  <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3 text-center">
                     <div className="text-xs font-bold text-blue-600">Azul (J1)</div>
                     <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
                       {savesP1}
                     </div>
                   </div>
-                  <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
-                    <div className="text-xs font-bold text-red-600">
-                      {playerCount === 1 ? 'Rojo (CPU)' : 'Rojo (J2)'}
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 text-center">
+                    <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3">
+                      <div className="text-xs font-bold text-blue-600">Azul (J1)</div>
+                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {savesP1}
+                      </div>
                     </div>
-                    <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
-                      {savesP2}
+                    <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3">
+                      <div className="text-xs font-bold text-red-600">Rojo (J2)</div>
+                      <div className="font-display text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {savesP2}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
                 {unlockedBadge && (
                   <div className="bg-amber-100 border-2 border-amber-400 rounded-2xl px-3 py-2 text-xs font-extrabold text-amber-900">
                     🏅 ¡Nuevo logro desbloqueado: {unlockedBadge}!

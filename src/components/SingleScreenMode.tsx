@@ -27,20 +27,18 @@ import {
   type TelemetryPacket,
   type VideoCue,
 } from '../types/game';
+import {
+  buildSingleUrl,
+  cleanNavigateTo,
+  getStoredMuted,
+  getStoredPlayerCount,
+  registerMemoryCleanup,
+  saveStoredMuted,
+  saveStoredPlayerCount,
+} from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
-import { CartoonJumpGame } from './CartoonJumpGame';
-import { CazafrutasGame } from './CazafrutasGame';
-import { JumpContestGame } from './JumpContestGame';
-import { MokoDanceGame } from './MokoDanceGame';
-import { MonkyJumpGame } from './MonkyJumpGame';
-import { PauseChallengeOverlay } from './PauseChallengeOverlay';
-import { QueNoTePilleGame } from './QueNoTePilleGame';
-import { QuickCueEditor } from './QuickCueEditor';
-import { SuperPorteroGame } from './SuperPorteroGame';
-import { VideoLoaderBar } from './VideoLoaderBar';
-import { YouTubePlayerBox } from './YouTubePlayerBox';
 
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
@@ -51,18 +49,57 @@ const FloorIsLava3DGame = lazy(() =>
 const Cazafrutas3DGame = lazy(() =>
   import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
 );
+const CartoonJumpGame = lazy(() =>
+  import('./CartoonJumpGame').then((m) => ({ default: m.CartoonJumpGame })),
+);
+const CazafrutasGame = lazy(() =>
+  import('./CazafrutasGame').then((m) => ({ default: m.CazafrutasGame })),
+);
+const JumpContestGame = lazy(() =>
+  import('./JumpContestGame').then((m) => ({ default: m.JumpContestGame })),
+);
+const MokoDanceGame = lazy(() =>
+  import('./MokoDanceGame').then((m) => ({ default: m.MokoDanceGame })),
+);
+const MonkyJumpGame = lazy(() =>
+  import('./MonkyJumpGame').then((m) => ({ default: m.MonkyJumpGame })),
+);
+const QueNoTePilleGame = lazy(() =>
+  import('./QueNoTePilleGame').then((m) => ({ default: m.QueNoTePilleGame })),
+);
+const SuperPorteroGame = lazy(() =>
+  import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
+);
+const PauseChallengeOverlay = lazy(() =>
+  import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
+);
+const QuickCueEditor = lazy(() =>
+  import('./QuickCueEditor').then((m) => ({ default: m.QuickCueEditor })),
+);
+const VideoLoaderBar = lazy(() =>
+  import('./VideoLoaderBar').then((m) => ({ default: m.VideoLoaderBar })),
+);
+const YouTubePlayerBox = lazy(() =>
+  import('./YouTubePlayerBox').then((m) => ({ default: m.YouTubePlayerBox })),
+);
 
 interface SingleScreenModeProps {
   initialGame?: GameId;
+  initialPlayers?: 1 | 2;
+  initialMuted?: boolean;
   onBack: () => void;
 }
 
 export function SingleScreenMode({
   initialGame = 'speed-run-3d',
+  initialPlayers,
+  initialMuted,
   onBack,
 }: SingleScreenModeProps) {
-  const [activeGame, setActiveGame] = useState<GameId>(initialGame);
-  const [playerCount, setPlayerCount] = useState<1 | 2>(1);
+  const activeGame: GameId = initialGame;
+  const [playerCount, setPlayerCountState] = useState<1 | 2>(
+    () => initialPlayers ?? getStoredPlayerCount(),
+  );
 
   // Mobile phones automatically start in edge-to-edge fullscreen gameplay with mini camera PiP
   const [isFullscreenPlay, setIsFullscreenPlay] = useState<boolean>(() =>
@@ -81,7 +118,7 @@ export function SingleScreenMode({
   const [defaultCues, setDefaultCues] = useState<VideoCue[]>(initialPreset.cues);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => initialMuted ?? getStoredMuted());
   const [showEditor, setShowEditor] = useState(false);
 
   const [cameraReady, setCameraReady] = useState(false);
@@ -97,6 +134,28 @@ export function SingleScreenMode({
   const wasCalibratedRef = useRef(false);
   const lastUiPushMsRef = useRef(0);
   const lastUiActionRef = useRef<string>('IDLE');
+
+  useEffect(() => {
+    soundFx.setMuted(muted);
+  }, [muted]);
+
+  const setPlayerCount = useCallback((count: 1 | 2) => {
+    saveStoredPlayerCount(count);
+    setPlayerCountState(count);
+  }, []);
+
+  const switchGameClean = useCallback(
+    (nextGame: GameId) => {
+      cleanNavigateTo(
+        buildSingleUrl({
+          game: nextGame,
+          playerCount,
+          muted,
+        }),
+      );
+    },
+    [muted, playerCount],
+  );
 
   const sync = useCueSyncEngine({
     playerRef,
@@ -171,8 +230,15 @@ export function SingleScreenMode({
       }
     });
 
+    const unregister = registerMemoryCleanup(() => {
+      poseCtrlRef.current?.stop();
+      poseCtrlRef.current = null;
+      soundFx.close();
+    });
+
     return () => {
       cancelled = true;
+      unregister();
       poseCtrlRef.current?.stop();
       poseCtrlRef.current = null;
       liveTelemetryBus.clear();
@@ -201,6 +267,7 @@ export function SingleScreenMode({
 
   const toggleMute = () => {
     const next = !muted;
+    saveStoredMuted(next);
     setMuted(next);
     soundFx.setMuted(next);
   };
@@ -285,7 +352,7 @@ export function SingleScreenMode({
           <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
             <button
               type="button"
-              onClick={() => setActiveGame('speed-run-3d')}
+              onClick={() => switchGameClean('speed-run-3d')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'speed-run-3d'
                   ? 'bg-[#0055FF] text-white'
@@ -296,7 +363,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('fruit-catcher')}
+              onClick={() => switchGameClean('fruit-catcher')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'fruit-catcher'
                   ? 'bg-red-500 text-white'
@@ -307,7 +374,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('fruit-catcher-3d')}
+              onClick={() => switchGameClean('fruit-catcher-3d')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'fruit-catcher-3d'
                   ? 'bg-rose-500 text-white'
@@ -318,7 +385,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('super-goalkeeper')}
+              onClick={() => switchGameClean('super-goalkeeper')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'super-goalkeeper'
                   ? 'bg-sky-400 text-slate-950'
@@ -329,7 +396,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('dont-get-caught')}
+              onClick={() => switchGameClean('dont-get-caught')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'dont-get-caught'
                   ? 'bg-orange-500 text-slate-950'
@@ -340,7 +407,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('moko-dance')}
+              onClick={() => switchGameClean('moko-dance')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'moko-dance'
                   ? 'bg-fuchsia-500 text-white'
@@ -351,7 +418,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('monky-jump')}
+              onClick={() => switchGameClean('monky-jump')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'monky-jump'
                   ? 'bg-[#FFD21F] text-[#18181B]'
@@ -362,7 +429,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('floor-is-lava-3d')}
+              onClick={() => switchGameClean('floor-is-lava-3d')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'floor-is-lava-3d'
                   ? 'bg-amber-500 text-slate-950'
@@ -373,7 +440,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('jump-contest')}
+              onClick={() => switchGameClean('jump-contest')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'jump-contest'
                   ? 'bg-sky-400 text-slate-950'
@@ -384,7 +451,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('cartoon-jump')}
+              onClick={() => switchGameClean('cartoon-jump')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'cartoon-jump'
                   ? 'bg-amber-400 text-slate-950'
@@ -395,7 +462,7 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('youtube-runner')}
+              onClick={() => switchGameClean('youtube-runner')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'youtube-runner'
                   ? 'bg-emerald-400 text-slate-950'
@@ -483,14 +550,14 @@ export function SingleScreenMode({
           <button
             type="button"
             onClick={() =>
-              setActiveGame((prev) =>
-                prev === 'monky-jump'
+              switchGameClean(
+                activeGame === 'monky-jump'
                   ? 'floor-is-lava-3d'
-                  : prev === 'floor-is-lava-3d'
+                  : activeGame === 'floor-is-lava-3d'
                     ? 'jump-contest'
-                    : prev === 'jump-contest'
+                    : activeGame === 'jump-contest'
                       ? 'speed-run-3d'
-                      : prev === 'speed-run-3d'
+                      : activeGame === 'speed-run-3d'
                         ? 'cartoon-jump'
                         : 'monky-jump',
               )
@@ -541,12 +608,14 @@ export function SingleScreenMode({
         }
       >
         {!isFullscreenPlay && activeGame === 'youtube-runner' && (
-          <VideoLoaderBar
-            activeVideoId={videoId}
-            activeTitle={videoTitle}
-            analysisSource={analysisSource}
-            onSelectVideo={handleSelectVideo}
-          />
+          <Suspense fallback={null}>
+            <VideoLoaderBar
+              activeVideoId={videoId}
+              activeTitle={videoTitle}
+              analysisSource={analysisSource}
+              onSelectVideo={handleSelectVideo}
+            />
+          </Suspense>
         )}
 
         {/* Main Game + Camera Container */}
@@ -559,121 +628,105 @@ export function SingleScreenMode({
         >
           {/* Game Stage (fills 100% of screen in Fullscreen Play) */}
           <div className={isFullscreenPlay ? 'w-full h-full' : 'w-full'}>
-            {activeGame === 'fruit-catcher' ? (
-              <CazafrutasGame
-                telemetryP1={null}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                onSwitchTo3D={() => setActiveGame('fruit-catcher-3d')}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : activeGame === 'fruit-catcher-3d' ? (
-              <Suspense
-                fallback={
-                  <div className="w-full h-full min-h-[380px] rounded-3xl bg-sky-400 flex items-center justify-center text-sm font-bold text-white">
-                    Cargando Cazafrutas 3D...
-                  </div>
-                }
-              >
+            <Suspense
+              fallback={
+                <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
+                  Limpiando memoria y cargando juego...
+                </div>
+              }
+            >
+              {activeGame === 'fruit-catcher' ? (
+                <CazafrutasGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onSwitchTo3D={() => switchGameClean('fruit-catcher-3d')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'fruit-catcher-3d' ? (
                 <Cazafrutas3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
-                  onSwitchTo2D={() => setActiveGame('fruit-catcher')}
+                  onSwitchTo2D={() => switchGameClean('fruit-catcher')}
                   fullscreenLayout={isFullscreenPlay}
                 />
-              </Suspense>
-            ) : activeGame === 'super-goalkeeper' ? (
-              <SuperPorteroGame
-                telemetryP1={null}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : activeGame === 'dont-get-caught' ? (
-              <QueNoTePilleGame
-                telemetryP1={null}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : activeGame === 'moko-dance' ? (
-              <MokoDanceGame
-                telemetryP1={null}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : activeGame === 'monky-jump' ? (
-              <MonkyJumpGame
-                telemetryP1={null}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : activeGame === 'floor-is-lava-3d' ? (
-              <Suspense
-                fallback={
-                  <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
-                    Cargando volcán 3D...
-                  </div>
-                }
-              >
+              ) : activeGame === 'super-goalkeeper' ? (
+                <SuperPorteroGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'dont-get-caught' ? (
+                <QueNoTePilleGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'moko-dance' ? (
+                <MokoDanceGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'monky-jump' ? (
+                <MonkyJumpGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'floor-is-lava-3d' ? (
                 <FloorIsLava3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   fullscreenLayout={isFullscreenPlay}
                 />
-              </Suspense>
-            ) : activeGame === 'speed-run-3d' ? (
-              <Suspense
-                fallback={
-                  <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
-                    Cargando mundo 3D...
-                  </div>
-                }
-              >
+              ) : activeGame === 'speed-run-3d' ? (
                 <SpeedRun3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   fullscreenLayout={isFullscreenPlay}
                 />
-              </Suspense>
-            ) : activeGame === 'jump-contest' ? (
-              <JumpContestGame
-                telemetryP1={null}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : activeGame === 'cartoon-jump' ? (
-              <CartoonJumpGame
-                telemetry={null}
-                fullscreenLayout={isFullscreenPlay}
-              />
-            ) : (
-              <div
-                className={
-                  isFullscreenPlay
-                    ? 'relative w-full h-full bg-black'
-                    : 'relative aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl'
-                }
-              >
-                <YouTubePlayerBox
-                  videoId={videoId}
-                  playerRef={playerRef}
-                  onPlayingChange={setIsPlaying}
+              ) : activeGame === 'jump-contest' ? (
+                <JumpContestGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
                 />
-                <PauseChallengeOverlay
-                  upcomingCue={sync.upcomingCue}
-                  waitingCue={sync.waitingCue}
-                  feedbackBanner={sync.feedbackBanner}
-                  onSkip={sync.skipWaitingCue}
+              ) : activeGame === 'cartoon-jump' ? (
+                <CartoonJumpGame
+                  telemetry={null}
+                  fullscreenLayout={isFullscreenPlay}
                 />
-              </div>
-            )}
+              ) : (
+                <div
+                  className={
+                    isFullscreenPlay
+                      ? 'relative w-full h-full bg-black'
+                      : 'relative aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl'
+                  }
+                >
+                  <YouTubePlayerBox
+                    videoId={videoId}
+                    playerRef={playerRef}
+                    onPlayingChange={setIsPlaying}
+                  />
+                  <PauseChallengeOverlay
+                    upcomingCue={sync.upcomingCue}
+                    waitingCue={sync.waitingCue}
+                    feedbackBanner={sync.feedbackBanner}
+                    onSkip={sync.skipWaitingCue}
+                  />
+                </div>
+              )}
+            </Suspense>
           </div>
 
           {/* Camera Preview: Full-center Vertical Calibration Gate BEFORE start, then tiny non-intrusive PiP corner box! */}
@@ -798,15 +851,17 @@ export function SingleScreenMode({
         </div>
 
         {!isFullscreenPlay && activeGame === 'youtube-runner' && showEditor && (
-          <QuickCueEditor
-            cues={cues}
-            cueStatuses={sync.cueStatuses}
-            currentMs={sync.currentMs}
-            onAddCueAtNow={handleAddCueAtNow}
-            onDeleteCue={handleDeleteCue}
-            onSeekTo={handleSeekTo}
-            onResetToAuto={handleResetToAuto}
-          />
+          <Suspense fallback={null}>
+            <QuickCueEditor
+              cues={cues}
+              cueStatuses={sync.cueStatuses}
+              currentMs={sync.currentMs}
+              onAddCueAtNow={handleAddCueAtNow}
+              onDeleteCue={handleDeleteCue}
+              onSeekTo={handleSeekTo}
+              onResetToAuto={handleResetToAuto}
+            />
+          </Suspense>
         )}
       </main>
     </div>

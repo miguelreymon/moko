@@ -7,6 +7,7 @@ import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../thr
 import { buildSkyCourseWorld, LANE_X, type SkyCourseWorld } from '../three/speedRun/course3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
 
@@ -108,7 +109,7 @@ function createInitialRacer(id: 1 | 2, playerCount: 1 | 2): RacerRuntime {
   const laneIdx = id === 1 ? (playerCount === 1 ? 1 : 0) : 2;
   return {
     id,
-    isCpu: id === 2 && playerCount === 1,
+    isCpu: false,
     x: LANE_X[laneIdx],
     y: 0,
     z: id === 1 ? -1 : -1.4,
@@ -560,46 +561,6 @@ export function SpeedRun3DGame({
       }
     };
 
-    const stepCpuRacer = (cpu: RacerRuntime, dt: number) => {
-      if (!cpu.isCpu || cpu.finished) return;
-      cpu.cpuThinkTimer -= dt;
-
-      // Auto-jump over gaps
-      const aheadGround = findGroundUnder(world, cpu.x, cpu.z - 1.35, cpu.y + 0.5);
-      if (cpu.grounded && aheadGround === null) {
-        triggerJump(cpu);
-      }
-
-      // Check upcoming obstacles
-      for (const obs of world.obstacles) {
-        const dz = cpu.z - obs.z; // positive when approaching (cpu.z > obs.z)
-        if (dz > 0.6 && dz < 2.3) {
-          if (obs.type === 'low-bar' && cpu.grounded && Math.random() < 0.85) {
-            triggerJump(cpu);
-          } else if (obs.type === 'high-bar') {
-            cpu.duckTimer = 0.65;
-          }
-        }
-      }
-
-      // Periodically steer toward nearby coins or pads
-      if (cpu.cpuThinkTimer <= 0) {
-        cpu.cpuThinkTimer = 0.55 + Math.random() * 0.45;
-        let bestLane = cpu.laneIdx;
-        let bestZ = -Infinity;
-        for (const c of world.coins) {
-          if (c.collectedByP1 || c.collectedByP2) continue;
-          if (c.z < cpu.z && c.z > cpu.z - 14 && c.z > bestZ) {
-            bestZ = c.z;
-            if (c.x < -1.2) bestLane = 0;
-            else if (c.x > 1.2) bestLane = 2;
-            else bestLane = 1;
-          }
-        }
-        cpu.laneIdx = bestLane;
-      }
-    };
-
     const stepRacerPhysics = (racer: RacerRuntime, rig: Character3DRig, dt: number, elapsedSec: number) => {
       racer.boostTimer = Math.max(0, racer.boostTimer - dt);
       racer.duckTimer = Math.max(0, racer.duckTimer - dt);
@@ -815,13 +776,19 @@ export function SpeedRun3DGame({
 
       const [r1, r2] = racersRef.current;
 
+      const isSolo = playerCountRef.current === 1;
+
       if (phaseRef.current === 'PLAYING') {
         applyPlayerInputs(r1, r2, dt);
-        stepCpuRacer(r2, dt);
       }
 
       stepRacerPhysics(r1, blueRig, dt, elapsedSec);
-      stepRacerPhysics(r2, redRig, dt, elapsedSec);
+      if (isSolo) {
+        redRig.root.visible = false;
+      } else {
+        redRig.root.visible = true;
+        stepRacerPhysics(r2, redRig, dt, elapsedSec);
+      }
 
       // Animate world elements (sweepers, coins, spring rebound, finish star)
       for (const obs of world.obstacles) {
@@ -860,10 +827,12 @@ export function SpeedRun3DGame({
       }
 
       // Check race completion
-      if (phaseRef.current === 'PLAYING' && (r1.finished || r2.finished)) {
+      if (phaseRef.current === 'PLAYING' && (r1.finished || (!isSolo && r2.finished))) {
         phaseRef.current = 'FINISHED';
         setPhase('FINISHED');
-        if (r1.finished && r2.finished) {
+        if (isSolo) {
+          setWinnerId(1);
+        } else if (r1.finished && r2.finished) {
           setWinnerId(r1.coins >= r2.coins ? 1 : 2);
         } else {
           setWinnerId(r1.finished ? 1 : 2);
@@ -871,9 +840,9 @@ export function SpeedRun3DGame({
       }
 
       // Smooth 3/4 diagonal chase camera following the leading mascot
-      const leadZ = Math.min(r1.z, r2.z);
-      const avgX = (r1.x + r2.x) * 0.5;
-      const leadY = Math.max(0, Math.min(4.5, (r1.y + r2.y) * 0.5));
+      const leadZ = isSolo ? r1.z : Math.min(r1.z, r2.z);
+      const avgX = isSolo ? r1.x : (r1.x + r2.x) * 0.5;
+      const leadY = Math.max(0, Math.min(4.5, isSolo ? r1.y : (r1.y + r2.y) * 0.5));
 
       _camDesiredPos.set(avgX * 0.45 + 6.4, leadY + 4.3, leadZ + 7.6);
       camera.position.lerp(_camDesiredPos, 1 - Math.exp(-5.5 * dt));
@@ -884,7 +853,7 @@ export function SpeedRun3DGame({
 
       // Subtle speed-boost FOV surge (wider in portrait mobile mode)
       const baseFov = currentAspect < 1 ? 66 : 52;
-      const targetFov = r1.boostTimer > 0 || r2.boostTimer > 0 ? baseFov + 7 : baseFov;
+      const targetFov = r1.boostTimer > 0 || (!isSolo && r2.boostTimer > 0) ? baseFov + 7 : baseFov;
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
         camera.updateProjectionMatrix();
@@ -953,7 +922,8 @@ export function SpeedRun3DGame({
       rafId = requestAnimationFrame(tick);
     }
 
-    return () => {
+    const disposeAll = () => {
+      if (disposed) return;
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(syncTimerId);
@@ -970,11 +940,23 @@ export function SpeedRun3DGame({
       envTarget?.dispose();
       pmremGenerator?.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if context already lost
+      }
 
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
       worldRef.current = null;
+    };
+
+    const unregisterMemory = registerMemoryCleanup(disposeAll);
+
+    return () => {
+      unregisterMemory();
+      disposeAll();
     };
   }, []);
 
@@ -1002,14 +984,16 @@ export function SpeedRun3DGame({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 bg-[#F03A17] border-4 border-white rounded-2xl px-2.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
-            <div className="scale-75 -my-2 -mx-1.5">
-              <RedHudHead />
+          {playerCount === 2 && (
+            <div className="flex items-center gap-2 bg-[#F03A17] border-4 border-white rounded-2xl px-2.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
+              <div className="scale-75 -my-2 -mx-1.5">
+                <RedHudHead />
+              </div>
+              <span className="font-display font-mono tabular-nums text-2xl sm:text-3xl font-extrabold text-white pr-1">
+                {hudCoinsP2}
+              </span>
             </div>
-            <span className="font-display font-mono tabular-nums text-2xl sm:text-3xl font-extrabold text-white pr-1">
-              {hudCoinsP2}
-            </span>
-          </div>
+          )}
         </div>
 
         {/* Top-Center: Stopwatch Pill */}
@@ -1122,7 +1106,7 @@ export function SpeedRun3DGame({
                     : 'text-slate-700 hover:bg-white/70'
                 }`}
               >
-                1 Niño (vs Nube CPU)
+                1 Niño (Solo)
               </button>
               <button
                 type="button"
@@ -1154,30 +1138,39 @@ export function SpeedRun3DGame({
           <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.4)]">
             <div className="text-4xl">🏆</div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-              {winnerId === 1
-                ? '¡Chispa Azul gana la carrera!'
-                : '¡Nube Roja gana la carrera!'}
+              {playerCount === 1
+                ? '¡Meta alcanzada!'
+                : winnerId === 1
+                  ? '¡Chispa Azul gana la carrera!'
+                  : '¡Nube Roja gana la carrera!'}
             </h2>
             <p className="font-mono tabular-nums text-sm font-bold text-slate-600">
               Tiempo total: {formatRaceTime(hudElapsedMs)}
             </p>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div className="bg-[#0055FF] text-white rounded-2xl p-3 border-2 border-white">
-                <div className="text-xs font-bold opacity-90">🔵 Chispa Azul</div>
-                <div className="font-mono tabular-nums text-3xl font-extrabold">
+            {playerCount === 1 ? (
+              <div className="bg-[#0055FF] text-white rounded-2xl p-4 border-2 border-white">
+                <div className="text-xs font-bold opacity-90">🔵 Chispa Azul · Monedas</div>
+                <div className="font-mono tabular-nums text-4xl font-extrabold">
                   {hudCoinsP1} ⭐
                 </div>
               </div>
-              <div className="bg-[#F03A17] text-white rounded-2xl p-3 border-2 border-white">
-                <div className="text-xs font-bold opacity-90">
-                  🔴 Nube Roja {playerCount === 1 ? '(CPU)' : ''}
+            ) : (
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="bg-[#0055FF] text-white rounded-2xl p-3 border-2 border-white">
+                  <div className="text-xs font-bold opacity-90">🔵 Chispa Azul</div>
+                  <div className="font-mono tabular-nums text-3xl font-extrabold">
+                    {hudCoinsP1} ⭐
+                  </div>
                 </div>
-                <div className="font-mono tabular-nums text-3xl font-extrabold">
-                  {hudCoinsP2} ⭐
+                <div className="bg-[#F03A17] text-white rounded-2xl p-3 border-2 border-white">
+                  <div className="text-xs font-bold opacity-90">🔴 Nube Roja</div>
+                  <div className="font-mono tabular-nums text-3xl font-extrabold">
+                    {hudCoinsP2} ⭐
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <button
               type="button"
