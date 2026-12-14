@@ -220,6 +220,14 @@ class SoundEffectsEngine {
     osc.start(start);
     osc.stop(start + 0.22);
   }
+
+  public playMonkeyChirp(): void {
+    // Cheerful double "u-u a-a!" cartoon monkey chirp on streaks
+    this.playTone(520, 0.06, 'triangle', 0.14, 0);
+    this.playTone(760, 0.08, 'triangle', 0.15, 0.065);
+    this.playTone(620, 0.06, 'triangle', 0.13, 0.15);
+    this.playTone(980, 0.12, 'sine', 0.16, 0.215);
+  }
 }
 
 export const soundFx = new SoundEffectsEngine();

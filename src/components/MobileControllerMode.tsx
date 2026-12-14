@@ -402,15 +402,19 @@ export function MobileControllerMode({
           </div>
 
           {tvGameState &&
-            (tvGameState.game === 'speed-run-3d' ||
+            (tvGameState.game === 'monky-jump' ||
+              tvGameState.game === 'floor-is-lava-3d' ||
+              tvGameState.game === 'speed-run-3d' ||
               tvGameState.game === 'jump-contest' ||
               tvGameState.game === 'cartoon-jump') && (
               <div className="bg-slate-950/78 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-300 whitespace-nowrap">
                 {tvGameState.game === 'speed-run-3d'
                   ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
-                  : tvGameState.jumpsP2 !== undefined
-                    ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
-                    : `🦘 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
+                  : tvGameState.game === 'floor-is-lava-3d'
+                    ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
+                    : tvGameState.jumpsP2 !== undefined
+                      ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
+                      : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
               </div>
             )}
         </div>

@@ -29,6 +29,7 @@ import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../util
 import { CartoonJumpGame } from './CartoonJumpGame';
 import { JumpContestGame } from './JumpContestGame';
 import { MiniSkeletonView } from './MiniSkeletonView';
+import { MonkyJumpGame } from './MonkyJumpGame';
 import { PauseChallengeOverlay } from './PauseChallengeOverlay';
 import { QuickCueEditor } from './QuickCueEditor';
 import { VideoLoaderBar } from './VideoLoaderBar';
@@ -37,13 +38,16 @@ import { YouTubePlayerBox } from './YouTubePlayerBox';
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const FloorIsLava3DGame = lazy(() =>
+  import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
+);
 
 interface TvScreenModeProps {
   initialGame?: GameId;
   onBack: () => void;
 }
 
-export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenModeProps) {
+export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenModeProps) {
   const [activeGame, setActiveGame] = useState<GameId>(initialGame);
   const [playerCount, setPlayerCount] = useState<1 | 2>(1);
 
@@ -313,7 +317,33 @@ export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenM
         className="relative w-screen h-dvh min-h-screen bg-slate-950 text-slate-50 overflow-hidden"
       >
         <div className="absolute inset-0 w-full h-full">
-          {activeGame === 'speed-run-3d' ? (
+          {activeGame === 'monky-jump' ? (
+            <MonkyJumpGame
+              telemetryP1={telemetryP1}
+              telemetryP2={telemetryP2}
+              playerCount={playerCount}
+              onPlayerCountChange={setPlayerCount}
+              onGameStateChange={handleGameStateChange}
+              fullscreenLayout
+            />
+          ) : activeGame === 'floor-is-lava-3d' ? (
+            <Suspense
+              fallback={
+                <div className="w-full h-full bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
+                  Cargando volcán 3D...
+                </div>
+              }
+            >
+              <FloorIsLava3DGame
+                telemetryP1={telemetryP1}
+                telemetryP2={telemetryP2}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            </Suspense>
+          ) : activeGame === 'speed-run-3d' ? (
             <Suspense
               fallback={
                 <div className="w-full h-full bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
@@ -361,6 +391,18 @@ export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenM
 
           <button
             type="button"
+            onClick={() => setActiveGame('monky-jump')}
+            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+              activeGame === 'monky-jump'
+                ? 'bg-[#FFD21F] text-[#18181B]'
+                : 'bg-slate-900 text-slate-300 hover:text-white'
+            }`}
+          >
+            Monos
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveGame('jump-contest')}
             className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
               activeGame === 'jump-contest'
@@ -369,6 +411,18 @@ export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenM
             }`}
           >
             Saltos 2D
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveGame('floor-is-lava-3d')}
+            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+              activeGame === 'floor-is-lava-3d'
+                ? 'bg-orange-500 text-slate-950'
+                : 'bg-slate-900 text-slate-300 hover:text-white'
+            }`}
+          >
+            Lava 3D
           </button>
 
           <button
@@ -488,10 +542,24 @@ export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenM
         <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
           <button
             type="button"
+            onClick={() => setActiveGame('monky-jump')}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+          >
+            Monkyplay Monos
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveGame('jump-contest')}
             className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
           >
             Concurso Saltos 2D
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveGame('floor-is-lava-3d')}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+          >
+            El Suelo es Lava 3D
           </button>
           <button
             type="button"

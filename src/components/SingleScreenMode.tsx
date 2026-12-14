@@ -31,6 +31,7 @@ import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../util
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { CartoonJumpGame } from './CartoonJumpGame';
 import { JumpContestGame } from './JumpContestGame';
+import { MonkyJumpGame } from './MonkyJumpGame';
 import { PauseChallengeOverlay } from './PauseChallengeOverlay';
 import { QuickCueEditor } from './QuickCueEditor';
 import { VideoLoaderBar } from './VideoLoaderBar';
@@ -38,6 +39,9 @@ import { YouTubePlayerBox } from './YouTubePlayerBox';
 
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
+);
+const FloorIsLava3DGame = lazy(() =>
+  import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
 
 interface SingleScreenModeProps {
@@ -92,7 +96,11 @@ export function SingleScreenMode({
   });
 
   const maxPoses: 1 | 2 =
-    (activeGame === 'jump-contest' || activeGame === 'speed-run-3d') && playerCount === 2
+    (activeGame === 'monky-jump' ||
+      activeGame === 'floor-is-lava-3d' ||
+      activeGame === 'jump-contest' ||
+      activeGame === 'speed-run-3d') &&
+    playerCount === 2
       ? 2
       : 1;
 
@@ -247,6 +255,28 @@ export function SingleScreenMode({
           <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
             <button
               type="button"
+              onClick={() => setActiveGame('monky-jump')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'monky-jump'
+                  ? 'bg-[#FFD21F] text-[#18181B]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Monos (Monkyplay)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveGame('floor-is-lava-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'floor-is-lava-3d'
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Lava 3D
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveGame('speed-run-3d')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'speed-run-3d'
@@ -369,11 +399,15 @@ export function SingleScreenMode({
             type="button"
             onClick={() =>
               setActiveGame((prev) =>
-                prev === 'speed-run-3d'
-                  ? 'jump-contest'
-                  : prev === 'jump-contest'
-                    ? 'cartoon-jump'
-                    : 'speed-run-3d',
+                prev === 'monky-jump'
+                  ? 'floor-is-lava-3d'
+                  : prev === 'floor-is-lava-3d'
+                    ? 'jump-contest'
+                    : prev === 'jump-contest'
+                      ? 'speed-run-3d'
+                      : prev === 'speed-run-3d'
+                        ? 'cartoon-jump'
+                        : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -440,7 +474,29 @@ export function SingleScreenMode({
         >
           {/* Game Stage (fills 100% of screen in Fullscreen Play) */}
           <div className={isFullscreenPlay ? 'w-full h-full' : 'w-full'}>
-            {activeGame === 'speed-run-3d' ? (
+            {activeGame === 'monky-jump' ? (
+              <MonkyJumpGame
+                telemetryP1={telemetry}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                fullscreenLayout={isFullscreenPlay}
+              />
+            ) : activeGame === 'floor-is-lava-3d' ? (
+              <Suspense
+                fallback={
+                  <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
+                    Cargando volcán 3D...
+                  </div>
+                }
+              >
+                <FloorIsLava3DGame
+                  telemetryP1={telemetry}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              </Suspense>
+            ) : activeGame === 'speed-run-3d' ? (
               <Suspense
                 fallback={
                   <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">

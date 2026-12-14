@@ -16,7 +16,7 @@ type AppMode = 'home' | 'tv' | 'mobile' | 'single';
 
 function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
   if (typeof window === 'undefined') {
-    return { mode: 'home', room: '', game: 'jump-contest' };
+    return { mode: 'home', room: '', game: 'monky-jump' };
   }
   const params = new URLSearchParams(window.location.search);
   const m = params.get('mode');
@@ -27,9 +27,13 @@ function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
       ? 'youtube-runner'
       : g === 'cartoon-jump'
         ? 'cartoon-jump'
-        : g === 'speed-run-3d'
-          ? 'speed-run-3d'
-          : 'jump-contest';
+        : g === 'floor-is-lava-3d'
+          ? 'floor-is-lava-3d'
+          : g === 'speed-run-3d'
+            ? 'speed-run-3d'
+            : g === 'jump-contest'
+              ? 'jump-contest'
+              : 'monky-jump';
   if (m === 'tv' || m === 'mobile' || m === 'single') {
     return { mode: m, room, game };
   }
@@ -150,14 +154,14 @@ export default function App() {
           <div className="pt-2 flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setSelectedGame('speed-run-3d')}
+              onClick={() => setSelectedGame('monky-jump')}
               className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
-                selectedGame === 'speed-run-3d'
-                  ? 'bg-[#0055FF] text-white border-sky-300 shadow-[0_0_20px_rgba(0,85,255,0.45)]'
+                selectedGame === 'monky-jump'
+                  ? 'bg-[#FFD21F] text-[#18181B] border-amber-300 shadow-[0_0_20px_rgba(255,210,31,0.4)]'
                   : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
               }`}
             >
-              1. Speed Run 3D (Estilo Fall Guys)
+              1. Monkyplay Saltos (Monos)
             </button>
             <button
               type="button"
@@ -172,6 +176,28 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setSelectedGame('floor-is-lava-3d')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'floor-is-lava-3d'
+                  ? 'bg-orange-500 text-slate-950 border-amber-300 shadow-[0_0_20px_rgba(249,115,22,0.45)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              3. El Suelo es Lava (3D)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('speed-run-3d')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'speed-run-3d'
+                  ? 'bg-[#0055FF] text-white border-sky-300 shadow-[0_0_20px_rgba(0,85,255,0.45)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              4. Speed Run 3D (Fall Guys)
+            </button>
+            <button
+              type="button"
               onClick={() => setSelectedGame('cartoon-jump')}
               className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
                 selectedGame === 'cartoon-jump'
@@ -179,7 +205,7 @@ export default function App() {
                   : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
               }`}
             >
-              3. ¡Salta en el charco!
+              5. ¡Salta en el charco!
             </button>
             <button
               type="button"
@@ -190,7 +216,7 @@ export default function App() {
                   : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
               }`}
             >
-              4. Brain Break con YouTube
+              6. Brain Break con YouTube
             </button>
           </div>
         </section>

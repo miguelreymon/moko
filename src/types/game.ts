@@ -75,7 +75,13 @@ export interface RoomPresence {
 
 export type ClientRole = 'tv' | 'mobile';
 
-export type GameId = 'speed-run-3d' | 'jump-contest' | 'cartoon-jump' | 'youtube-runner';
+export type GameId =
+  | 'monky-jump'
+  | 'floor-is-lava-3d'
+  | 'speed-run-3d'
+  | 'jump-contest'
+  | 'cartoon-jump'
+  | 'youtube-runner';
 
 export interface GameStateSnapshot {
   game: GameId;
