@@ -30,6 +30,7 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
   'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo)', unit: 'pts' },
+  'ar-blocks': { title: '¡No Toques los Bloques! (Cámara)', unit: 'rondas' },
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
   'super-goalkeeper': { title: 'Súper Portero', unit: 'paradas' },
@@ -111,6 +112,14 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     badgeColor: '#2563EB',
     targetText: '16 pts en ¡Imita las Poses!',
     isUnlocked: (s) => (s.records['pose-dojo-3d']?.bestScore ?? 0) >= 16,
+  },
+  {
+    id: 'block-dodger',
+    title: '¡Intocable!',
+    description: 'Supera 5 rondas o más esquivando los bloques con la cámara.',
+    badgeColor: '#EF4444',
+    targetText: '5 rondas en Bloques AR',
+    isUnlocked: (s) => (s.records['ar-blocks']?.bestScore ?? 0) >= 5,
   },
   {
     id: 'duo-party',

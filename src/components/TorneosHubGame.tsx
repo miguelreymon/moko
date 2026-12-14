@@ -49,6 +49,12 @@ const EXTRA_GAMES: {
     colorClass: 'bg-[#0055FF] text-white',
   },
   {
+    id: 'ar-blocks',
+    title: '🧱 ¡No Toques los Bloques! (Cámara AR)',
+    subtitle: 'Sales tú en la TV: esquiva los 3 bloques antes de que acabe la cuenta de 3s.',
+    colorClass: 'bg-[#FF3B30] text-white',
+  },
+  {
     id: 'fruit-catcher-3d',
     title: 'Cazafrutas 3D',
     subtitle: 'Atrapa frutas 3D en el prado al estilo Speed Run con cesta.',
@@ -103,6 +109,7 @@ export function TorneosHubGame({
   const handleRandomPlay = () => {
     const pool: GameId[] = [
       'pose-dojo-3d',
+      'ar-blocks',
       'speed-run-3d',
       'fruit-catcher',
       'fruit-catcher-3d',

@@ -54,6 +54,9 @@ const SpeedRun3DGame = lazy(() =>
 const PoseDojo3DGame = lazy(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
+const ArBlocksGame = lazy(() =>
+  import('./ArBlocksGame').then((m) => ({ default: m.ArBlocksGame })),
+);
 const FloorIsLava3DGame = lazy(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
@@ -163,6 +166,11 @@ export function TvScreenMode({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const recordedSnapshotKeyRef = useRef<string>('');
+  const lastSnapshotRef = useRef<GameStateSnapshot | null>(null);
+  const activeGameRef = useRef<GameId>(activeGame);
+  const playerCountRef = useRef<1 | 2>(playerCount);
+  activeGameRef.current = activeGame;
+  playerCountRef.current = playerCount;
 
   useEffect(() => {
     soundFx.setMuted(muted);
@@ -200,6 +208,15 @@ export function TvScreenMode({
         setPresence(pres);
         if (pres.mobileConnected) {
           setShowPairingModal(false);
+          const snap: GameStateSnapshot = lastSnapshotRef.current ?? {
+            game: activeGameRef.current,
+            status: 'READY',
+            jumps: 0,
+            remainingSec: 0,
+            durationSec: 0,
+            playerCount: playerCountRef.current,
+          };
+          client.sendGameState(snap);
         } else {
           liveTelemetryBus.clear();
         }
@@ -423,6 +440,7 @@ export function TvScreenMode({
 
   const handleGameStateChange = useCallback(
     (snapshot: GameStateSnapshot) => {
+      lastSnapshotRef.current = snapshot;
       wsClientRef.current?.sendGameState(snapshot);
 
       // Persist records for games that report FINISHED via snapshot
@@ -587,6 +605,15 @@ export function TvScreenMode({
               />
             ) : activeGame === 'pose-dojo-3d' ? (
               <PoseDojo3DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'ar-blocks' ? (
+              <ArBlocksGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}
@@ -797,7 +824,7 @@ export function TvScreenMode({
         </div>
 
         {/* Bottom-Right Live Camera + Moving Skeleton Widget */}
-        {activeGame !== 'tournaments' && (
+        {activeGame !== 'tournaments' && activeGame !== 'ar-blocks' && (
           <div className="pointer-events-none absolute bottom-3 right-3 z-30">
             <MiniSkeletonView
               connected={presence.mobileConnected}

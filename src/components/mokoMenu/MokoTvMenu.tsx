@@ -379,10 +379,24 @@ export function MokoTvMenu({
             onLaunchGame('pose-dojo-3d');
           }}
           className="absolute left-[22%] bottom-[1.6%] z-10 inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white border-[0.16em] border-[#FACC15] shadow-[0_0.25em_0_#002280] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
-          style={{ fontSize: '1.18em', lineHeight: 1 }}
+          style={{ fontSize: '1.14em', lineHeight: 1 }}
         >
           <span aria-hidden="true">🥋</span>
           <span>¡Imita las Poses!</span>
+        </button>
+
+        {/* Quick 1-click launch badge for the new AR Camera Blocks game */}
+        <button
+          type="button"
+          onClick={() => {
+            soundFx.playHit();
+            onLaunchGame('ar-blocks');
+          }}
+          className="absolute left-[43.5%] bottom-[1.6%] z-10 inline-flex items-center gap-[0.5em] px-[1.05em] py-[0.42em] rounded-full bg-gradient-to-b from-[#FF453A] to-[#C81E1E] hover:brightness-110 text-white border-[0.16em] border-[#FFFFFF] shadow-[0_0.25em_0_#7F1D1D] font-cartoon font-bold transition-transform hover:scale-105 cursor-pointer"
+          style={{ fontSize: '1.14em', lineHeight: 1 }}
+        >
+          <span aria-hidden="true">🧱</span>
+          <span>¡No Toques los Bloques!</span>
           <span className="px-[0.45em] py-[0.12em] rounded-full bg-[#FACC15] text-[#0F172A] text-[0.72em] font-extrabold">
             NUEVO
           </span>

@@ -81,11 +81,13 @@ function readInitialRoute(): {
                         ? 'speed-run-3d'
                         : g === 'pose-dojo-3d'
                           ? 'pose-dojo-3d'
-                          : g === 'jump-contest'
-                            ? 'jump-contest'
-                            : g === 'monky-jump'
-                              ? 'monky-jump'
-                              : 'speed-run-3d';
+                          : g === 'ar-blocks'
+                            ? 'ar-blocks'
+                            : g === 'jump-contest'
+                              ? 'jump-contest'
+                              : g === 'monky-jump'
+                                ? 'monky-jump'
+                                : 'speed-run-3d';
   if (m === 'tv' || m === 'mobile' || m === 'single') {
     return { mode: m, room, game, tvView, players, muted };
   }
@@ -319,6 +321,17 @@ export default function App() {
               }`}
             >
               9. ¡Imita las Poses! (Dojo 3D)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('ar-blocks')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'ar-blocks'
+                  ? 'bg-[#FF3B30] text-white border-amber-300 shadow-[0_0_20px_rgba(255,59,48,0.5)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              10. ¡No Toques los Bloques! (Cámara AR)
             </button>
           </div>
         </section>

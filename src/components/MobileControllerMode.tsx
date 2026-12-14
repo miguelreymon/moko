@@ -148,6 +148,7 @@ export function MobileControllerMode({
         ctrl.stop();
       } else {
         poseCtrlRef.current = ctrl;
+        ctrl.setHighQualityPreview(tvGameState?.game === 'ar-blocks');
       }
     });
 
@@ -157,6 +158,10 @@ export function MobileControllerMode({
       poseCtrlRef.current = null;
     };
   }, [joinedRoom, camMode]);
+
+  useEffect(() => {
+    poseCtrlRef.current?.setHighQualityPreview(tvGameState?.game === 'ar-blocks');
+  }, [tvGameState?.game]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -420,6 +425,7 @@ export function MobileControllerMode({
             (tvGameState.game === 'fruit-catcher' ||
               tvGameState.game === 'fruit-catcher-3d' ||
               tvGameState.game === 'pose-dojo-3d' ||
+              tvGameState.game === 'ar-blocks' ||
               tvGameState.game === 'super-goalkeeper' ||
               tvGameState.game === 'dont-get-caught' ||
               tvGameState.game === 'moko-dance' ||
@@ -431,7 +437,9 @@ export function MobileControllerMode({
               <div className="bg-slate-950/78 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-300 whitespace-nowrap">
                 {tvGameState.game === 'speed-run-3d'
                   ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
-                  : tvGameState.game === 'pose-dojo-3d'
+                  : tvGameState.game === 'ar-blocks'
+                    ? `🧱 Ronda ${tvGameState.jumps} · ${tvGameState.remainingSec}s`
+                    : tvGameState.game === 'pose-dojo-3d'
                     ? `🥋 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
                     : tvGameState.game === 'floor-is-lava-3d'
                       ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`

@@ -125,6 +125,7 @@ function getPoseCenterX(landmarks: NormalizedLandmark[]): number {
 export interface PoseSessionController {
   stop: () => void;
   recalibrate: () => void;
+  setHighQualityPreview: (enabled: boolean) => void;
 }
 
 export async function startPoseTrackingSession(options: {
@@ -132,6 +133,7 @@ export async function startPoseTrackingSession(options: {
   canvasEl: HTMLCanvasElement | null;
   maxPoses?: 1 | 2;
   playerSlot?: 1 | 2;
+  highQualityPreview?: boolean;
   onTelemetry: (packet: TelemetryPacket) => void;
   onPreviewFrame?: (dataUrl: string) => void;
   onFps?: (fps: number) => void;
@@ -143,6 +145,7 @@ export async function startPoseTrackingSession(options: {
     canvasEl,
     maxPoses = 1,
     playerSlot = 1,
+    highQualityPreview = false,
     onTelemetry,
     onPreviewFrame,
     onFps,
@@ -153,6 +156,7 @@ export async function startPoseTrackingSession(options: {
   let stream: MediaStream | null = null;
   let rafId: number | null = null;
   let stopped = false;
+  let hqPreview = highQualityPreview;
 
   const detectorP1 = new FullBodyMotionDetector();
   const detectorP2 = new FullBodyMotionDetector();
@@ -174,7 +178,7 @@ export async function startPoseTrackingSession(options: {
 
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
-      return { stop: () => {}, recalibrate: () => {} };
+      return { stop: () => {}, recalibrate: () => {}, setHighQualityPreview: () => {} };
     }
 
     videoEl.srcObject = stream;
@@ -185,7 +189,7 @@ export async function startPoseTrackingSession(options: {
     const landmarker = await getPoseLandmarker(maxPoses);
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
-      return { stop: () => {}, recalibrate: () => {} };
+      return { stop: () => {}, recalibrate: () => {}, setHighQualityPreview: () => {} };
     }
 
     onReady?.();
@@ -289,15 +293,23 @@ export async function startPoseTrackingSession(options: {
 
         onTelemetry(p1Packet);
 
-        // Throttled ~4.5 FPS low-overhead mirrored thumbnail for TV picture-in-picture preview
-        if (onPreviewFrame && previewCtx && now - lastPreviewMs >= 220) {
+        // Throttled mirrored camera preview for TV:
+        // Standard PiP: 128x72 @ ~4.5 FPS | AR Camera Game: 480x270 @ ~14 FPS
+        const previewIntervalMs = hqPreview ? 70 : 220;
+        if (onPreviewFrame && previewCtx && now - lastPreviewMs >= previewIntervalMs) {
           lastPreviewMs = now;
+          const targetW = hqPreview ? 480 : 128;
+          const targetH = hqPreview ? 270 : 72;
+          if (previewCanvas.width !== targetW || previewCanvas.height !== targetH) {
+            previewCanvas.width = targetW;
+            previewCanvas.height = targetH;
+          }
           previewCtx.save();
           previewCtx.translate(previewCanvas.width, 0);
           previewCtx.scale(-1, 1);
           previewCtx.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height);
           previewCtx.restore();
-          onPreviewFrame(previewCanvas.toDataURL('image/jpeg', 0.34));
+          onPreviewFrame(previewCanvas.toDataURL('image/jpeg', hqPreview ? 0.56 : 0.34));
         }
 
         frameCount++;
@@ -334,6 +346,9 @@ export async function startPoseTrackingSession(options: {
     recalibrate: () => {
       detectorP1.resetCalibration();
       detectorP2.resetCalibration();
+    },
+    setHighQualityPreview: (enabled: boolean) => {
+      hqPreview = enabled;
     },
   };
 }

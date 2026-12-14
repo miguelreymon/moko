@@ -341,7 +341,7 @@ export class RoomWebSocketClient {
     };
 
     if (this.mode === 'ws') {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 48_000) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 180_000) {
         this.ws.send(JSON.stringify(msg));
       }
     } else if (this.mobileConn && this.mobileConn.open) {

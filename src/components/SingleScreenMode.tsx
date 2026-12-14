@@ -46,6 +46,9 @@ const SpeedRun3DGame = lazy(() =>
 const PoseDojo3DGame = lazy(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
+const ArBlocksGame = lazy(() =>
+  import('./ArBlocksGame').then((m) => ({ default: m.ArBlocksGame })),
+);
 const FloorIsLava3DGame = lazy(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
@@ -177,6 +180,7 @@ export function SingleScreenMode({
       activeGame === 'floor-is-lava-3d' ||
       activeGame === 'jump-contest' ||
       activeGame === 'pose-dojo-3d' ||
+      activeGame === 'ar-blocks' ||
       activeGame === 'speed-run-3d') &&
     playerCount === 2
       ? 2
@@ -378,6 +382,17 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('ar-blocks')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'ar-blocks'
+                  ? 'bg-rose-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Bloques Cámara
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('fruit-catcher')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'fruit-catcher'
@@ -575,8 +590,10 @@ export function SingleScreenMode({
                       : activeGame === 'speed-run-3d'
                         ? 'pose-dojo-3d'
                         : activeGame === 'pose-dojo-3d'
-                          ? 'cartoon-jump'
-                          : 'monky-jump',
+                          ? 'ar-blocks'
+                          : activeGame === 'ar-blocks'
+                            ? 'cartoon-jump'
+                            : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -717,6 +734,14 @@ export function SingleScreenMode({
                   onPlayerCountChange={setPlayerCount}
                   fullscreenLayout={isFullscreenPlay}
                 />
+              ) : activeGame === 'ar-blocks' ? (
+                <ArBlocksGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                  localVideoRef={videoRef}
+                />
               ) : activeGame === 'jump-contest' ? (
                 <JumpContestGame
                   telemetryP1={null}
@@ -759,7 +784,9 @@ export function SingleScreenMode({
               isFullscreenPlay
                 ? showCalibrationGate
                   ? 'fixed inset-0 z-50 bg-slate-950/92 flex flex-col items-center justify-center p-4 gap-3'
-                  : 'fixed bottom-3 right-3 z-50 flex flex-col items-end gap-1.5'
+                  : activeGame === 'ar-blocks'
+                    ? 'hidden'
+                    : 'fixed bottom-3 right-3 z-50 flex flex-col items-end gap-1.5'
                 : 'bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col gap-3'
             }
           >
