@@ -149,6 +149,8 @@ export function JumpContestGame({
   const lastJumpMsP2Ref = useRef(0);
   const wasJumpingP1Ref = useRef(false);
   const wasJumpingP2Ref = useRef(false);
+  const lastJumpSeqP1Ref = useRef<number | null>(null);
+  const lastJumpSeqP2Ref = useRef<number | null>(null);
   const roundEndTimeRef = useRef(0);
   const lastTickSecondRef = useRef<number>(-1);
 
@@ -190,7 +192,7 @@ export function JumpContestGame({
     (slot: 1 | 2) => {
       const now = performance.now();
       const lastRef = slot === 1 ? lastJumpMsP1Ref : lastJumpMsP2Ref;
-      if (now - lastRef.current < 320) return;
+      if (now - lastRef.current < 260) return;
       lastRef.current = now;
 
       const phys = slot === 1 ? phys1Ref.current : phys2Ref.current;
@@ -237,31 +239,58 @@ export function JumpContestGame({
     [spawnSmokeBurst, spawnWord],
   );
 
-  // Detect Player 1 jumps from camera telemetry
+  // Detect Player 1 jumps from camera telemetry (event jumpSeq + activeActions fallback)
   useEffect(() => {
-    const isJumping = Boolean(
-      telemetryP1 &&
-        telemetryP1.calibrated &&
-        telemetryP1.activeActions.includes('JUMP'),
+    if (!telemetryP1) return;
+
+    const p1Active = telemetryP1.calibrated && telemetryP1.activeActions.includes('JUMP');
+    // If playing 1-player and mobile happens to be in dual split mode, also accept p2 side so single player never misses a jump
+    const p2Fallback = playerCount === 1 ? telemetryP1.p2 : undefined;
+    const fallbackActive = Boolean(
+      p2Fallback && p2Fallback.calibrated && p2Fallback.activeActions.includes('JUMP'),
     );
-    if (isJumping && !wasJumpingP1Ref.current) {
+
+    const seqP1 = typeof telemetryP1.jumpSeq === 'number' ? telemetryP1.jumpSeq : 0;
+    const seqFallback =
+      p2Fallback && typeof p2Fallback.jumpSeq === 'number' ? p2Fallback.jumpSeq : 0;
+    const hasSeq =
+      typeof telemetryP1.jumpSeq === 'number' || typeof p2Fallback?.jumpSeq === 'number';
+    const seq = hasSeq ? seqP1 + seqFallback : undefined;
+    let seqTriggered = false;
+    if (typeof seq === 'number') {
+      if (lastJumpSeqP1Ref.current !== null && seq > lastJumpSeqP1Ref.current) {
+        seqTriggered = true;
+      }
+      lastJumpSeqP1Ref.current = seq;
+    }
+
+    const isJumping = Boolean(p1Active || fallbackActive);
+    if (seqTriggered || (isJumping && !wasJumpingP1Ref.current)) {
       triggerJump(1);
     }
     wasJumpingP1Ref.current = isJumping;
-  }, [telemetryP1, triggerJump]);
+  }, [playerCount, telemetryP1, triggerJump]);
 
   // Detect Player 2 jumps from either 2nd mobile OR split-zone p2 on 1 camera
   useEffect(() => {
     const p2FromSplit = telemetryP1?.p2;
-    const isJumpingP2 = Boolean(
-      (telemetryP2 &&
-        telemetryP2.calibrated &&
-        telemetryP2.activeActions.includes('JUMP')) ||
-        (p2FromSplit &&
-          p2FromSplit.calibrated &&
-          p2FromSplit.activeActions.includes('JUMP')),
-    );
-    if (playerCount === 2 && isJumpingP2 && !wasJumpingP2Ref.current) {
+    const p2Source = telemetryP2?.calibrated ? telemetryP2 : p2FromSplit;
+    if (!p2Source) {
+      wasJumpingP2Ref.current = false;
+      return;
+    }
+
+    const seq = p2Source.jumpSeq;
+    let seqTriggered = false;
+    if (typeof seq === 'number') {
+      if (lastJumpSeqP2Ref.current !== null && seq > lastJumpSeqP2Ref.current) {
+        seqTriggered = true;
+      }
+      lastJumpSeqP2Ref.current = seq;
+    }
+
+    const isJumpingP2 = Boolean(p2Source.calibrated && p2Source.activeActions.includes('JUMP'));
+    if (playerCount === 2 && (seqTriggered || (isJumpingP2 && !wasJumpingP2Ref.current))) {
       triggerJump(2);
     }
     wasJumpingP2Ref.current = isJumpingP2;
@@ -420,6 +449,7 @@ export function JumpContestGame({
       jumpsP2: playerCount === 2 ? jumpsP2 : undefined,
       remainingSec: remainingSecCeil,
       durationSec,
+      playerCount,
     });
   }, [status, jumpsP1, jumpsP2, playerCount, remainingSecCeil, durationSec, onGameStateChange]);
 

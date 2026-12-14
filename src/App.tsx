@@ -16,7 +16,7 @@ type AppMode = 'home' | 'tv' | 'mobile' | 'single';
 
 function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
   if (typeof window === 'undefined') {
-    return { mode: 'home', room: '', game: 'speed-run-3d' };
+    return { mode: 'home', room: '', game: 'jump-contest' };
   }
   const params = new URLSearchParams(window.location.search);
   const m = params.get('mode');
@@ -27,9 +27,9 @@ function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
       ? 'youtube-runner'
       : g === 'cartoon-jump'
         ? 'cartoon-jump'
-        : g === 'jump-contest'
-          ? 'jump-contest'
-          : 'speed-run-3d';
+        : g === 'speed-run-3d'
+          ? 'speed-run-3d'
+          : 'jump-contest';
   if (m === 'tv' || m === 'mobile' || m === 'single') {
     return { mode: m, room, game };
   }

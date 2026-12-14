@@ -45,6 +45,7 @@ export interface Player2Telemetry {
   calibrationProgress: number;
   activeActions: MotionAction[];
   primaryAction: MotionAction | 'IDLE';
+  jumpSeq?: number;
   skeleton?: MiniSkeletonPoint[];
 }
 
@@ -59,6 +60,7 @@ export interface TelemetryPacket {
   lane: LanePosition;
   activeActions: MotionAction[];
   primaryAction: MotionAction | 'IDLE';
+  jumpSeq?: number;
   energy: number;
   // Compact 11-point subset [nose(0), lShoulder(11), rShoulder(12), lElbow(13), rElbow(14), lWrist(15), rWrist(16), lHip(23), rHip(24), lKnee(25), rKnee(26)]
   skeleton?: MiniSkeletonPoint[];
@@ -82,11 +84,13 @@ export interface GameStateSnapshot {
   jumpsP2?: number;
   remainingSec: number;
   durationSec: number;
+  playerCount?: 1 | 2;
 }
 
 export type WsOutgoingMessage =
   | { type: 'join'; role: ClientRole; roomCode?: string }
   | { type: 'telemetry'; roomCode: string; payload: TelemetryPacket }
+  | { type: 'preview_frame'; roomCode: string; dataUrl: string }
   | { type: 'recalibrate'; roomCode: string }
   | { type: 'game_state'; roomCode: string; payload: GameStateSnapshot };
 
@@ -94,6 +98,7 @@ export type WsIncomingMessage =
   | { type: 'joined'; role: ClientRole; roomCode: string; presence: RoomPresence }
   | { type: 'presence'; presence: RoomPresence }
   | { type: 'telemetry'; payload: TelemetryPacket }
+  | { type: 'preview_frame'; dataUrl: string }
   | { type: 'recalibrate' }
   | { type: 'game_state'; payload: GameStateSnapshot }
   | { type: 'error'; message: string };

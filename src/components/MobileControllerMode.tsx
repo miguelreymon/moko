@@ -31,7 +31,7 @@ export function MobileControllerMode({
   const [joinedRoom, setJoinedRoom] = useState<string | null>(
     /^\d{4}$/.test(initialRoomCode) ? initialRoomCode : null,
   );
-  const [camMode, setCamMode] = useState<CameraPlayerMode>('dual');
+  const [camMode, setCamMode] = useState<CameraPlayerMode>('p1');
   const [wsConnected, setWsConnected] = useState(false);
   const [transport, setTransport] = useState<'ws' | 'p2p'>('ws');
   const [presence, setPresence] = useState<RoomPresence | null>(null);
@@ -48,6 +48,7 @@ export function MobileControllerMode({
   const poseCtrlRef = useRef<PoseSessionController | null>(null);
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const wasCalibratedRef = useRef(false);
+  const lastTvPlayerCountRef = useRef<1 | 2 | undefined>(undefined);
 
   // Connect WebSocket (or P2P WebRTC fallback) once a 4-digit room is confirmed
   useEffect(() => {
@@ -63,7 +64,18 @@ export function MobileControllerMode({
         setErrorMsg(null);
       },
       onPresence: (pres) => setPresence(pres),
-      onGameState: (snapshot) => setTvGameState(snapshot),
+      onGameState: (snapshot) => {
+        setTvGameState(snapshot);
+        if (
+          snapshot.playerCount &&
+          snapshot.playerCount !== lastTvPlayerCountRef.current
+        ) {
+          lastTvPlayerCountRef.current = snapshot.playerCount;
+          setCamMode((prev) =>
+            prev === 'p2' ? 'p2' : snapshot.playerCount === 2 ? 'dual' : 'p1',
+          );
+        }
+      },
       onRecalibrate: () => {
         poseCtrlRef.current?.recalibrate();
       },
@@ -99,12 +111,18 @@ export function MobileControllerMode({
       onError: (msg) => {
         if (!cancelled) setCameraError(msg);
       },
+      onPreviewFrame: (dataUrl) => {
+        if (!cancelled) {
+          wsClientRef.current?.sendPreviewFrame(dataUrl);
+        }
+      },
       onTelemetry: (packet) => {
         if (cancelled) return;
-        if (packet.calibrated && !wasCalibratedRef.current) {
+        const isCalibrated = Boolean(packet.calibrated || packet.p2?.calibrated);
+        if (isCalibrated && !wasCalibratedRef.current) {
           wasCalibratedRef.current = true;
           soundFx.playResumeSuccess();
-        } else if (!packet.calibrated) {
+        } else if (!isCalibrated) {
           wasCalibratedRef.current = false;
         }
         setTelemetry(packet);
@@ -152,47 +170,31 @@ export function MobileControllerMode({
   const currentActionMeta =
     telemetry && telemetry.primaryAction !== 'IDLE'
       ? ACTION_META[telemetry.primaryAction]
-      : null;
+      : telemetry?.p2 && telemetry.p2.primaryAction !== 'IDLE'
+        ? ACTION_META[telemetry.p2.primaryAction]
+        : null;
 
-  return (
-    <div className="h-dvh min-h-screen bg-slate-950 text-slate-50 flex flex-col overflow-hidden">
-      {/* Compact Top Bar (extra slim in landscape) */}
-      <header className="shrink-0 h-11 sm:h-12 px-3 sm:px-4 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Salir
-        </button>
+  const isAnyCalibrated = Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated);
 
-        <div className="font-display text-xs sm:text-sm font-bold text-white truncate">
-          {joinedRoom ? `Sala ${joinedRoom} · Cámara Horizontal` : 'Cámara Móvil (Horizontal)'}
-        </div>
+  // Room entry view (before camera activates)
+  if (!joinedRoom) {
+    return (
+      <div className="h-dvh min-h-screen bg-slate-950 text-slate-50 flex flex-col overflow-hidden">
+        <header className="shrink-0 h-12 px-4 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Salir
+          </button>
+          <div className="font-display text-sm font-bold text-white truncate">
+            Cámara Móvil (Horizontal)
+          </div>
+          <span className="text-xs text-slate-400">Listo</span>
+        </header>
 
-        <div className="flex items-center gap-1.5 text-xs font-medium shrink-0">
-          {joinedRoom ? (
-            wsConnected ? (
-              <span className="inline-flex items-center gap-1 text-emerald-400">
-                <Wifi className="w-3.5 h-3.5" />
-                <span className="font-mono tabular-nums">
-                  {fps}fps · {transport === 'p2p' ? 'P2P' : 'WS'}
-                </span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-amber-400">
-                <WifiOff className="w-3.5 h-3.5" />
-                Conectando
-              </span>
-            )
-          ) : (
-            <span className="text-slate-400">Listo</span>
-          )}
-        </div>
-      </header>
-
-      {!joinedRoom ? (
         <main className="flex-1 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <form
             onSubmit={handleJoinSubmit}
@@ -246,162 +248,172 @@ export function MobileControllerMode({
             )}
           </form>
         </main>
-      ) : (
-        <main className="flex-1 min-h-0 flex flex-col landscape:grid landscape:grid-cols-[1.45fr_1fr] md:grid md:grid-cols-[1.45fr_1fr] gap-2.5 p-2.5 sm:p-4 max-w-6xl w-full mx-auto">
-          {/* Portrait reminder banner only shown when phone is still held vertically */}
-          <div className="portrait:flex hidden landscape:hidden md:hidden items-center justify-center bg-amber-500/15 border border-amber-400/40 rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-200 text-center">
-            📱 Gira el móvil en horizontal para encuadrar mejor frente a la TV
-          </div>
+      </div>
+    );
+  }
 
-          {/* Left / Main Area: Horizontal Mirrored Camera + Skeleton */}
-          <div className="relative flex-1 min-h-[200px] h-full bg-black rounded-2xl overflow-hidden border border-slate-800">
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              style={{ transform: 'scaleX(-1)' }}
-              className="w-full h-full object-cover"
-            />
-            <canvas
-              ref={canvasRef}
-              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-            />
+  // Fullscreen Horizontal Camera Visor (100% viewport so kids/parents see themselves clearly)
+  return (
+    <div className="fixed inset-0 z-40 w-screen h-dvh bg-black text-slate-50 overflow-hidden select-none">
+      {/* Full-bleed Mirrored Camera + Live Skeleton Overlay */}
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        style={{ transform: 'scaleX(-1)' }}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+      />
 
-            {!cameraReady && !cameraError && (
-              <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                <Camera className="w-9 h-9 text-emerald-400" />
-                <p className="text-xs sm:text-sm font-semibold text-white">
-                  Cargando cámara horizontal e IA corporal...
-                </p>
-              </div>
-            )}
+      {/* Top Floating Bar: Left Status + Right Mode/Recalibrate Controls */}
+      <div className="absolute top-2.5 inset-x-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1.5 bg-slate-950/75 border border-slate-700/80 rounded-2xl px-2 py-1.5 shadow-xl">
+          <button
+            type="button"
+            onClick={onBack}
+            className="h-7 px-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-100 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Salir
+          </button>
 
-            {cameraError && (
-              <div className="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                <p className="text-xs sm:text-sm font-bold text-rose-400">{cameraError}</p>
-                <p className="text-[11px] text-slate-400">
-                  Asegúrate de dar permiso de cámara en tu navegador (requiere HTTPS).
-                </p>
-              </div>
-            )}
+          <button
+            type="button"
+            onClick={() => setJoinedRoom(null)}
+            className="h-7 px-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono font-bold text-amber-300 cursor-pointer"
+          >
+            Sala {joinedRoom}
+          </button>
 
-            {/* Live Action Badge tucked cleanly in bottom corner */}
-            {cameraReady && telemetry?.calibrated && (
-              <div className="absolute inset-x-2.5 bottom-2.5 bg-slate-950/88 border border-slate-700/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <div className="truncate">
-                  <div className="text-[10px] text-slate-400">
-                    {camMode === 'dual' ? 'Izq (Azul) · Der (Rojo)' : 'Acción detectada'}
-                  </div>
-                  <div className="font-display text-sm sm:text-base font-extrabold text-white truncate">
-                    {currentActionMeta
-                      ? `${currentActionMeta.emoji} ${currentActionMeta.label}`
-                      : tvGameState?.game === 'speed-run-3d'
-                        ? 'Listo · Izq / Der, ¡Salta y Agáchate!'
-                        : 'Listo · ¡Salta frente a la cámara!'}
-                  </div>
-                </div>
-                {camMode === 'dual' && telemetry.p2 && (
-                  <div className="text-right text-xs font-bold text-rose-300 shrink-0">
-                    {telemetry.p2.primaryAction === 'JUMP' ? '🔴 ¡SALTO!' : '🔴 Listo'}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <span
+            className={`text-[11px] font-bold px-1.5 ${
+              presence?.tvConnected ? 'text-emerald-300' : 'text-amber-300'
+            }`}
+          >
+            {presence?.tvConnected ? 'TV ✅' : 'TV ⏳'}
+          </span>
 
-          {/* Right Sidebar in Horizontal Mode: Connection, Players, Calibration & Recalibrate */}
-          <div className="flex flex-col justify-between gap-2 min-h-0 overflow-y-auto">
-            {/* TV Status + Live Score Mirror */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2">
-              <span className="text-slate-300 font-semibold">
-                {presence?.tvConnected ? 'TV conectada ✅' : 'Esperando TV...'}
-              </span>
+          {wsConnected ? (
+            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-emerald-400 pr-1">
+              <Wifi className="w-3 h-3" />
+              {fps}fps·{transport === 'p2p' ? 'P2P' : 'WS'}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-[11px] text-amber-400 pr-1">
+              <WifiOff className="w-3 h-3" />
+            </span>
+          )}
+        </div>
 
-              {tvGameState &&
-                (tvGameState.game === 'speed-run-3d' ||
-                  tvGameState.game === 'jump-contest' ||
-                  tvGameState.game === 'cartoon-jump') && (
-                  <span className="font-mono tabular-nums font-bold text-amber-300">
-                    {tvGameState.game === 'speed-run-3d'
-                      ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
-                      : tvGameState.jumpsP2 !== undefined
-                        ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
-                        : `🦘 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
-                  </span>
-                )}
+        <div className="pointer-events-auto flex items-center gap-1.5 bg-slate-950/75 border border-slate-700/80 rounded-2xl p-1 shadow-xl">
+          <button
+            type="button"
+            onClick={() => setCamMode('p1')}
+            className={`h-7 px-2.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+              camMode === 'p1' ? 'bg-[#0055FF] text-white' : 'text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            1 Niño
+          </button>
+          <button
+            type="button"
+            onClick={() => setCamMode('dual')}
+            className={`h-7 px-2.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+              camMode === 'dual'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            2 Niños
+          </button>
+          <button
+            type="button"
+            onClick={() => setCamMode('p2')}
+            className={`h-7 px-2.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+              camMode === 'p2' ? 'bg-[#F03A17] text-white' : 'text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            J2
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setJoinedRoom(null)}
-                className="text-slate-400 hover:text-white underline cursor-pointer"
-              >
-                Sala
-              </button>
+          <button
+            type="button"
+            onClick={handleRecalibrate}
+            className="h-7 px-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" />
+            Recalibrar
+          </button>
+        </div>
+      </div>
+
+      {/* Portrait hint pill if user hasn't rotated phone to horizontal yet */}
+      <div className="portrait:flex hidden landscape:hidden absolute top-14 left-1/2 -translate-x-1/2 z-20 bg-amber-400 text-slate-950 rounded-xl px-3 py-1 text-[11px] font-extrabold shadow-lg whitespace-nowrap">
+        📱 Gira el móvil en horizontal
+      </div>
+
+      {/* Camera boot or error overlay */}
+      {!cameraReady && !cameraError && (
+        <div className="absolute inset-0 z-30 bg-slate-950/90 flex flex-col items-center justify-center gap-2 p-4 text-center">
+          <Camera className="w-10 h-10 text-emerald-400" />
+          <p className="text-sm font-semibold text-white">
+            Cargando cámara horizontal e IA corporal...
+          </p>
+        </div>
+      )}
+
+      {cameraError && (
+        <div className="absolute inset-0 z-30 bg-slate-950/95 flex flex-col items-center justify-center gap-2 p-4 text-center">
+          <p className="text-sm font-bold text-rose-400">{cameraError}</p>
+          <p className="text-xs text-slate-400">
+            Asegúrate de dar permiso de cámara en tu navegador (requiere HTTPS).
+          </p>
+        </div>
+      )}
+
+      {/* Compact Calibration Card floating neatly at bottom-center so body stays visible */}
+      {cameraReady && !cameraError && !isAnyCalibrated && (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,370px)]">
+          <CalibrationGateOverlay
+            cameraReady={cameraReady}
+            cameraError={cameraError}
+            telemetry={telemetry}
+            isDualMode={camMode === 'dual'}
+            compact
+          />
+        </div>
+      )}
+
+      {/* Bottom Floating Live Action + Score Pills when calibrated */}
+      {cameraReady && isAnyCalibrated && (
+        <div className="pointer-events-none absolute bottom-2.5 inset-x-2.5 z-20 flex items-end justify-between gap-2">
+          <div className="bg-slate-950/78 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl max-w-[65%]">
+            <div className="text-[10px] text-slate-300 font-semibold">
+              {camMode === 'dual' ? 'Izq (Azul) · Der (Rojo)' : 'Movimiento detectado'}
             </div>
-
-            {/* 1 or 2 Player Mode Selector */}
-            <div className="grid grid-cols-3 gap-1 bg-slate-900 border border-slate-800 rounded-2xl p-1">
-              <button
-                type="button"
-                onClick={() => setCamMode('p1')}
-                className={`h-9 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
-                  camMode === 'p1'
-                    ? 'bg-[#0055FF] text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                1 Niño
-              </button>
-              <button
-                type="button"
-                onClick={() => setCamMode('dual')}
-                className={`h-9 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
-                  camMode === 'dual'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                2 Niños
-              </button>
-              <button
-                type="button"
-                onClick={() => setCamMode('p2')}
-                className={`h-9 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
-                  camMode === 'p2'
-                    ? 'bg-[#F03A17] text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Rojo (J2)
-              </button>
+            <div className="font-display text-sm sm:text-base font-extrabold text-white truncate">
+              {currentActionMeta
+                ? `${currentActionMeta.emoji} ${currentActionMeta.label}`
+                : 'Listo · ¡Salta frente a la cámara!'}
             </div>
+          </div>
 
-            {/* Calibration Card in Sidebar (never covers the camera!) */}
-            {(!telemetry || !telemetry.calibrated) ? (
-              <CalibrationGateOverlay
-                cameraReady={cameraReady}
-                cameraError={cameraError}
-                telemetry={telemetry}
-                isDualMode={camMode === 'dual'}
-                compact
-              />
-            ) : (
-              <div className="bg-emerald-500/10 border border-emerald-500/35 rounded-2xl px-3.5 py-2.5 text-xs text-emerald-200 font-semibold">
-                ✅ Calibrado correctamente. Coloca el móvil horizontal estable y ¡a jugar!
+          {tvGameState &&
+            (tvGameState.game === 'speed-run-3d' ||
+              tvGameState.game === 'jump-contest' ||
+              tvGameState.game === 'cartoon-jump') && (
+              <div className="bg-slate-950/78 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-300 whitespace-nowrap">
+                {tvGameState.game === 'speed-run-3d'
+                  ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
+                  : tvGameState.jumpsP2 !== undefined
+                    ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
+                    : `🦘 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
               </div>
             )}
-
-            {/* Recalibrate button */}
-            <button
-              type="button"
-              onClick={handleRecalibrate}
-              className="w-full h-11 sm:h-12 rounded-2xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-display font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer shrink-0"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Recalibrar postura
-            </button>
-          </div>
-        </main>
+        </div>
       )}
     </div>
   );

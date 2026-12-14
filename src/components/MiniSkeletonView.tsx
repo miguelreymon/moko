@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { ACTION_META, type TelemetryPacket } from '../types/game';
+import { ACTION_META, type MiniSkeletonPoint, type TelemetryPacket } from '../types/game';
 
 interface MiniSkeletonViewProps {
   connected: boolean;
   telemetry: TelemetryPacket | null;
+  previewFrame?: string | null;
   label?: string;
 }
 
@@ -23,9 +24,56 @@ const COMPACT_LINKS: Array<[number, number]> = [
   [8, 10],
 ];
 
+function drawCompactSkeleton(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  pts: MiniSkeletonPoint[] | undefined,
+  strokeColor: string,
+  headColor: string,
+) {
+  if (!pts || pts.length < 11) return;
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  for (const [a, b] of COMPACT_LINKS) {
+    const p1 = pts[a];
+    const p2 = pts[b];
+    if (!p1 || !p2 || p1.v < 0.2 || p2.v < 0.2) continue;
+    ctx.beginPath();
+    ctx.moveTo(p1.x * w, p1.y * h);
+    ctx.lineTo(p2.x * w, p2.y * h);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  for (const [a, b] of COMPACT_LINKS) {
+    const p1 = pts[a];
+    const p2 = pts[b];
+    if (!p1 || !p2 || p1.v < 0.2 || p2.v < 0.2) continue;
+    ctx.beginPath();
+    ctx.moveTo(p1.x * w, p1.y * h);
+    ctx.lineTo(p2.x * w, p2.y * h);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!p || p.v < 0.2) continue;
+    ctx.fillStyle = i === 0 ? headColor : '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p.x * w, p.y * h, i === 0 ? 4.2 : 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 export function MiniSkeletonView({
   connected,
   telemetry,
+  previewFrame,
   label = 'Móvil',
 }: MiniSkeletonViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -40,81 +88,79 @@ export function MiniSkeletonView({
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle reference lane guides
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.33, 4);
-    ctx.lineTo(w * 0.33, h - 4);
-    ctx.moveTo(w * 0.67, 4);
-    ctx.lineTo(w * 0.67, h - 4);
-    ctx.stroke();
+    if (!connected || !telemetry) return;
 
-    const pts = telemetry?.skeleton;
-    if (!connected || !pts || pts.length < 11) return;
-
-    const strokeColor =
-      telemetry.primaryAction === 'IDLE'
-        ? '#34d399'
-        : ACTION_META[telemetry.primaryAction].accentHex;
-
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = 'round';
-
-    for (const [a, b] of COMPACT_LINKS) {
-      const p1 = pts[a];
-      const p2 = pts[b];
-      if (!p1 || !p2 || p1.v < 0.25 || p2.v < 0.25) continue;
+    // Subtle split divider when dual mode sends p2 skeleton
+    if (telemetry.p2) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(p1.x * w, p1.y * h);
-      ctx.lineTo(p2.x * w, p2.y * h);
+      ctx.moveTo(w * 0.5, 4);
+      ctx.lineTo(w * 0.5, h - 4);
       ctx.stroke();
     }
 
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      if (!p || p.v < 0.25) continue;
-      ctx.fillStyle = i === 0 ? '#fbbf24' : '#f8fafc';
-      ctx.beginPath();
-      ctx.arc(p.x * w, p.y * h, i === 0 ? 4.5 : 2.8, 0, Math.PI * 2);
-      ctx.fill();
+    const p1Color =
+      telemetry.primaryAction === 'IDLE'
+        ? '#38bdf8'
+        : ACTION_META[telemetry.primaryAction].accentHex;
+    drawCompactSkeleton(ctx, w, h, telemetry.skeleton, p1Color, '#fbbf24');
+
+    if (telemetry.p2?.skeleton) {
+      const p2Color = telemetry.p2.primaryAction === 'JUMP' ? '#fbbf24' : '#fb7185';
+      drawCompactSkeleton(ctx, w, h, telemetry.p2.skeleton, p2Color, '#fda4af');
     }
   }, [connected, telemetry]);
 
-  const actionMeta =
+  const activePrimary =
     telemetry && telemetry.primaryAction !== 'IDLE'
-      ? ACTION_META[telemetry.primaryAction]
-      : null;
+      ? telemetry.primaryAction
+      : telemetry?.p2 && telemetry.p2.primaryAction !== 'IDLE'
+        ? telemetry.p2.primaryAction
+        : null;
+
+  const actionMeta = activePrimary ? ACTION_META[activePrimary] : null;
+  const isAnyCalibrated = Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated);
+  const progressPct = Math.round(
+    Math.max(telemetry?.calibrationProgress ?? 0, telemetry?.p2?.calibrationProgress ?? 0) * 100,
+  );
 
   const statusText = !connected
     ? `Sin ${label.toLowerCase()}`
-    : !telemetry?.calibrated
-      ? `Calibrando ${Math.round((telemetry?.calibrationProgress ?? 0) * 100)}%`
-      : 'Conectado ✅';
+    : !isAnyCalibrated
+      ? `Calibrando ${progressPct}%`
+      : 'En directo ✅';
 
   return (
-    <div className="bg-slate-950/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-2.5 shadow-xl w-44 select-none">
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <span className="text-[11px] font-semibold text-slate-200 truncate">
+    <div className="bg-slate-950/92 border border-slate-700/90 rounded-2xl p-2 shadow-2xl w-48 sm:w-56 select-none">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <span className="text-[11px] font-bold text-slate-100 truncate">
           {statusText}
         </span>
-      </div>
-
-      <div className="relative rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
-        <canvas ref={canvasRef} width={156} height={106} className="w-full h-[92px] block" />
-        {!connected && (
-          <div className="absolute inset-0 flex items-center justify-center text-[11px] text-slate-500 text-center px-2">
-            Esperando cámara
-          </div>
-        )}
-      </div>
-
-      <div className="mt-1.5 flex items-center justify-between text-xs min-h-[20px]">
-        <span className="text-slate-400">Acción</span>
-        <span className="font-semibold text-white truncate max-w-[100px]">
+        <span className="text-[11px] font-bold text-amber-300 truncate max-w-[92px]">
           {actionMeta ? `${actionMeta.emoji} ${actionMeta.shortLabel}` : 'Listo'}
         </span>
+      </div>
+
+      <div className="relative w-full aspect-video rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        {connected && previewFrame && (
+          <img
+            src={previewFrame}
+            alt="Vista en directo de la cámara"
+            className="absolute inset-0 w-full h-full object-cover block"
+          />
+        )}
+        <canvas
+          ref={canvasRef}
+          width={192}
+          height={108}
+          className="relative z-10 w-full h-full block"
+        />
+        {!connected && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center text-[11px] text-slate-400 text-center px-2">
+            Esperando cámara del móvil
+          </div>
+        )}
       </div>
     </div>
   );

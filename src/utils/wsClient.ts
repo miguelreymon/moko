@@ -12,6 +12,7 @@ export interface RoomSocketCallbacks {
   onJoined?: (roomCode: string, presence: RoomPresence) => void;
   onPresence?: (presence: RoomPresence) => void;
   onTelemetry?: (packet: TelemetryPacket) => void;
+  onPreviewFrame?: (dataUrl: string) => void;
   onRecalibrate?: () => void;
   onGameState?: (snapshot: GameStateSnapshot) => void;
   onError?: (message: string) => void;
@@ -183,6 +184,8 @@ export class RoomWebSocketClient {
                 : (raw as WsIncomingMessage | WsOutgoingMessage);
             if (msg.type === 'telemetry') {
               this.callbacks.onTelemetry?.(msg.payload);
+            } else if (msg.type === 'preview_frame') {
+              this.callbacks.onPreviewFrame?.(msg.dataUrl);
             }
           } catch {
             // Ignore malformed P2P payloads
@@ -278,6 +281,8 @@ export class RoomWebSocketClient {
       this.callbacks.onPresence?.(msg.presence);
     } else if (msg.type === 'telemetry') {
       this.callbacks.onTelemetry?.(msg.payload);
+    } else if (msg.type === 'preview_frame') {
+      this.callbacks.onPreviewFrame?.(msg.dataUrl);
     } else if (msg.type === 'recalibrate') {
       this.callbacks.onRecalibrate?.();
     } else if (msg.type === 'game_state') {
@@ -297,6 +302,23 @@ export class RoomWebSocketClient {
 
     if (this.mode === 'ws') {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify(msg));
+      }
+    } else if (this.mobileConn && this.mobileConn.open) {
+      this.mobileConn.send(msg);
+    }
+  }
+
+  public sendPreviewFrame(dataUrl: string): void {
+    if (!this.activeRoomCode) return;
+    const msg: WsOutgoingMessage = {
+      type: 'preview_frame',
+      roomCode: this.activeRoomCode,
+      dataUrl,
+    };
+
+    if (this.mode === 'ws') {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 48_000) {
         this.ws.send(JSON.stringify(msg));
       }
     } else if (this.mobileConn && this.mobileConn.open) {

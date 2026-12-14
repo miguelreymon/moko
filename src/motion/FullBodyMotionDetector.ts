@@ -59,6 +59,8 @@ export class FullBodyMotionDetector {
   private prevRWrist: { x: number; y: number } | null = null;
 
   private jumpLatchUntilMs = 0;
+  private lastJumpTriggerMs = 0;
+  private jumpCount = 0;
   private duckLatchUntilMs = 0;
   private punchLatchUntilMs = 0;
   private freezeStartMs: number | null = null;
@@ -75,6 +77,8 @@ export class FullBodyMotionDetector {
     this.prevLWrist = null;
     this.prevRWrist = null;
     this.jumpLatchUntilMs = 0;
+    this.lastJumpTriggerMs = 0;
+    this.jumpCount = 0;
     this.duckLatchUntilMs = 0;
     this.punchLatchUntilMs = 0;
     this.freezeStartMs = null;
@@ -245,20 +249,33 @@ export class FullBodyMotionDetector {
     if (deltaX < -laneThreshold) lane = 'MOVE_LEFT';
     else if (deltaX > laneThreshold) lane = 'MOVE_RIGHT';
 
-    // 2. Jump (JUMP) with 500ms latch
+    // 2. Jump (JUMP) with responsive event counter (jumpSeq) + 260ms latch
     const upwardVelocity =
       this.prevShoulderY !== null ? (this.prevShoulderY - shoulderY) / dtSec : 0;
-    const jumpLiftThreshold = clamp(ref.scale * 0.16, 0.035, 0.095);
+    const jumpLiftThreshold = clamp(ref.scale * 0.11, 0.022, 0.075);
     const shoulderLift = ref.shoulderY - shoulderY;
     const noseLift = ref.noseY - nose.y;
 
     const jumpTrigger =
       (shoulderLift > jumpLiftThreshold ||
         (vis(nose) > 0.35 && noseLift > jumpLiftThreshold * 1.05)) &&
-      (upwardVelocity > 0.18 || shoulderLift > jumpLiftThreshold * 1.25);
+      (upwardVelocity > 0.11 || shoulderLift > jumpLiftThreshold * 1.2);
+
+    // Release latch quickly once child lands back down so consecutive hops count every time
+    if (
+      nowMs - this.lastJumpTriggerMs > 140 &&
+      shoulderLift < jumpLiftThreshold * 0.4 &&
+      noseLift < jumpLiftThreshold * 0.45
+    ) {
+      this.jumpLatchUntilMs = 0;
+    }
 
     if (jumpTrigger) {
-      this.jumpLatchUntilMs = nowMs + 500;
+      if (nowMs > this.jumpLatchUntilMs && nowMs - this.lastJumpTriggerMs >= 240) {
+        this.jumpCount += 1;
+        this.lastJumpTriggerMs = nowMs;
+      }
+      this.jumpLatchUntilMs = nowMs + 260;
     }
     const isJumping = nowMs <= this.jumpLatchUntilMs;
 
@@ -416,6 +433,7 @@ export class FullBodyMotionDetector {
       lane,
       activeActions,
       primaryAction,
+      jumpSeq: this.jumpCount,
       energy: Math.round(avgEnergy * 1000) / 1000,
       skeleton,
     };

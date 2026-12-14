@@ -194,6 +194,20 @@ export class RoomManager {
         return;
       }
 
+      if (data.type === 'preview_frame') {
+        const meta = this.clientMeta.get(ws);
+        const code = meta?.roomCode ?? data.roomCode;
+        if (!code || typeof data.dataUrl !== 'string') return;
+        const room = this.rooms.get(code);
+        if (!room) return;
+        room.lastActivityAt = Date.now();
+        const msg: WsIncomingMessage = { type: 'preview_frame', dataUrl: data.dataUrl };
+        for (const tv of room.tvClients) {
+          this.send(tv, msg);
+        }
+        return;
+      }
+
       if (data.type === 'recalibrate') {
         const meta = this.clientMeta.get(ws);
         const code = meta?.roomCode ?? data.roomCode;

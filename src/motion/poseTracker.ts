@@ -133,6 +133,7 @@ export async function startPoseTrackingSession(options: {
   maxPoses?: 1 | 2;
   playerSlot?: 1 | 2;
   onTelemetry: (packet: TelemetryPacket) => void;
+  onPreviewFrame?: (dataUrl: string) => void;
   onFps?: (fps: number) => void;
   onReady?: () => void;
   onError?: (message: string) => void;
@@ -143,6 +144,7 @@ export async function startPoseTrackingSession(options: {
     maxPoses = 1,
     playerSlot = 1,
     onTelemetry,
+    onPreviewFrame,
     onFps,
     onReady,
     onError,
@@ -190,8 +192,14 @@ export async function startPoseTrackingSession(options: {
 
     let lastVideoTime = -1;
     let lastSendMs = 0;
+    let lastPreviewMs = 0;
     let frameCount = 0;
     let fpsWindowStart = performance.now();
+
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.width = 160;
+    previewCanvas.height = 90;
+    const previewCtx = previewCanvas.getContext('2d');
 
     const tick = () => {
       if (stopped) return;
@@ -237,6 +245,7 @@ export async function startPoseTrackingSession(options: {
             calibrationProgress: p2Packet.calibrationProgress,
             activeActions: p2Packet.activeActions,
             primaryAction: p2Packet.primaryAction,
+            jumpSeq: p2Packet.jumpSeq,
             skeleton: p2Packet.skeleton,
           };
         }
@@ -281,6 +290,17 @@ export async function startPoseTrackingSession(options: {
         }
 
         onTelemetry(p1Packet);
+
+        // Throttled ~8 FPS mirrored thumbnail for live TV picture-in-picture preview
+        if (onPreviewFrame && previewCtx && now - lastPreviewMs >= 120) {
+          lastPreviewMs = now;
+          previewCtx.save();
+          previewCtx.translate(previewCanvas.width, 0);
+          previewCtx.scale(-1, 1);
+          previewCtx.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height);
+          previewCtx.restore();
+          onPreviewFrame(previewCanvas.toDataURL('image/jpeg', 0.42));
+        }
 
         frameCount++;
         if (now - fpsWindowStart >= 1000) {
