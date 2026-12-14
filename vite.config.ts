@@ -74,6 +74,23 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'three',
+        'three/addons/environments/RoomEnvironment.js',
+        '@mediapipe/tasks-vision',
+        'peerjs',
+        'qrcode',
+        'motion/react',
+      ],
     },
     build: {
       target: ['es2019', 'chrome68', 'safari12'],

@@ -69,7 +69,145 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-pop-in,
   .animate-pulse-ring,
-  .animate-float-bounce {
-    animation: none;
+  .animate-float-bounce,
+  .moko-btn,
+  .moko-cloud,
+  .moko-tile.is-sel::after,
+  .moko-item.is-sel {
+    animation: none !important;
   }
 }
+
+.moko-stage {
+  position: relative;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  font-size: min(1vw, 1.7778vh);
+  background: url('/assets/moko-menu-bg.png') center / 100% 100% no-repeat;
+  overflow: hidden;
+  user-select: none;
+}
+
+.moko-item {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  background-color: transparent;
+  background-image: url('/assets/moko-menu-bg.png');
+  background-repeat: no-repeat;
+  transition:
+    transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1),
+    filter 0.18s,
+    box-shadow 0.18s;
+  will-change: transform;
+}
+
+.moko-tile {
+  border-radius: 2.6em;
+  cursor: pointer;
+}
+
+.moko-btn {
+  border-radius: 6em;
+  animation: moko-breathe 2.6s ease-in-out infinite;
+  cursor: pointer;
+}
+
+.moko-cloud {
+  border-radius: 48%;
+  animation: moko-wobble 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.moko-item.is-sel {
+  z-index: 5;
+  animation: moko-glow 1s ease-in-out infinite;
+  transform: scale(1.07);
+  filter: brightness(1.12) saturate(1.12);
+  outline: none;
+}
+
+.moko-item.is-sel.is-pressed {
+  animation:
+    moko-press 0.28s ease-out,
+    moko-glow 1s ease-in-out infinite;
+}
+
+.moko-tile.is-sel::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(
+      105deg,
+      transparent 35%,
+      rgba(255, 255, 255, 0.45) 50%,
+      transparent 65%
+    )
+    -150% 0 / 250% 100% no-repeat;
+  animation: moko-shine 1.8s ease-in-out infinite;
+}
+
+@keyframes moko-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes moko-wobble {
+  0%,
+  100% {
+    transform: scale(1) rotate(-1.2deg);
+  }
+  50% {
+    transform: scale(1.04) rotate(1.2deg);
+  }
+}
+
+@keyframes moko-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0.5em #fff,
+      0 0 2.4em 0.8em rgba(255, 226, 60, 0.95),
+      0 0 6em 1.6em rgba(255, 200, 0, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 0 0 0.7em #fff,
+      0 0 3.4em 1.4em rgba(255, 240, 100, 1),
+      0 0 8em 2.6em rgba(255, 200, 0, 0.75);
+  }
+}
+
+@keyframes moko-press {
+  0% {
+    transform: scale(1.07);
+  }
+  40% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1.07);
+  }
+}
+
+@keyframes moko-shine {
+  0% {
+    background-position: 150% 0;
+  }
+  60%,
+  100% {
+    background-position: -150% 0;
+  }
+}
+

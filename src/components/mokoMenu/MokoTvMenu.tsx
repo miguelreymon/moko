@@ -1,14 +1,13 @@
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
-  Gamepad2,
   Maximize2,
   Minimize2,
-  Play,
   QrCode,
   RefreshCw,
   Settings,
+  Smartphone,
   Star,
   Trash2,
   Users,
@@ -16,6 +15,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { soundFx } from '../../audio/soundEffects';
 import type { GameId, RoomPresence } from '../../types/game';
 import {
   clearMokoProgress,
@@ -24,28 +24,50 @@ import {
   MOKO_GAME_LABELS,
   type MokoProgressState,
 } from '../../utils/mokoProgress';
-import {
-  MokoBrandLogo,
-  MokoCardIllustration,
-  MokoMascotsPeeking,
-} from './MokoMenuArt';
 
-interface MokoMenuCard {
-  gameId: GameId;
-  title: string;
-  ribbon: 'blue' | 'red';
+const ART_W = 1672;
+const ART_H = 941;
+
+type MenuItemKind = 'tile' | 'btn' | 'cloud';
+type ActiveModal = 'none' | 'settings' | 'records' | 'achievements';
+
+interface StageItem {
+  key: string;
+  label: string;
+  kind: MenuItemKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  gameId?: GameId;
+  modalTarget?: Exclude<ActiveModal, 'none'>;
+  animationDelay?: string;
 }
 
-const MENU_CARDS: MokoMenuCard[] = [
-  { gameId: 'speed-run-3d', title: 'SPEED RUN', ribbon: 'blue' },
-  { gameId: 'fruit-catcher', title: 'CAZAFRUTAS', ribbon: 'red' },
-  { gameId: 'super-goalkeeper', title: 'SÚPER PORTERO', ribbon: 'blue' },
-  { gameId: 'dont-get-caught', title: 'QUE NO TE PILLE', ribbon: 'red' },
-  { gameId: 'moko-dance', title: 'MOKO DANCE', ribbon: 'blue' },
-  { gameId: 'tournaments', title: 'TORNEOS', ribbon: 'red' },
+const STAGE_ITEMS: StageItem[] = [
+  // Juegos (fila 1)
+  { key: 'speed-run', label: 'Speed Run', kind: 'tile', x: 112, y: 298, w: 400, h: 312, gameId: 'speed-run-3d' },
+  { key: 'fruit-catcher', label: 'Cazafrutas', kind: 'tile', x: 535, y: 308, w: 380, h: 292, gameId: 'fruit-catcher' },
+  { key: 'super-goalkeeper', label: 'Súper Portero', kind: 'tile', x: 925, y: 310, w: 380, h: 292, gameId: 'super-goalkeeper' },
+  // Juegos (fila 2)
+  { key: 'dont-get-caught', label: 'Que no te pille', kind: 'tile', x: 95, y: 605, w: 430, h: 268, gameId: 'dont-get-caught' },
+  { key: 'moko-dance', label: 'Moko Dance', kind: 'tile', x: 535, y: 603, w: 385, h: 268, gameId: 'moko-dance' },
+  { key: 'tournaments', label: 'Torneos', kind: 'tile', x: 925, y: 600, w: 375, h: 265, gameId: 'tournaments' },
+  // Botones laterales
+  { key: 'settings', label: 'Ajustes', kind: 'btn', x: 1350, y: 365, w: 275, h: 90, modalTarget: 'settings', animationDelay: '0s' },
+  { key: 'records', label: 'Récords', kind: 'btn', x: 1350, y: 460, w: 275, h: 90, modalTarget: 'records', animationDelay: '-0.8s' },
+  { key: 'achievements', label: 'Logros', kind: 'btn', x: 1350, y: 553, w: 275, h: 92, modalTarget: 'achievements', animationDelay: '-1.6s' },
+  // Nube "¡Disfruta de Moko!" (animación suave, no seleccionable)
+  { key: 'cloud', label: '¡Disfruta de Moko!', kind: 'cloud', x: 1365, y: 685, w: 290, h: 205 },
 ];
 
-type ActiveModal = 'none' | 'settings' | 'records' | 'achievements';
+const TILE_GRID: number[][] = [
+  [0, 1, 2],
+  [3, 4, 5],
+];
+const SIDE_BTNS: number[] = [6, 7, 8];
+
+type NavDir = 'left' | 'right' | 'up' | 'down';
 
 interface MokoTvMenuProps {
   roomCode: string;
@@ -81,298 +103,261 @@ export function MokoTvMenu({
   onBackHome,
 }: MokoTvMenuProps) {
   const [focusedIdx, setFocusedIdx] = useState(0);
+  const [pressedIdx, setPressedIdx] = useState<number | null>(null);
   const [modal, setModal] = useState<ActiveModal>('none');
   const [progress, setProgress] = useState<MokoProgressState>(() => loadMokoProgress());
 
-  // Refresh progress whenever opening records/achievements modals
+  const pressTimerRef = useRef<number | null>(null);
+  const launchTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (modal === 'records' || modal === 'achievements') {
       setProgress(loadMokoProgress());
     }
   }, [modal]);
 
-  // Smart TV D-Pad & Keyboard arrow navigation
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
+      if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
+    };
+  }, []);
+
+  const selectIndex = useCallback((idx: number) => {
+    const target = STAGE_ITEMS[idx];
+    if (!target || target.kind === 'cloud') return;
+    setFocusedIdx(idx);
+  }, []);
+
+  const moveFocus = useCallback(
+    (dir: NavDir) => {
+      setFocusedIdx((cur) => {
+        const item = STAGE_ITEMS[cur];
+        if (!item) return 0;
+
+        if (item.kind === 'tile') {
+          const r = cur < 3 ? 0 : 1;
+          const c = cur % 3;
+          if (dir === 'left') return TILE_GRID[r][Math.max(0, c - 1)];
+          if (dir === 'right') return c < 2 ? TILE_GRID[r][c + 1] : SIDE_BTNS[r === 0 ? 0 : 2];
+          if (dir === 'up') return TILE_GRID[Math.max(0, r - 1)][c];
+          if (dir === 'down') return TILE_GRID[Math.min(1, r + 1)][c];
+        } else if (item.kind === 'btn') {
+          const b = SIDE_BTNS.indexOf(cur);
+          if (dir === 'up') return SIDE_BTNS[Math.max(0, b - 1)];
+          if (dir === 'down') return SIDE_BTNS[Math.min(2, b + 1)];
+          if (dir === 'left') return b === 2 ? 5 : 2;
+        }
+        return cur;
+      });
+    },
+    [],
+  );
+
+  const activateIndex = useCallback(
+    (idx: number) => {
+      const item = STAGE_ITEMS[idx];
+      if (!item || item.kind === 'cloud') return;
+
+      setFocusedIdx(idx);
+      setPressedIdx(null);
+      requestAnimationFrame(() => {
+        setPressedIdx(idx);
+      });
+
+      if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = window.setTimeout(() => {
+        setPressedIdx((current) => (current === idx ? null : current));
+      }, 280);
+
+      soundFx.playHit();
+
+      if (item.modalTarget) {
+        setModal(item.modalTarget);
+        return;
+      }
+
+      if (item.gameId) {
+        const targetGame = item.gameId;
+        if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
+        launchTimerRef.current = window.setTimeout(() => {
+          onLaunchGame(targetGame);
+        }, 160);
+      }
+    },
+    [onLaunchGame],
+  );
+
+  // Smart TV D-Pad, Keyboard Arrows & WASD navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (modal !== 'none') {
-        if (e.code === 'Escape' || e.code === 'Backspace') {
+        if (e.code === 'Escape' || e.code === 'Backspace' || e.key === 'Escape') {
+          e.preventDefault();
           setModal('none');
         }
         return;
       }
-      if (e.code === 'ArrowRight') {
+
+      const keyMap: Record<string, NavDir> = {
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        a: 'left',
+        d: 'right',
+        w: 'up',
+        s: 'down',
+        A: 'left',
+        D: 'right',
+        W: 'up',
+        S: 'down',
+      };
+
+      const dir = keyMap[e.key] || keyMap[e.code];
+      if (dir) {
         e.preventDefault();
-        setFocusedIdx((prev) => (prev + 1) % MENU_CARDS.length);
-      } else if (e.code === 'ArrowLeft') {
+        moveFocus(dir);
+        return;
+      }
+
+      if (e.code === 'Enter' || e.code === 'Space' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        setFocusedIdx((prev) => (prev - 1 + MENU_CARDS.length) % MENU_CARDS.length);
-      } else if (e.code === 'ArrowDown') {
+        activateIndex(focusedIdx);
+        return;
+      }
+
+      if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
-        setFocusedIdx((prev) => (prev + 3) % MENU_CARDS.length);
-      } else if (e.code === 'ArrowUp') {
-        e.preventDefault();
-        setFocusedIdx((prev) => (prev - 3 + MENU_CARDS.length) % MENU_CARDS.length);
-      } else if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        onLaunchGame(MENU_CARDS[focusedIdx].gameId);
+        onToggleFullscreen();
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [focusedIdx, modal, onLaunchGame]);
+  }, [activateIndex, focusedIdx, modal, moveFocus, onToggleFullscreen]);
+
+  // Gamepad polling (D-pad / stick + A button)
+  useEffect(() => {
+    if (modal !== 'none' || typeof navigator.getGamepads !== 'function') return;
+
+    let rafId = 0;
+    let padLast = 0;
+    let padPrev = { left: false, right: false, up: false, down: false, ok: false };
+
+    const pollPad = () => {
+      const pads = navigator.getGamepads();
+      const pad = pads ? Array.from(pads).find(Boolean) : undefined;
+      if (pad) {
+        const now = performance.now();
+        const st = {
+          left: Boolean(pad.buttons[14]?.pressed || (pad.axes[0] ?? 0) < -0.6),
+          right: Boolean(pad.buttons[15]?.pressed || (pad.axes[0] ?? 0) > 0.6),
+          up: Boolean(pad.buttons[12]?.pressed || (pad.axes[1] ?? 0) < -0.6),
+          down: Boolean(pad.buttons[13]?.pressed || (pad.axes[1] ?? 0) > 0.6),
+          ok: Boolean(pad.buttons[0]?.pressed),
+        };
+
+        (['left', 'right', 'up', 'down'] as const).forEach((dir) => {
+          if (st[dir] && (!padPrev[dir] || now - padLast > 350)) {
+            moveFocus(dir);
+            padLast = now;
+          }
+        });
+
+        if (st.ok && !padPrev.ok) {
+          activateIndex(focusedIdx);
+        }
+
+        padPrev = st;
+      }
+      rafId = requestAnimationFrame(pollPad);
+    };
+
+    rafId = requestAnimationFrame(pollPad);
+    return () => cancelAnimationFrame(rafId);
+  }, [activateIndex, focusedIdx, modal, moveFocus]);
 
   const unlockedCount = progress.unlockedAchievementIds.length;
 
   return (
-    <div
-      className="relative w-screen min-h-screen lg:h-screen overflow-x-hidden lg:overflow-hidden select-none flex flex-col justify-between"
-      style={{
-        background: 'linear-gradient(180deg, #1E96FF 0%, #5AC8FA 48%, #9DE0FF 78%, #65C41D 100%)',
-      }}
-    >
-      {/* Sunny Cartoon World Backdrop */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {/* Soft Sun Rays & Clouds */}
-        <div
-          className="absolute -top-20 left-1/4 w-96 h-96 rounded-full opacity-35"
-          style={{
-            background: 'radial-gradient(circle, #FEF08A 0%, transparent 70%)',
-          }}
-        />
-        <div className="absolute top-12 left-[34%] w-36 h-12 rounded-full bg-white/55" />
-        <div className="absolute top-6 right-[22%] w-44 h-14 rounded-full bg-white/55" />
+    <div className="w-screen h-screen bg-[#061529] flex items-center justify-center overflow-hidden select-none">
+      <div className="moko-stage shadow-2xl">
+        {STAGE_ITEMS.map((item, idx) => {
+          const isSelected = item.kind !== 'cloud' && focusedIdx === idx;
+          const isPressed = isSelected && pressedIdx === idx;
+          const best = item.gameId ? (progress.records[item.gameId]?.bestScore ?? 0) : 0;
 
-        {/* Left Floating Island */}
-        <svg
-          viewBox="0 0 180 180"
-          className="hidden md:block absolute left-0 top-[24%] w-32 lg:w-44 opacity-95"
-          aria-hidden="true"
-        >
-          <path d="M12,72 L150,72 L124,148 L72,165 L24,126 Z" fill="#C26D2D" />
-          <path d="M12,72 L78,72 L72,165 L24,126 Z" fill="#9A4E1A" />
-          <rect x="6" y="54" width="152" height="26" rx="13" fill="#65C41D" />
-          <circle cx="52" cy="40" r="22" fill="#22C55E" />
-          <rect x="48" y="42" width="8" height="20" fill="#78350F" />
-        </svg>
+          const bgWidthPct = (ART_W / item.w) * 100;
+          const bgHeightPct = (ART_H / item.h) * 100;
+          const bgPosXPct = (item.x / (ART_W - item.w)) * 100;
+          const bgPosYPct = (item.y / (ART_H - item.h)) * 100;
 
-        {/* Right Floating Island + Fairytale Castle */}
-        <svg
-          viewBox="0 0 240 240"
-          className="hidden md:block absolute right-0 top-[18%] w-40 lg:w-56 opacity-95"
-          aria-hidden="true"
-        >
-          {/* Castle */}
-          <rect x="76" y="64" width="88" height="62" fill="#E2E8F0" />
-          <rect x="64" y="48" width="24" height="78" fill="#F1F5F9" />
-          <rect x="152" y="48" width="24" height="78" fill="#F1F5F9" />
-          <rect x="108" y="34" width="26" height="92" fill="#F8FAFC" />
-          <polygon points="60,48 76,20 92,48" fill="#EC4899" />
-          <polygon points="148,48 164,20 180,48" fill="#EC4899" />
-          <polygon points="103,34 121,4 139,34" fill="#3B82F6" />
-          <rect x="112" y="96" width="18" height="30" rx="9" fill="#92400E" />
-          {/* Island base */}
-          <path d="M36,126 L216,126 L188,205 L120,224 L58,185 Z" fill="#C26D2D" />
-          <rect x="26" y="114" width="198" height="24" rx="12" fill="#65C41D" />
-        </svg>
+          const baseStyle: CSSProperties = {
+            left: `${(item.x / ART_W) * 100}%`,
+            top: `${(item.y / ART_H) * 100}%`,
+            width: `${(item.w / ART_W) * 100}%`,
+            height: `${(item.h / ART_H) * 100}%`,
+            backgroundSize: `${bgWidthPct}% ${bgHeightPct}%`,
+            backgroundPosition: `${bgPosXPct}% ${bgPosYPct}%`,
+            animationDelay: item.animationDelay,
+          };
 
-        {/* Bottom Fence & Lush Meadow */}
-        <div
-          className="absolute bottom-0 left-0 right-0 h-28"
-          style={{
-            background: 'linear-gradient(180deg, #84CC16 0%, #4D9C0E 100%)',
-          }}
-        />
-        <div
-          className="absolute bottom-24 left-0 right-0 h-8 opacity-90"
-          style={{
-            backgroundImage:
-              'repeating-linear-gradient(90deg, #D97706 0px, #D97706 16px, transparent 16px, transparent 42px)',
-          }}
-        />
-        <div className="absolute bottom-22 left-0 right-0 h-2 bg-[#B45309]" />
-      </div>
-
-      {/* Main Content Wrapper */}
-      <div className="relative z-10 w-full max-w-[1440px] mx-auto px-4 sm:px-8 pt-3 pb-5 flex-1 flex flex-col justify-between gap-3">
-        {/* TOP HEADER ROW: MOKO Logo · Peeking Mascots · Speech Bubble */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-end gap-2">
-          {/* Left: MOKO Brand Logo */}
-          <div className="lg:col-span-4 flex justify-center lg:justify-start">
-            <MokoBrandLogo className="w-[260px] sm:w-[320px] lg:w-[350px] h-auto" />
-          </div>
-
-          {/* Center: Blue & Red Mascots Peeking */}
-          <div className="lg:col-span-5 flex justify-center -mb-6 sm:-mb-8 z-20 pointer-events-none">
-            <MokoMascotsPeeking className="w-[250px] sm:w-[310px] lg:w-[340px] h-auto" />
-          </div>
-
-          {/* Right: Speech Bubble */}
-          <div className="lg:col-span-3 flex justify-center lg:justify-end pb-2">
-            <div className="relative bg-[#FFFBF0] border-4 border-white rounded-[28px] px-5 py-3 shadow-xl max-w-[290px] text-center">
-              <p className="font-display font-extrabold text-[#0284C7] text-lg sm:text-xl leading-tight">
-                ¡Hola peques!
-                <br />
-                ¿A qué jugamos hoy?
-              </p>
+          if (item.kind === 'cloud') {
+            return (
               <div
-                className="hidden lg:block absolute -left-3 bottom-3 w-5 h-5 bg-[#FFFBF0] rotate-45"
+                key={item.key}
+                className="moko-item moko-cloud"
+                style={baseStyle}
                 aria-hidden="true"
               />
-            </div>
-          </div>
-        </div>
+            );
+          }
 
-        {/* MAIN STAGE ROW: Green 3x2 Game Board (Left) + Right Glossy Sidebar Buttons */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center flex-1 min-h-0">
-          {/* Green Board Frame (9 columns) */}
-          <div className="lg:col-span-9 relative z-10 bg-gradient-to-b from-[#9AE629] via-[#76C817] to-[#4E9A0A] p-3 sm:p-4 rounded-[34px] border-4 border-[#BEF264] shadow-[0_14px_0_#3B7A07,0_22px_36px_rgba(15,23,42,0.35)]">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-              {MENU_CARDS.map((card, idx) => {
-                const isFocused = focusedIdx === idx;
-                const best = progress.records[card.gameId]?.bestScore ?? 0;
-
-                return (
-                  <button
-                    key={card.gameId}
-                    type="button"
-                    onMouseEnter={() => setFocusedIdx(idx)}
-                    onFocus={() => setFocusedIdx(idx)}
-                    onClick={() => onLaunchGame(card.gameId)}
-                    className={`group relative rounded-[24px] overflow-visible text-left transition-transform duration-150 cursor-pointer focus:outline-none ${
-                      isFocused ? 'scale-[1.03] z-20' : 'hover:scale-[1.02]'
-                    }`}
-                  >
-                    {/* Card Picture Box */}
-                    <div
-                      className={`relative aspect-[16/10] w-full rounded-[22px] overflow-hidden bg-sky-200 border-4 transition-all ${
-                        isFocused
-                          ? 'border-[#FEF08A] shadow-[0_0_24px_rgba(254,240,138,0.95)]'
-                          : 'border-white shadow-lg'
-                      }`}
-                    >
-                      <MokoCardIllustration gameId={card.gameId} />
-
-                      {/* Optional quiet best score sticker in top-right if > 0 */}
-                      {best > 0 && (
-                        <span className="absolute top-2 right-2 bg-slate-950/75 text-amber-300 font-mono tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-lg">
-                          ★ {best}
-                        </span>
-                      )}
-
-                      {/* Angled Colored Ribbon Banner */}
-                      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 -rotate-2 w-[82%] pointer-events-none">
-                        <div
-                          className={`py-1.5 px-3 rounded-xl border-2 border-white/80 shadow-lg text-center ${
-                            card.ribbon === 'blue'
-                              ? 'bg-gradient-to-b from-[#2563EB] to-[#1D4ED8]'
-                              : 'bg-gradient-to-b from-[#EF4444] to-[#B91C1C]'
-                          }`}
-                        >
-                          <span className="font-display font-extrabold text-white text-sm sm:text-base tracking-wide drop-shadow whitespace-nowrap">
-                            {card.title}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Bottom Glossy Circular Play Button */}
-                    <div className="relative -mt-5 flex justify-center pointer-events-none">
-                      <span
-                        className={`w-10 h-10 rounded-full border-3 border-white shadow-lg flex items-center justify-center transition-transform group-hover:scale-110 ${
-                          isFocused
-                            ? 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7]'
-                            : 'bg-gradient-to-b from-[#2563EB] to-[#1E40AF]'
-                        }`}
-                      >
-                        <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right Sidebar Action Pills + Bottom Yellow Mascot Badge (3 columns) */}
-          <div className="lg:col-span-3 flex flex-col justify-between gap-4 h-full py-1">
-            <div className="space-y-3.5">
-              {/* AJUSTES (Opens Room Code + Mobile Pairing + Settings) */}
-              <button
-                type="button"
-                onClick={() => setModal('settings')}
-                className="w-full h-16 px-5 rounded-full border-4 border-white bg-gradient-to-b from-[#C084FC] via-[#9333EA] to-[#6B21A8] shadow-[0_7px_0_#4C1D95,0_12px_20px_rgba(15,23,42,0.3)] hover:brightness-105 active:translate-y-1 transition-all flex items-center gap-3.5 cursor-pointer"
-              >
-                <span className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                  <Settings className="w-6 h-6 text-white" />
-                </span>
-                <div className="text-left min-w-0 flex-1">
-                  <div className="font-display font-extrabold text-white text-xl leading-none tracking-wide">
-                    AJUSTES
-                  </div>
-                  <div className="text-[11px] font-bold text-purple-100 mt-1 truncate">
-                    {presence.mobileConnected
-                      ? `Móvil vinculado (${roomCode})`
-                      : `Código móvil: ${roomCode}`}
-                  </div>
-                </div>
-              </button>
-
-              {/* RÉCORDS */}
-              <button
-                type="button"
-                onClick={() => setModal('records')}
-                className="w-full h-16 px-5 rounded-full border-4 border-white bg-gradient-to-b from-[#4ADE80] via-[#22C55E] to-[#15803D] shadow-[0_7px_0_#14532D,0_12px_20px_rgba(15,23,42,0.3)] hover:brightness-105 active:translate-y-1 transition-all flex items-center gap-3.5 cursor-pointer"
-              >
-                <span className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                  <BarChart3 className="w-6 h-6 text-white" />
-                </span>
-                <div className="text-left min-w-0 flex-1">
-                  <div className="font-display font-extrabold text-white text-xl leading-none tracking-wide">
-                    RÉCORDS
-                  </div>
-                  <div className="text-[11px] font-bold text-emerald-50 mt-1">
-                    {progress.totalGamesPlayed} partidas jugadas
-                  </div>
-                </div>
-              </button>
-
-              {/* LOGROS */}
-              <button
-                type="button"
-                onClick={() => setModal('achievements')}
-                className="w-full h-16 px-5 rounded-full border-4 border-white bg-gradient-to-b from-[#FDBA74] via-[#F97316] to-[#C2410C] shadow-[0_7px_0_#7C2D12,0_12px_20px_rgba(15,23,42,0.3)] hover:brightness-105 active:translate-y-1 transition-all flex items-center gap-3.5 cursor-pointer"
-              >
-                <span className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                  <Star className="w-6 h-6 text-white fill-white" />
-                </span>
-                <div className="text-left min-w-0 flex-1">
-                  <div className="font-display font-extrabold text-white text-xl leading-none tracking-wide">
-                    LOGROS
-                  </div>
-                  <div className="text-[11px] font-bold text-orange-50 mt-1">
-                    {unlockedCount} / {MOKO_ACHIEVEMENTS.length} desbloqueados
-                  </div>
-                </div>
-              </button>
-            </div>
-
-            {/* Bottom-Right Yellow Splash Badge: ¡DISFRUTA DE MOKO! */}
+          return (
             <button
+              key={item.key}
               type="button"
-              onClick={() => onLaunchGame(MENU_CARDS[focusedIdx].gameId)}
-              className="mx-auto w-full max-w-[260px] rounded-[32px] border-4 border-white bg-gradient-to-b from-[#FEF08A] via-[#FACC15] to-[#EAB308] p-3.5 shadow-[0_8px_0_#CA8A04,0_14px_24px_rgba(15,23,42,0.3)] hover:scale-[1.03] active:translate-y-1 transition-all text-center cursor-pointer"
+              aria-label={item.label}
+              onMouseEnter={() => selectIndex(idx)}
+              onFocus={() => selectIndex(idx)}
+              onClick={() => activateIndex(idx)}
+              className={`moko-item ${
+                item.kind === 'tile' ? 'moko-tile' : 'moko-btn'
+              }${isSelected ? ' is-sel' : ''}${isPressed ? ' is-pressed' : ''}`}
+              style={baseStyle}
             >
-              <div className="flex items-center justify-center gap-2 text-[#0044CC]">
-                <Gamepad2 className="w-8 h-8" />
-              </div>
-              <div className="font-display font-extrabold text-[#0044CC] text-xl leading-tight mt-0.5">
-                ¡DISFRUTA
-                <br />
-                DE MOKO!
-              </div>
+              {item.kind === 'tile' && best > 0 && (
+                <span
+                  className="pointer-events-none absolute top-[5%] right-[5%] bg-slate-950/80 text-amber-300 font-mono tabular-nums font-extrabold px-[0.55em] py-[0.18em] rounded-[0.6em] border border-amber-300/60 shadow"
+                  style={{ fontSize: '0.95em', lineHeight: 1.2 }}
+                >
+                  ★ {best}
+                </span>
+              )}
             </button>
-          </div>
-        </div>
+          );
+        })}
+
+        {/* Discreet Live Room & Mobile Status Chip (1 click opens Ajustes / QR) */}
+        <button
+          type="button"
+          onClick={() => setModal('settings')}
+          title="Abrir ajustes y código QR del móvil"
+          className="absolute left-[1.6%] bottom-[1.6%] z-10 inline-flex items-center gap-[0.55em] px-[0.95em] py-[0.42em] rounded-full bg-slate-950/75 hover:bg-slate-950/90 text-white border border-white/35 shadow-lg transition-colors cursor-pointer"
+          style={{ fontSize: '1.15em', lineHeight: 1 }}
+        >
+          <span
+            className={`w-[0.65em] h-[0.65em] rounded-full shrink-0 ${
+              presence.mobileConnected ? 'bg-emerald-400' : 'bg-amber-400'
+            }`}
+          />
+          <Smartphone className="w-[1.05em] h-[1.05em] text-sky-300 shrink-0" />
+          <span className="font-mono font-bold tracking-wider">
+            {presence.mobileConnected ? `Móvil listo (${roomCode})` : `Sala ${roomCode}`}
+          </span>
+          <span className="opacity-75 font-semibold">· {playerCount}P</span>
+        </button>
       </div>
 
       {/* AJUSTES MODAL (Código para el móvil + QR + Calibración + 1P/2P + Sonido + Más) */}
