@@ -29,11 +29,23 @@ function readInitialRoute(): { mode: AppMode; room: string; game: GameId } {
         ? 'cartoon-jump'
         : g === 'floor-is-lava-3d'
           ? 'floor-is-lava-3d'
-          : g === 'speed-run-3d'
-            ? 'speed-run-3d'
-            : g === 'jump-contest'
-              ? 'jump-contest'
-              : 'monky-jump';
+          : g === 'fruit-catcher'
+            ? 'fruit-catcher'
+            : g === 'super-goalkeeper'
+              ? 'super-goalkeeper'
+              : g === 'dont-get-caught'
+                ? 'dont-get-caught'
+                : g === 'moko-dance'
+                  ? 'moko-dance'
+                  : g === 'tournaments'
+                    ? 'tournaments'
+                    : g === 'speed-run-3d'
+                      ? 'speed-run-3d'
+                      : g === 'jump-contest'
+                        ? 'jump-contest'
+                        : g === 'monky-jump'
+                          ? 'monky-jump'
+                          : 'speed-run-3d';
   if (m === 'tv' || m === 'mobile' || m === 'single') {
     return { mode: m, room, game };
   }
@@ -72,7 +84,7 @@ export default function App() {
   if (mode === 'tv') {
     return (
       <Suspense fallback={suspenseFallback}>
-        <TvScreenMode initialGame={selectedGame} onBack={goHome} />
+        <TvScreenMode initialGame={selectedGame} startInMenu onBack={goHome} />
       </Suspense>
     );
   }

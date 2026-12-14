@@ -220,9 +220,13 @@ export function RedCloudCharacter({
   );
 }
 
-export function BlueHudHead() {
+export function BlueHudHead({
+  className = 'w-16 h-14 sm:w-20 sm:h-16',
+}: {
+  className?: string;
+} = {}) {
   return (
-    <svg viewBox="0 0 110 90" className="w-16 h-14 sm:w-20 sm:h-16 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 110 90" className={`${className} shrink-0`} aria-hidden="true">
       <path
         d="M 55 6 L 68 24 L 90 18 L 84 42 L 104 56 L 86 72 L 94 86 L 16 86 L 24 72 L 6 56 L 26 42 L 20 18 L 42 24 Z"
         fill="#0055FF"
@@ -242,9 +246,13 @@ export function BlueHudHead() {
   );
 }
 
-export function RedHudHead() {
+export function RedHudHead({
+  className = 'w-16 h-14 sm:w-20 sm:h-16',
+}: {
+  className?: string;
+} = {}) {
   return (
-    <svg viewBox="0 0 110 90" className="w-16 h-14 sm:w-20 sm:h-16 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 110 90" className={`${className} shrink-0`} aria-hidden="true">
       <g fill="#F03A17" stroke="#FFFFFF" strokeWidth="4">
         <circle cx="32" cy="36" r="20" />
         <circle cx="55" cy="26" r="22" />

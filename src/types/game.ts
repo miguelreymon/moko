@@ -76,9 +76,14 @@ export interface RoomPresence {
 export type ClientRole = 'tv' | 'mobile';
 
 export type GameId =
+  | 'speed-run-3d'
+  | 'fruit-catcher'
+  | 'super-goalkeeper'
+  | 'dont-get-caught'
+  | 'moko-dance'
+  | 'tournaments'
   | 'monky-jump'
   | 'floor-is-lava-3d'
-  | 'speed-run-3d'
   | 'jump-contest'
   | 'cartoon-jump'
   | 'youtube-runner';

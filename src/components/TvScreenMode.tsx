@@ -2,12 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
+  Home,
   Maximize2,
   Minimize2,
   QrCode,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -24,14 +26,21 @@ import type {
   VideoCue,
 } from '../types/game';
 import { ACTION_META } from '../types/game';
+import { recordMokoGameResult } from '../utils/mokoProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { CartoonJumpGame } from './CartoonJumpGame';
+import { CazafrutasGame } from './CazafrutasGame';
 import { JumpContestGame } from './JumpContestGame';
 import { MiniSkeletonView } from './MiniSkeletonView';
+import { MokoDanceGame } from './MokoDanceGame';
 import { MonkyJumpGame } from './MonkyJumpGame';
+import { MokoTvMenu } from './mokoMenu/MokoTvMenu';
 import { PauseChallengeOverlay } from './PauseChallengeOverlay';
+import { QueNoTePilleGame } from './QueNoTePilleGame';
 import { QuickCueEditor } from './QuickCueEditor';
+import { SuperPorteroGame } from './SuperPorteroGame';
+import { TorneosHubGame, type TournamentCup } from './TorneosHubGame';
 import { VideoLoaderBar } from './VideoLoaderBar';
 import { YouTubePlayerBox } from './YouTubePlayerBox';
 
@@ -44,12 +53,28 @@ const FloorIsLava3DGame = lazy(() =>
 
 interface TvScreenModeProps {
   initialGame?: GameId;
+  startInMenu?: boolean;
   onBack: () => void;
 }
 
-export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenModeProps) {
+interface ActiveCupSession {
+  cup: TournamentCup;
+  roundIdx: number;
+  totalP1: number;
+  totalP2: number;
+  roundDone: boolean;
+  finished: boolean;
+}
+
+export function TvScreenMode({
+  initialGame = 'speed-run-3d',
+  startInMenu = true,
+  onBack,
+}: TvScreenModeProps) {
+  const [tvView, setTvView] = useState<'menu' | 'playing'>(startInMenu ? 'menu' : 'playing');
   const [activeGame, setActiveGame] = useState<GameId>(initialGame);
   const [playerCount, setPlayerCount] = useState<1 | 2>(1);
+  const [cupSession, setCupSession] = useState<ActiveCupSession | null>(null);
 
   const initialPreset = PRESET_VIDEOS[0];
   const [videoId, setVideoId] = useState(initialPreset.videoId);
@@ -63,7 +88,7 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
   const [isPlaying, setIsPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
-  const [showPairingModal, setShowPairingModal] = useState(true);
+  const [showPairingModal, setShowPairingModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [roomCode, setRoomCode] = useState<string>('----');
@@ -82,12 +107,13 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
+  const recordedSnapshotKeyRef = useRef<string>('');
 
   const sync = useCueSyncEngine({
     playerRef,
     cues,
     telemetry: telemetryP1,
-    isPlaying: activeGame === 'youtube-runner' && isPlaying,
+    isPlaying: tvView === 'playing' && activeGame === 'youtube-runner' && isPlaying,
   });
 
   // Connect WebSocket (or automatic PeerJS P2P fallback on Vercel) as TV
@@ -144,7 +170,7 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
           }
         }
       } catch {
-        // Keep window.location.origin (e.g. Vercel HTTPS domain)
+        // Keep window.location.origin
       }
 
       const joinUrl = `${baseUrl}/?mode=mobile&room=${roomCode}`;
@@ -195,6 +221,49 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
     soundFx.setMuted(next);
   };
 
+  const handleLaunchGame = useCallback((game: GameId) => {
+    setCupSession(null);
+    setActiveGame(game);
+    setTvView('playing');
+    recordedSnapshotKeyRef.current = '';
+  }, []);
+
+  const handleStartCup = useCallback((cup: TournamentCup) => {
+    setCupSession({
+      cup,
+      roundIdx: 0,
+      totalP1: 0,
+      totalP2: 0,
+      roundDone: false,
+      finished: false,
+    });
+    setActiveGame(cup.games[0].id);
+    setTvView('playing');
+    recordedSnapshotKeyRef.current = '';
+  }, []);
+
+  const handleAdvanceCup = () => {
+    if (!cupSession) return;
+    const nextIdx = cupSession.roundIdx + 1;
+    if (nextIdx >= cupSession.cup.games.length) {
+      recordMokoGameResult({
+        game: 'tournaments',
+        score: cupSession.totalP1,
+        playerCount,
+        tournamentCompleted: true,
+      });
+      setCupSession({ ...cupSession, finished: true });
+      return;
+    }
+    setCupSession({
+      ...cupSession,
+      roundIdx: nextIdx,
+      roundDone: false,
+    });
+    setActiveGame(cupSession.cup.games[nextIdx].id);
+    recordedSnapshotKeyRef.current = '';
+  };
+
   const handleSelectVideo = useCallback(
     (data: AnalyzeYouTubeResponse) => {
       setVideoId(data.videoId);
@@ -238,27 +307,63 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
     playerRef.current?.seekTo(ms / 1000, true);
   };
 
-  const handleGameStateChange = useCallback((snapshot: GameStateSnapshot) => {
-    wsClientRef.current?.sendGameState(snapshot);
-  }, []);
+  const handleGameStateChange = useCallback(
+    (snapshot: GameStateSnapshot) => {
+      wsClientRef.current?.sendGameState(snapshot);
 
-  const isFullscreenGameStage = activeGame !== 'youtube-runner';
+      // Persist records for games that report FINISHED via snapshot
+      if (snapshot.status === 'FINISHED') {
+        const key = `${snapshot.game}-${snapshot.jumps}-${snapshot.jumpsP2 ?? 0}-${snapshot.durationSec}`;
+        if (recordedSnapshotKeyRef.current !== key) {
+          recordedSnapshotKeyRef.current = key;
+          if (
+            snapshot.game === 'speed-run-3d' ||
+            snapshot.game === 'floor-is-lava-3d' ||
+            snapshot.game === 'monky-jump' ||
+            snapshot.game === 'jump-contest' ||
+            snapshot.game === 'cartoon-jump'
+          ) {
+            const best = Math.max(snapshot.jumps, snapshot.jumpsP2 ?? 0);
+            recordMokoGameResult({
+              game: snapshot.game,
+              score: best,
+              playerCount: snapshot.playerCount ?? 1,
+            });
+          }
 
+          setCupSession((prev) => {
+            if (!prev || prev.roundDone || prev.finished) return prev;
+            return {
+              ...prev,
+              totalP1: prev.totalP1 + snapshot.jumps,
+              totalP2: prev.totalP2 + (snapshot.jumpsP2 ?? 0),
+              roundDone: true,
+            };
+          });
+        }
+      } else if (snapshot.status === 'PLAYING') {
+        recordedSnapshotKeyRef.current = '';
+      }
+    },
+    [],
+  );
+
+  // Pairing modal used when clicking Código/Ajustes while inside a game
   const pairingModal = showPairingModal && (
-    <div className="fixed inset-0 z-40 bg-slate-950/90 flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-3xl p-6 sm:p-8 max-w-lg w-full text-center space-y-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4">
+      <div className="bg-white text-slate-900 border-4 border-purple-500 rounded-3xl p-6 sm:p-8 max-w-lg w-full text-center space-y-5 shadow-2xl">
         <div>
-          <p className="text-xs font-semibold text-emerald-400">
-            Paso 1 · Conecta la cámara del móvil ({transport === 'p2p' ? 'WebRTC P2P' : 'Wi-Fi WebSocket'})
+          <p className="text-xs font-extrabold text-purple-600 uppercase">
+            Vincular Cámara Móvil ({transport === 'p2p' ? 'WebRTC P2P' : 'Wi-Fi WebSocket'})
           </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1">
-            Escanea el QR o usa el código
+          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            Escanea el QR o pon el código
           </h2>
         </div>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-6">
           {qrDataUrl && (
-            <div className="bg-white p-3 rounded-2xl shrink-0">
+            <div className="bg-white p-3 rounded-2xl border-2 border-slate-200 shrink-0">
               <img
                 src={qrDataUrl}
                 alt="Código QR para conectar el móvil"
@@ -269,29 +374,29 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
 
           <div className="space-y-3 text-center sm:text-left">
             <div>
-              <div className="text-xs text-slate-400">Código de sala</div>
-              <div className="font-mono tabular-nums text-5xl font-extrabold tracking-widest text-amber-300">
+              <div className="text-xs text-slate-500 font-bold">Código de sala</div>
+              <div className="font-mono tabular-nums text-5xl font-extrabold tracking-widest text-purple-900">
                 {roomCode}
               </div>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed max-w-[230px]">
-              Abre esta web en tu móvil en horizontal, elige <strong>Cámara Móvil</strong> e
-              introduce el código o escanea el QR.
+            <p className="text-xs text-slate-600 leading-relaxed max-w-[230px]">
+              Abre esta web en tu móvil en horizontal, pulsa <strong>Cámara Móvil</strong> e
+              introduce este código.
             </p>
 
-            <div className="text-xs font-semibold">
+            <div className="text-xs font-bold">
               {presence.mobileConnected ? (
-                <span className="text-emerald-400">Móvil conectado ✅</span>
+                <span className="text-emerald-600">Móvil conectado ✅</span>
               ) : (
-                <span className="text-slate-400">Esperando conexión del móvil...</span>
+                <span className="text-amber-600">Esperando conexión del móvil...</span>
               )}
             </div>
           </div>
         </div>
 
         {mobileJoinUrl && (
-          <div className="text-[11px] font-mono text-slate-400 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 break-all">
+          <div className="text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 break-all">
             {mobileJoinUrl}
           </div>
         )}
@@ -300,16 +405,41 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
           <button
             type="button"
             onClick={() => setShowPairingModal(false)}
-            className="h-11 px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+            className="h-11 px-6 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm transition-colors cursor-pointer"
           >
-            {presence.mobileConnected ? '¡Empezar a jugar!' : 'Jugar / Probar sin móvil'}
+            Cerrar y seguir jugando
           </button>
         </div>
       </div>
     </div>
   );
 
-  // Fullscreen TV stage for arcade & 3D games (edge-to-edge on Smart TVs)
+  // MAIN MOKO TV MENU VIEW (matches attached MOKO Hub design)
+  if (tvView === 'menu') {
+    return (
+      <div ref={stageRef}>
+        <MokoTvMenu
+          roomCode={roomCode}
+          transport={transport}
+          presence={presence}
+          qrDataUrl={qrDataUrl}
+          mobileJoinUrl={mobileJoinUrl}
+          playerCount={playerCount}
+          muted={muted}
+          isFullscreen={isFullscreen}
+          onPlayerCountChange={setPlayerCount}
+          onToggleMute={toggleMute}
+          onToggleFullscreen={toggleFullscreen}
+          onRecalibrateMobile={() => wsClientRef.current?.sendRecalibrate()}
+          onLaunchGame={handleLaunchGame}
+          onBackHome={onBack}
+        />
+      </div>
+    );
+  }
+
+  const isFullscreenGameStage = activeGame !== 'youtube-runner';
+
   if (isFullscreenGameStage) {
     return (
       <div
@@ -317,37 +447,11 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
         className="relative w-screen h-dvh min-h-screen bg-slate-950 text-slate-50 overflow-hidden"
       >
         <div className="absolute inset-0 w-full h-full">
-          {activeGame === 'monky-jump' ? (
-            <MonkyJumpGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-              fullscreenLayout
-            />
-          ) : activeGame === 'floor-is-lava-3d' ? (
+          {activeGame === 'speed-run-3d' ? (
             <Suspense
               fallback={
-                <div className="w-full h-full bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
-                  Cargando volcán 3D...
-                </div>
-              }
-            >
-              <FloorIsLava3DGame
-                telemetryP1={telemetryP1}
-                telemetryP2={telemetryP2}
-                playerCount={playerCount}
-                onPlayerCountChange={setPlayerCount}
-                onGameStateChange={handleGameStateChange}
-                fullscreenLayout
-              />
-            </Suspense>
-          ) : activeGame === 'speed-run-3d' ? (
-            <Suspense
-              fallback={
-                <div className="w-full h-full bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
-                  Cargando mundo 3D...
+                <div className="w-full h-full bg-sky-400 flex items-center justify-center text-lg font-extrabold text-white">
+                  Cargando Speed Run 3D...
                 </div>
               }
             >
@@ -360,6 +464,74 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
                 fullscreenLayout
               />
             </Suspense>
+          ) : activeGame === 'fruit-catcher' ? (
+            <CazafrutasGame
+              telemetryP1={telemetryP1}
+              telemetryP2={telemetryP2}
+              playerCount={playerCount}
+              onPlayerCountChange={setPlayerCount}
+              onGameStateChange={handleGameStateChange}
+              fullscreenLayout
+            />
+          ) : activeGame === 'super-goalkeeper' ? (
+            <SuperPorteroGame
+              telemetryP1={telemetryP1}
+              telemetryP2={telemetryP2}
+              playerCount={playerCount}
+              onPlayerCountChange={setPlayerCount}
+              onGameStateChange={handleGameStateChange}
+              fullscreenLayout
+            />
+          ) : activeGame === 'dont-get-caught' ? (
+            <QueNoTePilleGame
+              telemetryP1={telemetryP1}
+              telemetryP2={telemetryP2}
+              playerCount={playerCount}
+              onPlayerCountChange={setPlayerCount}
+              onGameStateChange={handleGameStateChange}
+              fullscreenLayout
+            />
+          ) : activeGame === 'moko-dance' ? (
+            <MokoDanceGame
+              telemetryP1={telemetryP1}
+              telemetryP2={telemetryP2}
+              playerCount={playerCount}
+              onPlayerCountChange={setPlayerCount}
+              onGameStateChange={handleGameStateChange}
+              fullscreenLayout
+            />
+          ) : activeGame === 'tournaments' ? (
+            <TorneosHubGame
+              onLaunchGame={handleLaunchGame}
+              onStartCup={handleStartCup}
+              onBackToMenu={() => setTvView('menu')}
+            />
+          ) : activeGame === 'floor-is-lava-3d' ? (
+            <Suspense
+              fallback={
+                <div className="w-full h-full bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
+                  Cargando El Suelo es Lava 3D...
+                </div>
+              }
+            >
+              <FloorIsLava3DGame
+                telemetryP1={telemetryP1}
+                telemetryP2={telemetryP2}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            </Suspense>
+          ) : activeGame === 'monky-jump' ? (
+            <MonkyJumpGame
+              telemetryP1={telemetryP1}
+              telemetryP2={telemetryP2}
+              playerCount={playerCount}
+              onPlayerCountChange={setPlayerCount}
+              onGameStateChange={handleGameStateChange}
+              fullscreenLayout
+            />
           ) : activeGame === 'jump-contest' ? (
             <JumpContestGame
               telemetryP1={telemetryP1}
@@ -378,83 +550,74 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
           )}
         </div>
 
-        {/* Bottom-Center Compact Floating TV Control Dock (keeps top HUD & characters clear) */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1.5 rounded-2xl bg-slate-950/88 border border-slate-700/80 shadow-2xl max-w-[calc(100vw-24px)] overflow-x-auto">
-          <button
-            type="button"
-            onClick={onBack}
-            className="h-8 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Inicio
-          </button>
+        {/* Active Tournament Round Banner */}
+        {cupSession && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 bg-white/95 text-slate-900 border-3 border-amber-400 rounded-2xl px-4 py-1.5 shadow-xl">
+            <Trophy className="w-4 h-4 text-amber-500 shrink-0" />
+            <span className="text-xs font-extrabold whitespace-nowrap">
+              {cupSession.cup.title} · Prueba {cupSession.roundIdx + 1}/
+              {cupSession.cup.games.length} ({cupSession.totalP1} pts)
+            </span>
+            {cupSession.roundDone && !cupSession.finished && (
+              <button
+                type="button"
+                onClick={handleAdvanceCup}
+                className="px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+              >
+                {cupSession.roundIdx + 1 >= cupSession.cup.games.length
+                  ? 'Ver Copa Final'
+                  : 'Siguiente prueba →'}
+              </button>
+            )}
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => setActiveGame('monky-jump')}
-            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-              activeGame === 'monky-jump'
-                ? 'bg-[#FFD21F] text-[#18181B]'
-                : 'bg-slate-900 text-slate-300 hover:text-white'
-            }`}
-          >
-            Monos
-          </button>
+        {/* Tournament Podium Overlay */}
+        {cupSession?.finished && (
+          <div className="fixed inset-0 z-40 bg-slate-950/75 flex items-center justify-center p-4">
+            <div className="bg-white text-slate-900 border-4 border-amber-400 rounded-3xl p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-400 text-white flex items-center justify-center shadow">
+                <Trophy className="w-9 h-9" />
+              </div>
+              <h2 className="font-display text-3xl font-extrabold text-slate-900">
+                ¡Copa Completada!
+              </h2>
+              <p className="text-sm text-slate-600">
+                Habéis terminado las {cupSession.cup.games.length} pruebas de{' '}
+                <strong>{cupSession.cup.title}</strong>.
+              </p>
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4">
+                <div className="text-xs font-bold text-amber-700">Puntuación Total</div>
+                <div className="font-display text-4xl font-extrabold text-slate-900 tabular-nums">
+                  {cupSession.totalP1} pts
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCupSession(null);
+                  setTvView('menu');
+                }}
+                className="w-full h-12 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-display font-extrabold text-base shadow cursor-pointer"
+              >
+                Volver al Menú Moko
+              </button>
+            </div>
+          </div>
+        )}
 
+        {/* Bottom-Center Compact Floating TV Control Dock */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-slate-950/90 border border-slate-700/80 shadow-2xl max-w-[calc(100vw-24px)] overflow-x-auto">
           <button
             type="button"
-            onClick={() => setActiveGame('jump-contest')}
-            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-              activeGame === 'jump-contest'
-                ? 'bg-sky-400 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:text-white'
-            }`}
+            onClick={() => {
+              setCupSession(null);
+              setTvView('menu');
+            }}
+            className="h-8 px-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            Saltos 2D
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveGame('floor-is-lava-3d')}
-            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-              activeGame === 'floor-is-lava-3d'
-                ? 'bg-orange-500 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:text-white'
-            }`}
-          >
-            Lava 3D
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveGame('speed-run-3d')}
-            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-              activeGame === 'speed-run-3d'
-                ? 'bg-[#0055FF] text-white'
-                : 'bg-slate-900 text-slate-300 hover:text-white'
-            }`}
-          >
-            3D
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveGame('cartoon-jump')}
-            className={`h-8 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-              activeGame === 'cartoon-jump'
-                ? 'bg-amber-400 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:text-white'
-            }`}
-          >
-            Charco
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveGame('youtube-runner')}
-            className="h-8 px-2.5 rounded-xl bg-slate-900 text-slate-300 hover:text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
-          >
-            YouTube
+            <Home className="w-3.5 h-3.5" />
+            Menú Moko
           </button>
 
           <button
@@ -463,11 +626,11 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
             className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
               presence.mobileConnected
                 ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-purple-600 text-white border-purple-400'
             }`}
           >
             <QrCode className="w-3.5 h-3.5" />
-            <span className="font-mono tabular-nums">{roomCode}</span>
+            Código <span className="font-mono tabular-nums">{roomCode}</span>
           </button>
 
           {presence.mobileConnected && (
@@ -506,85 +669,40 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
         </div>
 
         {/* Bottom-Right Live Camera + Moving Skeleton Widget */}
-        <div className="pointer-events-none absolute bottom-3 right-3 z-30">
-          <MiniSkeletonView
-            connected={presence.mobileConnected}
-            telemetry={telemetryP1}
-            previewFrame={previewFrame}
-            label="Móvil"
-          />
-        </div>
+        {activeGame !== 'tournaments' && (
+          <div className="pointer-events-none absolute bottom-3 right-3 z-30">
+            <MiniSkeletonView
+              connected={presence.mobileConnected}
+              telemetry={telemetryP1}
+              previewFrame={previewFrame}
+              label="Móvil"
+            />
+          </div>
+        )}
 
         {pairingModal}
       </div>
     );
   }
 
+  // YouTube Brain Break Mode inside TV
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-50 flex flex-col">
-      {/* Compact TV Control Header (YouTube mode) */}
+    <div ref={stageRef} className="min-h-screen bg-slate-950 text-slate-50 flex flex-col">
       <header className="border-b border-slate-800/80 bg-slate-950/90 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={onBack}
-            className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            onClick={() => setTvView('menu')}
+            className="h-10 px-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Inicio
+            Menú Moko
           </button>
           <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
-            SaltaPlay TV
+            Moko TV · YouTube Brain Break
           </span>
         </div>
 
-        {/* Game Switcher */}
-        <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveGame('monky-jump')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Monkyplay Monos
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('jump-contest')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Concurso Saltos 2D
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('floor-is-lava-3d')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            El Suelo es Lava 3D
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('speed-run-3d')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Speed Run 3D
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('cartoon-jump')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Charco Pepi
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('youtube-runner')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-400 text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            YouTube Brain Break
-          </button>
-        </div>
-
-        {/* Score HUD */}
         <div className="flex items-center gap-4 text-xs sm:text-sm">
           <div>
             <span className="text-slate-400 mr-1.5">Puntos</span>
@@ -606,7 +724,6 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
           </div>
         </div>
 
-        {/* Utility buttons */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
@@ -614,7 +731,7 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
             className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               presence.mobileConnected
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-purple-600 text-white border-purple-400'
             }`}
           >
             <QrCode className="w-4 h-4" />
@@ -628,7 +745,7 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
               className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              Recalibrar móvil
+              Recalibrar
             </button>
           )}
 
@@ -686,10 +803,7 @@ export function TvScreenMode({ initialGame = 'monky-jump', onBack }: TvScreenMod
           onSelectVideo={handleSelectVideo}
         />
 
-        <div
-          ref={stageRef}
-          className="relative w-full min-h-[420px] rounded-3xl overflow-hidden shadow-2xl"
-        >
+        <div className="relative w-full min-h-[420px] rounded-3xl overflow-hidden shadow-2xl">
           <div className="relative w-full aspect-video max-h-[76vh] bg-black rounded-2xl overflow-hidden border border-slate-800">
             <YouTubePlayerBox
               videoId={videoId}

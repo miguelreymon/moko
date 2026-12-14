@@ -228,6 +228,34 @@ class SoundEffectsEngine {
     this.playTone(620, 0.06, 'triangle', 0.13, 0.15);
     this.playTone(980, 0.12, 'sine', 0.16, 0.215);
   }
+
+  public playFruitPop(): void {
+    this.playTone(660, 0.06, 'sine', 0.14, 0);
+    this.playTone(990, 0.1, 'triangle', 0.15, 0.045);
+  }
+
+  public playGoalSave(): void {
+    this.playTone(440, 0.07, 'triangle', 0.16, 0);
+    this.playTone(659.25, 0.09, 'triangle', 0.17, 0.06);
+    this.playTone(880, 0.16, 'triangle', 0.18, 0.12);
+  }
+
+  public playDanceBeat(step: number): void {
+    const scale = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 440.0, 493.88];
+    const freq = scale[step % scale.length];
+    this.playTone(freq, 0.11, 'triangle', 0.09, 0);
+    if (step % 2 === 0) {
+      this.playTone(110, 0.08, 'sine', 0.11, 0);
+    }
+  }
+
+  public playAchievementUnlock(): void {
+    this.playTone(523.25, 0.09, 'triangle', 0.15, 0);
+    this.playTone(659.25, 0.09, 'triangle', 0.15, 0.08);
+    this.playTone(783.99, 0.09, 'triangle', 0.15, 0.16);
+    this.playTone(1046.5, 0.18, 'triangle', 0.18, 0.24);
+    this.playTone(1318.5, 0.28, 'sine', 0.16, 0.34);
+  }
 }
 
 export const soundFx = new SoundEffectsEngine();

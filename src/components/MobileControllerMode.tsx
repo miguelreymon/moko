@@ -402,7 +402,11 @@ export function MobileControllerMode({
           </div>
 
           {tvGameState &&
-            (tvGameState.game === 'monky-jump' ||
+            (tvGameState.game === 'fruit-catcher' ||
+              tvGameState.game === 'super-goalkeeper' ||
+              tvGameState.game === 'dont-get-caught' ||
+              tvGameState.game === 'moko-dance' ||
+              tvGameState.game === 'monky-jump' ||
               tvGameState.game === 'floor-is-lava-3d' ||
               tvGameState.game === 'speed-run-3d' ||
               tvGameState.game === 'jump-contest' ||
@@ -412,9 +416,17 @@ export function MobileControllerMode({
                   ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
                   : tvGameState.game === 'floor-is-lava-3d'
                     ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                    : tvGameState.jumpsP2 !== undefined
-                      ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
-                      : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
+                    : tvGameState.game === 'fruit-catcher'
+                      ? `🍎 🔴 ${tvGameState.jumps} · 🔵 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                      : tvGameState.game === 'super-goalkeeper'
+                        ? `⚽ 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                        : tvGameState.game === 'dont-get-caught'
+                          ? `🪨 🔴 ${tvGameState.jumps} · 🔵 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                          : tvGameState.game === 'moko-dance'
+                            ? `🎵 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                            : tvGameState.jumpsP2 !== undefined
+                              ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
+                              : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
               </div>
             )}
         </div>
