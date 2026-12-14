@@ -100,6 +100,7 @@ export interface GameStateSnapshot {
   remainingSec: number;
   durationSec: number;
   playerCount?: 1 | 2;
+  previewEnabled?: boolean;
 }
 
 export type WsOutgoingMessage =

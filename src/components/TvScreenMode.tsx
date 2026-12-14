@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
+  Camera,
   CheckCircle2,
   Home,
   Maximize2,
@@ -34,11 +35,13 @@ import { ACTION_META } from '../types/game';
 import {
   buildTvUrl,
   cleanNavigateTo,
+  getStoredCameraPreview,
   getStoredMuted,
   getStoredPlayerCount,
   getStoredRoomCode,
   loadStoredCupSession,
   registerMemoryCleanup,
+  saveStoredCameraPreview,
   saveStoredCupSession,
   saveStoredMuted,
   saveStoredPlayerCount,
@@ -156,6 +159,7 @@ export function TvScreenMode({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [muted, setMuted] = useState(() => initialMuted ?? getStoredMuted());
+  const [showCameraPreview, setShowCameraPreview] = useState(() => getStoredCameraPreview());
   const [showEditor, setShowEditor] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
   const [showStartupQr, setShowStartupQr] = useState(() => startInMenu);
@@ -183,8 +187,10 @@ export function TvScreenMode({
   const lastSnapshotRef = useRef<GameStateSnapshot | null>(null);
   const activeGameRef = useRef<GameId>(activeGame);
   const playerCountRef = useRef<1 | 2>(playerCount);
+  const showCameraPreviewRef = useRef<boolean>(showCameraPreview);
   activeGameRef.current = activeGame;
   playerCountRef.current = playerCount;
+  showCameraPreviewRef.current = showCameraPreview;
 
   useEffect(() => {
     applySmartTvOptimizations();
@@ -227,7 +233,7 @@ export function TvScreenMode({
         if (pres.mobileConnected) {
           setShowPairingModal(false);
           setShowStartupQr(false);
-          const snap: GameStateSnapshot = lastSnapshotRef.current ?? {
+          const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
             game: activeGameRef.current,
             status: 'READY',
             jumps: 0,
@@ -235,7 +241,10 @@ export function TvScreenMode({
             durationSec: 0,
             playerCount: playerCountRef.current,
           };
-          client.sendGameState(snap);
+          client.sendGameState({
+            ...baseSnap,
+            previewEnabled: showCameraPreviewRef.current,
+          });
         } else {
           liveTelemetryBus.clear();
         }
@@ -243,7 +252,7 @@ export function TvScreenMode({
       onTelemetry: (packet) => {
         setPresence((prev) => {
           if (prev.mobileConnected) return prev;
-          const snap: GameStateSnapshot = lastSnapshotRef.current ?? {
+          const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
             game: activeGameRef.current,
             status: 'READY',
             jumps: 0,
@@ -251,7 +260,10 @@ export function TvScreenMode({
             durationSec: 0,
             playerCount: playerCountRef.current,
           };
-          client.sendGameState(snap);
+          client.sendGameState({
+            ...baseSnap,
+            previewEnabled: showCameraPreviewRef.current,
+          });
           setShowPairingModal(false);
           setShowStartupQr(false);
           return { ...prev, tvConnected: true, mobileConnected: true };
@@ -350,6 +362,24 @@ export function TvScreenMode({
     setMuted(next);
     soundFx.setMuted(next);
   };
+
+  const toggleCameraPreview = useCallback(() => {
+    const next = !showCameraPreviewRef.current;
+    saveStoredCameraPreview(next);
+    showCameraPreviewRef.current = next;
+    setShowCameraPreview(next);
+    const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
+      game: activeGameRef.current,
+      status: 'READY',
+      jumps: 0,
+      remainingSec: 0,
+      durationSec: 0,
+      playerCount: playerCountRef.current,
+    };
+    const nextSnap: GameStateSnapshot = { ...baseSnap, previewEnabled: next };
+    lastSnapshotRef.current = nextSnap;
+    wsClientRef.current?.sendGameState(nextSnap);
+  }, []);
 
   const navigateCleanMenu = useCallback(() => {
     saveStoredCupSession(null);
@@ -479,8 +509,12 @@ export function TvScreenMode({
 
   const handleGameStateChange = useCallback(
     (snapshot: GameStateSnapshot) => {
-      lastSnapshotRef.current = snapshot;
-      wsClientRef.current?.sendGameState(snapshot);
+      const enriched: GameStateSnapshot = {
+        ...snapshot,
+        previewEnabled: showCameraPreviewRef.current,
+      };
+      lastSnapshotRef.current = enriched;
+      wsClientRef.current?.sendGameState(enriched);
 
       // Persist records for games that report FINISHED via snapshot
       if (snapshot.status === 'FINISHED') {
@@ -604,9 +638,11 @@ export function TvScreenMode({
             mobileJoinUrl={mobileJoinUrl}
             playerCount={playerCount}
             muted={muted}
+            showCameraPreview={showCameraPreview}
             isFullscreen={isFullscreen}
             onPlayerCountChange={setPlayerCount}
             onToggleMute={toggleMute}
+            onToggleCameraPreview={toggleCameraPreview}
             onToggleFullscreen={toggleFullscreen}
             onRecalibrateMobile={() => wsClientRef.current?.sendRecalibrate()}
             onLaunchGame={handleLaunchGame}
@@ -994,7 +1030,20 @@ export function TvScreenMode({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={toggleCameraPreview}
+                  className={`h-12 px-3 rounded-2xl border-2 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    showCameraPreview
+                      ? 'bg-emerald-100 hover:bg-emerald-200 border-emerald-400 text-emerald-900'
+                      : 'bg-sky-50 hover:bg-sky-100 border-[#93C5FD] text-[#0044CC]'
+                  }`}
+                >
+                  <Camera className="w-4 h-4" />
+                  {showCameraPreview ? 'Cámara + Esqueleto: Sí' : 'Cámara + Esqueleto: No'}
+                </button>
+
                 <button
                   type="button"
                   onClick={toggleMute}
@@ -1064,6 +1113,15 @@ export function TvScreenMode({
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {showCameraPreview && (
+          <div className="pointer-events-none fixed bottom-3 right-3 z-30">
+            <MiniSkeletonView
+              connected={presence.mobileConnected}
+              label="Móvil"
+            />
           </div>
         )}
 
@@ -1207,12 +1265,14 @@ export function TvScreenMode({
               />
             </div>
 
-            <div className="pointer-events-none absolute bottom-3 right-3 z-20">
-              <MiniSkeletonView
-                connected={presence.mobileConnected}
-                label="Móvil"
-              />
-            </div>
+            {showCameraPreview && (
+              <div className="pointer-events-none absolute bottom-3 right-3 z-20">
+                <MiniSkeletonView
+                  connected={presence.mobileConnected}
+                  label="Móvil"
+                />
+              </div>
+            )}
           </div>
 
           {showEditor && (

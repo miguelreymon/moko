@@ -1,8 +1,45 @@
 import * as THREE from 'three';
 import type { SpeedRunMaterials } from './materials';
 
-export const COURSE_LENGTH = 230;
+export type SpeedRunLevel = 1 | 2 | 3;
+
 export const LANE_X = [-2.5, 0, 2.5] as const;
+
+export interface SpeedRunLevelMeta {
+  level: SpeedRunLevel;
+  title: string;
+  subtitle: string;
+  baseSpeed: number;
+  boostSpeed: number;
+  finishZ: number;
+}
+
+export const SPEED_RUN_LEVELS: Record<SpeedRunLevel, SpeedRunLevelMeta> = {
+  1: {
+    level: 1,
+    title: 'Nivel 1 · Fácil',
+    subtitle: 'Camino continuo, ritmo suave y obstáculos muy espaciados',
+    baseSpeed: 6.0,
+    boostSpeed: 10.2,
+    finishZ: -205,
+  },
+  2: {
+    level: 2,
+    title: 'Nivel 2 · Medio',
+    subtitle: 'Islas con saltos, barras giratorias y más velocidad',
+    baseSpeed: 7.4,
+    boostSpeed: 12.6,
+    finishZ: -245,
+  },
+  3: {
+    level: 3,
+    title: 'Nivel 3 · Experto',
+    subtitle: 'Circuito largo, ritmo turbo y doble bloqueo de carril',
+    baseSpeed: 8.8,
+    boostSpeed: 14.5,
+    finishZ: -285,
+  },
+};
 
 export interface TrackPlatform {
   zStart: number; // closer to 0 (larger Z)
@@ -67,6 +104,8 @@ export interface CollectibleCoin {
 }
 
 export interface SkyCourseWorld {
+  level: SpeedRunLevel;
+  levelConfig: SpeedRunLevelMeta;
   group: THREE.Group;
   platforms: TrackPlatform[];
   boostPads: BoostPadZone[];
@@ -95,7 +134,11 @@ function createStarShape(outerR: number, innerR: number): THREE.Shape {
   return shape;
 }
 
-export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
+export function buildSkyCourseWorld(
+  mats: SpeedRunMaterials,
+  level: SpeedRunLevel = 1,
+): SkyCourseWorld {
+  const levelConfig = SPEED_RUN_LEVELS[level];
   const geometries: THREE.BufferGeometry[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -132,7 +175,6 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     grass.castShadow = true;
     group.add(grass);
 
-    // Clear white lane dashes between the 3 lanes (-1.25 and +1.25) for frontal camera clarity
     const zStart = cz + d / 2;
     const zEnd = cz - d / 2;
     for (let dz = zStart - 1.4; dz >= zEnd + 1.4; dz -= 2.8) {
@@ -152,31 +194,9 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     });
   };
 
-  // Starting meadow island
-  addPlatformBlock(0, -10, 8.6, 26, 0);
-
-  // Stepping islands + obstacle segments
-  const segmentCenters = [
-    { z: -31, w: 8.4, d: 13, y: 0 },
-    { z: -47, w: 8.4, d: 15, y: 0.35 },
-    { z: -65, w: 8.4, d: 16, y: 0.35 },
-    { z: -85, w: 8.4, d: 18, y: 0.7 },
-    { z: -107, w: 8.4, d: 18, y: 0.7 },
-    { z: -129, w: 8.4, d: 20, y: 1.0 },
-    { z: -153, w: 8.4, d: 20, y: 1.0 },
-    { z: -178, w: 8.4, d: 22, y: 1.2 },
-    { z: -204, w: 8.4, d: 22, y: 1.2 },
-    { z: -228, w: 10.5, d: 20, y: 1.2 }, // Finish island
-  ];
-
-  for (const seg of segmentCenters) {
-    addPlatformBlock(0, seg.z, seg.w, seg.d, seg.y);
-  }
-
-  // Reusable Boost Pad builder
+  // Reusable builders
   const padBaseGeo = trackGeo(new THREE.BoxGeometry(2.1, 0.14, 2.8));
   const chevronGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.08, 0.32));
-
   const addBoostPad = (x: number, z: number, topY: number) => {
     const pad = new THREE.Group();
     pad.position.set(x, topY + 0.04, z);
@@ -200,17 +220,9 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     boostPads.push({ x, z, radius: 1.35, mesh: pad });
   };
 
-  addBoostPad(0, -14, 0);
-  addBoostPad(-2.5, -62, 0.35);
-  addBoostPad(2.5, -104, 0.7);
-  addBoostPad(0, -150, 1.0);
-  addBoostPad(0, -198, 1.2);
-
-  // Reusable Red Spring Bounce Pads
   const springBaseGeo = trackGeo(new THREE.CylinderGeometry(0.95, 1.05, 0.18, 16));
   const springCoilGeo = trackGeo(new THREE.TorusGeometry(0.55, 0.1, 8, 18));
   const springCapGeo = trackGeo(new THREE.BoxGeometry(1.7, 0.24, 1.7));
-
   const addSpringPad = (x: number, z: number, topY: number) => {
     const springGroup = new THREE.Group();
     springGroup.position.set(x, topY + 0.06, z);
@@ -232,16 +244,9 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     springPads.push({ x, z, radius: 1.25, capMesh: cap, pressTimer: 0 });
   };
 
-  addSpringPad(0, -35, 0);
-  addSpringPad(2.5, -71, 0.35);
-  addSpringPad(-2.5, -114, 0.7);
-  addSpringPad(0, -161, 1.0);
-
-  // Full-Width Jump Hurdles (yellow/orange low barriers -> JUMP)
   const hurdlePostGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.05, 10));
   const hurdleBarGeo = trackGeo(new THREE.BoxGeometry(7.6, 0.42, 0.38));
   const hurdleStripeGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.44, 0.42));
-
   const addJumpHurdle = (id: string, z: number, topY: number) => {
     const g = new THREE.Group();
     g.position.set(0, topY, z);
@@ -254,13 +259,13 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     }
 
     const bar = new THREE.Mesh(hurdleBarGeo, mats.jumpHurdle);
-    bar.position.set(0, 0.58, 0);
+    bar.position.set(0, 0.56, 0);
     bar.castShadow = true;
     g.add(bar);
 
     for (const sx of [-2.5, 0, 2.5]) {
       const stripe = new THREE.Mesh(hurdleStripeGeo, mats.cloudWhite);
-      stripe.position.set(sx, 0.58, 0);
+      stripe.position.set(sx, 0.56, 0);
       g.add(stripe);
     }
 
@@ -271,16 +276,14 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
       z,
       y: topY,
       lanes: [0, 1, 2],
-      halfDepth: 0.65,
+      halfDepth: 0.6,
       mesh: g,
     });
   };
 
-  // Full-Width Duck Gates (violet overhead beams -> DUCK)
   const gatePostGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.25, 2.6, 12));
   const gateBeamGeo = trackGeo(new THREE.BoxGeometry(7.8, 0.78, 0.55));
   const gateArrowGeo = trackGeo(new THREE.ConeGeometry(0.32, 0.52, 4));
-
   const addDuckGate = (id: string, z: number, topY: number) => {
     const g = new THREE.Group();
     g.position.set(0, topY, z);
@@ -297,7 +300,6 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     beam.castShadow = true;
     g.add(beam);
 
-    // Downward pointing chevrons on the gate beam
     for (const sx of [-2.5, 0, 2.5]) {
       const arrow = new THREE.Mesh(gateArrowGeo, mats.obstacleTrim);
       arrow.rotation.x = Math.PI;
@@ -312,16 +314,14 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
       z,
       y: topY,
       lanes: [0, 1, 2],
-      halfDepth: 0.7,
+      halfDepth: 0.65,
       mesh: g,
     });
   };
 
-  // Harmful Tall Lane Blockers (red spiky bumper walls in specific lanes -> DODGE LEFT/RIGHT)
   const blockerBodyGeo = trackGeo(new THREE.BoxGeometry(2.05, 2.35, 1.15));
   const blockerCapGeo = trackGeo(new THREE.CylinderGeometry(1.15, 1.15, 0.35, 14));
   const blockerSpikeGeo = trackGeo(new THREE.ConeGeometry(0.24, 0.55, 8));
-
   const addLaneBlocker = (id: string, z: number, topY: number, lanes: number[]) => {
     const g = new THREE.Group();
     g.position.set(0, topY, z);
@@ -341,7 +341,6 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
       g.add(cap);
       if (!spinnerMesh) spinnerMesh = cap;
 
-      // Warning spikes facing oncoming players (+Z)
       for (const [sx, sy] of [
         [-0.55, 1.55],
         [0.55, 1.55],
@@ -361,31 +360,15 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
       z,
       y: topY,
       lanes,
-      halfDepth: 0.9,
+      halfDepth: 0.85,
       mesh: g,
       spinnerMesh,
     });
   };
 
-  // Paced, varied obstacle layout across the 230m frontal course
-  addJumpHurdle('hurdle-1', -21, 0);
-  addLaneBlocker('blocker-1', -44, 0.35, [1]); // Center blocked -> Dodge Left or Right
-  addDuckGate('duck-1', -53, 0.35);
-  addLaneBlocker('blocker-2', -81, 0.7, [0, 1]); // Left & Center blocked -> Dodge Right!
-  addDuckGate('duck-2', -94, 0.7);
-  addLaneBlocker('blocker-3', -109, 0.7, [1, 2]); // Center & Right blocked -> Dodge Left!
-  addJumpHurdle('hurdle-2', -126, 1.0);
-  addLaneBlocker('blocker-4', -147, 1.0, [0, 2]); // Outer lanes blocked -> Center safe!
-  addDuckGate('duck-3', -173, 1.2);
-  addLaneBlocker('blocker-5', -187, 1.2, [0, 1]); // Dodge Right!
-  addJumpHurdle('hurdle-3', -202, 1.2);
-  addLaneBlocker('blocker-6', -212, 1.2, [1]); // Final center dodge!
-
-  // Fall Guys Rotating Sweepers (placed cleanly between lane hazards)
   const postGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 1.9, 12));
   const beamGeo = trackGeo(new THREE.CylinderGeometry(0.26, 0.26, 5.4, 14));
   const capRingGeo = trackGeo(new THREE.SphereGeometry(0.36, 12, 10));
-
   const addSweeper = (
     x: number,
     z: number,
@@ -426,14 +409,8 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     });
   };
 
-  addSweeper(0, -64, 0.35, 'low-bar', 1.6);
-  addSweeper(0, -135, 1.0, 'high-bar', -1.85);
-  addSweeper(0, -180, 1.2, 'low-bar', 2.05);
-
-  // Emerald Checkpoint Gates
   const cpPoleGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 3.8, 10));
   const cpBannerGeo = trackGeo(new THREE.BoxGeometry(7.6, 0.55, 0.2));
-
   const addCheckpoint = (z: number, topY: number) => {
     const cg = new THREE.Group();
     cg.position.set(0, topY, z);
@@ -450,11 +427,158 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     checkpoints.push({ z, y: topY, bannerMesh: banner });
   };
 
-  addCheckpoint(-60, 0.35);
-  addCheckpoint(-122, 1.0);
-  addCheckpoint(-170, 1.2);
+  const coinPositions: Array<[number, number, number]> = [];
+  const finishZ = levelConfig.finishZ;
+  let finishPlatformTopY = 0;
 
-  // Collectible Spinning Golden Star Coins placed along safe lines & spring arcs
+  // Helper to resolve platform surface height at z for coins/props
+  const getPlatY = (z: number): number => {
+    for (const p of platforms) {
+      if (z <= p.zStart && z >= p.zEnd) return p.topY;
+    }
+    return 0;
+  };
+
+  if (level === 1) {
+    // NIVEL 1 (FÁCIL): Camino amplio y continuo (sin huecos difíciles) y obstáculos espaciados cada ~34m
+    finishPlatformTopY = 0;
+    addPlatformBlock(0, -104, 8.8, 218, 0);
+
+    addBoostPad(0, -14, 0);
+    addJumpHurdle('l1-hurdle-1', -28, 0);
+
+    addSpringPad(0, -45, 0);
+    addLaneBlocker('l1-blocker-1', -62, 0, [1]); // Solo centro -> fácil izquierda o derecha
+
+    addCheckpoint(-78, 0);
+    addBoostPad(-2.5, -84, 0);
+    addDuckGate('l1-duck-1', -98, 0);
+
+    addSpringPad(2.5, -116, 0);
+    addLaneBlocker('l1-blocker-2', -134, 0, [0]); // Solo izquierda -> derecha o centro
+
+    addCheckpoint(-148, 0);
+    addJumpHurdle('l1-hurdle-2', -164, 0);
+    addDuckGate('l1-duck-2', -192, 0);
+
+    coinPositions.push(
+      [0, 1.1, -9],
+      [-2.5, 1.1, -20],
+      [2.5, 1.1, -20],
+      [0, 1.8, -28],
+      [0, 3.0, -49],
+      [-2.5, 1.1, -62],
+      [2.5, 1.1, -62],
+      [-2.5, 1.1, -88],
+      [0, 1.1, -98],
+      [2.5, 3.0, -120],
+      [0, 1.1, -134],
+      [2.5, 1.1, -134],
+      [0, 1.8, -164],
+      [-2.5, 1.1, -178],
+      [2.5, 1.1, -178],
+      [0, 1.1, -198],
+    );
+  } else if (level === 2) {
+    // NIVEL 2 (MEDIO): Islas con saltos justos y obstáculos cada ~26-28m
+    finishPlatformTopY = 0.8;
+    const segs = [
+      { z: -16, w: 8.6, d: 38, y: 0 },
+      { z: -50, w: 8.6, d: 26, y: 0.25 },
+      { z: -80, w: 8.6, d: 30, y: 0.25 },
+      { z: -112, w: 8.6, d: 30, y: 0.5 },
+      { z: -144, w: 8.6, d: 30, y: 0.5 },
+      { z: -178, w: 8.6, d: 34, y: 0.8 },
+      { z: -214, w: 8.6, d: 34, y: 0.8 },
+      { z: -244, w: 10.5, d: 24, y: 0.8 },
+    ];
+    for (const s of segs) addPlatformBlock(0, s.z, s.w, s.d, s.y);
+
+    addBoostPad(0, -12, getPlatY(-12));
+    addJumpHurdle('l2-hurdle-1', -26, getPlatY(-26));
+
+    addLaneBlocker('l2-blocker-1', -52, getPlatY(-52), [1]);
+    addCheckpoint(-66, getPlatY(-66));
+    addDuckGate('l2-duck-1', -80, getPlatY(-80));
+
+    addSpringPad(0, -98, getPlatY(-98));
+    addLaneBlocker('l2-blocker-2', -112, getPlatY(-112), [0, 1]); // Derecha libre
+    addCheckpoint(-128, getPlatY(-128));
+
+    addSweeper(0, -142, getPlatY(-142), 'low-bar', 1.35);
+    addBoostPad(2.5, -162, getPlatY(-162));
+    addLaneBlocker('l2-blocker-3', -172, getPlatY(-172), [1, 2]); // Izquierda libre
+
+    addCheckpoint(-188, getPlatY(-188));
+    addDuckGate('l2-duck-2', -202, getPlatY(-202));
+    addLaneBlocker('l2-blocker-4', -226, getPlatY(-226), [0, 2]); // Centro libre
+
+    coinPositions.push(
+      [0, 1.1, -8],
+      [0, 1.9, -26],
+      [-2.5, 1.35, -52],
+      [2.5, 1.35, -52],
+      [0, 1.35, -80],
+      [0, 3.2, -102],
+      [2.5, 1.6, -112],
+      [-2.5, 1.6, -142],
+      [-2.5, 1.9, -172],
+      [0, 1.9, -202],
+      [0, 1.9, -226],
+      [0, 1.9, -238],
+    );
+  } else {
+    // NIVEL 3 (EXPERTO): Circuito largo y rápido con obstáculos variados cada ~22-24m
+    finishPlatformTopY = 1.2;
+    const segs = [
+      { z: -15, w: 8.6, d: 36, y: 0 },
+      { z: -48, w: 8.4, d: 26, y: 0.35 },
+      { z: -76, w: 8.4, d: 26, y: 0.35 },
+      { z: -105, w: 8.4, d: 28, y: 0.7 },
+      { z: -136, w: 8.4, d: 30, y: 0.7 },
+      { z: -168, w: 8.4, d: 30, y: 1.0 },
+      { z: -200, w: 8.4, d: 30, y: 1.0 },
+      { z: -232, w: 8.4, d: 30, y: 1.2 },
+      { z: -262, w: 8.4, d: 26, y: 1.2 },
+      { z: -286, w: 10.5, d: 22, y: 1.2 },
+    ];
+    for (const s of segs) addPlatformBlock(0, s.z, s.w, s.d, s.y);
+
+    addBoostPad(0, -10, getPlatY(-10));
+    addJumpHurdle('l3-hurdle-1', -24, getPlatY(-24));
+    addLaneBlocker('l3-blocker-1', -48, getPlatY(-48), [1]);
+    addCheckpoint(-60, getPlatY(-60));
+    addDuckGate('l3-duck-1', -74, getPlatY(-74));
+    addSweeper(0, -98, getPlatY(-98), 'low-bar', 1.65);
+    addLaneBlocker('l3-blocker-2', -116, getPlatY(-116), [0, 1]);
+    addCheckpoint(-128, getPlatY(-128));
+    addDuckGate('l3-duck-2', -144, getPlatY(-144));
+    addSpringPad(0, -158, getPlatY(-158));
+    addLaneBlocker('l3-blocker-3', -172, getPlatY(-172), [1, 2]);
+    addSweeper(0, -196, getPlatY(-196), 'high-bar', -1.75);
+    addCheckpoint(-208, getPlatY(-208));
+    addBoostPad(0, -218, getPlatY(-218));
+    addLaneBlocker('l3-blocker-4', -232, getPlatY(-232), [0, 2]);
+    addJumpHurdle('l3-hurdle-2', -256, getPlatY(-256));
+    addSweeper(0, -270, getPlatY(-270), 'low-bar', 1.9);
+
+    coinPositions.push(
+      [0, 1.1, -7],
+      [0, 1.9, -24],
+      [-2.5, 1.45, -48],
+      [2.5, 1.45, -48],
+      [0, 1.45, -74],
+      [2.5, 1.8, -116],
+      [0, 1.8, -144],
+      [0, 3.6, -162],
+      [-2.5, 2.1, -172],
+      [0, 2.1, -232],
+      [0, 2.8, -256],
+      [0, 2.3, -278],
+    );
+  }
+
+  // Collectible Spinning Golden Star Coins
   const coinRimGeo = trackGeo(new THREE.CylinderGeometry(0.55, 0.55, 0.16, 20));
   coinRimGeo.rotateX(Math.PI / 2);
   const starShape = createStarShape(0.32, 0.14);
@@ -465,34 +589,6 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     }),
   );
   coinStarGeo.center();
-
-  const coinPositions: Array<[number, number, number]> = [
-    [0, 1.1, -8],
-    [-2.5, 1.1, -18],
-    [2.5, 1.1, -18],
-    [0, 1.1, -30],
-    [0, 3.0, -39], // High after spring
-    [-2.5, 1.45, -44],
-    [2.5, 1.45, -44],
-    [0, 1.1, -53],
-    [-2.5, 1.45, -66],
-    [2.5, 3.2, -75], // High after spring
-    [2.5, 1.8, -81],
-    [-2.5, 1.8, -88],
-    [0, 1.4, -94],
-    [-2.5, 1.8, -109],
-    [-2.5, 3.4, -118], // High after spring
-    [0, 2.2, -126],
-    [0, 2.1, -147],
-    [0, 2.1, -155],
-    [0, 3.8, -166], // High after spring
-    [-2.5, 2.3, -176],
-    [2.5, 2.3, -187],
-    [0, 2.7, -202],
-    [-2.5, 2.3, -212],
-    [2.5, 2.3, -212],
-    [0, 2.3, -219],
-  ];
 
   for (const [x, y, z] of coinPositions) {
     const coin = new THREE.Group();
@@ -513,10 +609,9 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     });
   }
 
-  // Finish Line Archway at z = -225
-  const finishZ = -225;
+  // Finish Line Archway
   const finishGroup = new THREE.Group();
-  finishGroup.position.set(0, 1.2, finishZ);
+  finishGroup.position.set(0, finishPlatformTopY, finishZ);
 
   const poleGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 5.2, 14));
   for (const side of [-4.4, 4.4]) {
@@ -547,7 +642,7 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
   finishGroup.add(finishStar);
   group.add(finishGroup);
 
-  // Distant Floating Sky Island + Fairytale Castle (left & right backdrop)
+  // Distant Floating Sky Islands + Castle
   const makeDistantIsland = (ix: number, iy: number, iz: number, withCastle: boolean) => {
     const isl = new THREE.Group();
     isl.position.set(ix, iy, iz);
@@ -563,7 +658,6 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     top.position.y = 0.2;
     isl.add(top);
 
-    // Cute Trees
     const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.35, 0.45, 2.4, 8));
     const leafGeo = trackGeo(new THREE.SphereGeometry(1.5, 10, 8));
     for (const [tx, tz] of [
@@ -604,18 +698,18 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
   };
 
   makeDistantIsland(-26, 7, -95, true);
-  makeDistantIsland(28, 9, -155, false);
-  makeDistantIsland(-24, 10, -210, false);
+  makeDistantIsland(28, 9, -165, false);
+  makeDistantIsland(-24, 10, -235, false);
 
   // Fluffy 3D Clouds surrounding the sky course
   const cloudPuffGeo = trackGeo(new THREE.SphereGeometry(2.8, 12, 10));
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < 24; i++) {
     const cg = new THREE.Group();
     const side = i % 2 === 0 ? -1 : 1;
     cg.position.set(
       side * (12 + (i % 4) * 5.5),
       -5 + (i % 5) * 3.5,
-      -10 - i * 11,
+      -10 - i * 12,
     );
     for (const [px, py, s] of [
       [0, 0, 1],
@@ -632,6 +726,8 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
   }
 
   return {
+    level,
+    levelConfig,
     group,
     platforms,
     boostPads,

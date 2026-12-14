@@ -8,6 +8,7 @@ const SESSION_ROOM_KEY = 'saltaplay_tv_room_v1';
 const SESSION_PLAYERS_KEY = 'saltaplay_players_v1';
 const SESSION_MUTED_KEY = 'saltaplay_muted_v1';
 const SESSION_CUP_KEY = 'saltaplay_cup_session_v1';
+const SESSION_CAMERA_PREVIEW_KEY = 'saltaplay_camera_preview_v1';
 
 /**
  * Register a synchronous GPU/WebGL/Audio/Timer resource disposer so navigating
@@ -166,3 +167,20 @@ export function loadStoredCupSession<T>(): T | null {
     return null;
   }
 }
+
+export function saveStoredCameraPreview(enabled: boolean): void {
+  try {
+    sessionStorage.setItem(SESSION_CAMERA_PREVIEW_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore
+  }
+}
+
+export function getStoredCameraPreview(): boolean {
+  try {
+    return sessionStorage.getItem(SESSION_CAMERA_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+

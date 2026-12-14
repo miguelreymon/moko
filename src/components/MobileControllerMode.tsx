@@ -166,14 +166,15 @@ export function MobileControllerMode({
 
   useEffect(() => {
     const isAr = tvGameState?.game === 'ar-blocks';
+    const tvWantsPreview = Boolean(tvGameState?.previewEnabled);
     const isActivelyPlaying = tvGameState?.status === 'PLAYING';
-    const enabled = isAr || !isActivelyPlaying || !calibratedNow;
+    const enabled = isAr || tvWantsPreview || !isActivelyPlaying || !calibratedNow;
     latestPreviewCfgRef.current = { hq: isAr, enabled };
     const ctrl = poseCtrlRef.current;
     if (!ctrl) return;
     ctrl.setHighQualityPreview(isAr);
     ctrl.setPreviewEnabled(enabled);
-  }, [tvGameState?.game, tvGameState?.status, calibratedNow]);
+  }, [tvGameState?.game, tvGameState?.status, tvGameState?.previewEnabled, calibratedNow]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();

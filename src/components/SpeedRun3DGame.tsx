@@ -5,7 +5,13 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../three/speedRun/characters3d';
-import { buildSkyCourseWorld, LANE_X, type SkyCourseWorld } from '../three/speedRun/course3d';
+import {
+  buildSkyCourseWorld,
+  LANE_X,
+  SPEED_RUN_LEVELS,
+  type SkyCourseWorld,
+  type SpeedRunLevel,
+} from '../three/speedRun/course3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
@@ -127,7 +133,7 @@ function computeUpcomingCue(world: SkyCourseWorld, racer: RacerRuntime): ActionC
   // 1. Track Hazards (jump hurdles, duck gates, harmful lane blockers)
   for (const h of world.trackHazards) {
     const dist = racer.z - h.z;
-    if (dist <= 0.4 || dist > 20.0) continue;
+    if (dist <= 0.4 || dist > 22.0) continue;
 
     if (h.kind === 'jump-hurdle') {
       if (racer.grounded && dist < bestDist) {
@@ -312,6 +318,7 @@ export function SpeedRun3DGame({
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [phase, setPhase] = useState<RacePhase>('READY');
+  const [level, setLevel] = useState<SpeedRunLevel>(1);
   const [countdownNum, setCountdownNum] = useState<number>(3);
   const [hudCoinsP1, setHudCoinsP1] = useState(0);
   const [hudCoinsP2, setHudCoinsP2] = useState(0);
@@ -327,6 +334,8 @@ export function SpeedRun3DGame({
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const phaseRef = useRef<RacePhase>('READY');
+  const levelRef = useRef<SpeedRunLevel>(1);
+  const rebuildCourseRef = useRef<((nextLevel: SpeedRunLevel) => void) | null>(null);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const externalPausedRef = useRef<boolean>(externalPaused);
   const telemetryP1Ref = useRef<TelemetryPacket | null>(
@@ -339,6 +348,7 @@ export function SpeedRun3DGame({
 
   playerCountRef.current = playerCount;
   externalPausedRef.current = externalPaused;
+  levelRef.current = level;
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
@@ -410,7 +420,16 @@ export function SpeedRun3DGame({
     });
   }, []);
 
-  const resetRaceState = useCallback((targetPhase: RacePhase) => {
+  const resetRaceState = useCallback((targetPhase: RacePhase, targetLevel?: SpeedRunLevel) => {
+    const resolvedLevel = targetLevel ?? levelRef.current;
+    if (targetLevel && targetLevel !== levelRef.current) {
+      levelRef.current = targetLevel;
+      setLevel(targetLevel);
+      rebuildCourseRef.current?.(targetLevel);
+    } else if (worldRef.current && worldRef.current.level !== resolvedLevel) {
+      rebuildCourseRef.current?.(resolvedLevel);
+    }
+
     const count = playerCountRef.current;
     racersRef.current = [
       createInitialRacer(1, count),
@@ -453,10 +472,25 @@ export function SpeedRun3DGame({
     setUnlockedBadge(null);
   }, []);
 
-  const startRace = useCallback(() => {
-    resetRaceState('COUNTDOWN');
-    soundFx.playCountdownTick();
-  }, [resetRaceState]);
+  const handleSelectLevel = useCallback(
+    (nextLevel: SpeedRunLevel) => {
+      levelRef.current = nextLevel;
+      setLevel(nextLevel);
+      rebuildCourseRef.current?.(nextLevel);
+      if (phaseRef.current === 'READY') {
+        resetRaceState('READY', nextLevel);
+      }
+    },
+    [resetRaceState],
+  );
+
+  const startRace = useCallback(
+    (overrideLevel?: SpeedRunLevel) => {
+      resetRaceState('COUNTDOWN', overrideLevel);
+      soundFx.playCountdownTick();
+    },
+    [resetRaceState],
+  );
 
   useEffect(() => {
     if (phaseRef.current === 'READY') {
@@ -615,9 +649,17 @@ export function SpeedRun3DGame({
 
     // World & Brand Mascot Characters
     const mats = createSpeedRunMaterials();
-    const world = buildSkyCourseWorld(mats);
+    let world = buildSkyCourseWorld(mats, levelRef.current);
     worldRef.current = world;
     scene.add(world.group);
+
+    rebuildCourseRef.current = (nextLevel: SpeedRunLevel) => {
+      scene.remove(world.group);
+      world.dispose();
+      world = buildSkyCourseWorld(mats, nextLevel);
+      worldRef.current = world;
+      scene.add(world.group);
+    };
 
     const blueRig: Character3DRig = createBlueSpiky3D(mats);
     const redRig: Character3DRig = createRedCloud3D(mats);
@@ -808,9 +850,9 @@ export function SpeedRun3DGame({
       racer.x = THREE.MathUtils.damp(racer.x, targetX, 11, dt);
 
       if (phaseRef.current === 'PLAYING' && !racer.finished) {
-        let forwardSpeed = 8.4;
-        if (racer.boostTimer > 0) forwardSpeed = 14.2;
-        if (racer.bonkTimer > 0) forwardSpeed = -3.2;
+        let forwardSpeed = world.levelConfig.baseSpeed;
+        if (racer.boostTimer > 0) forwardSpeed = world.levelConfig.boostSpeed;
+        if (racer.bonkTimer > 0) forwardSpeed = -2.6;
 
         racer.z -= forwardSpeed * dt;
         racer.runCycle += dt * (racer.boostTimer > 0 ? 18 : 12);
@@ -1255,6 +1297,7 @@ export function SpeedRun3DGame({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
+      rebuildCourseRef.current = null;
       blueRig.dispose();
       redRig.dispose();
       world.dispose();
@@ -1323,8 +1366,11 @@ export function SpeedRun3DGame({
           )}
         </div>
 
-        {/* Top-Center: Stopwatch */}
+        {/* Top-Center: Level + Stopwatch */}
         <div className="flex items-center gap-2.5 bg-[#003399] border-4 border-white rounded-full px-4 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
+          <span className="font-display text-xs sm:text-sm font-black uppercase tracking-wider text-amber-300">
+            N{level}
+          </span>
           <svg viewBox="0 0 36 36" className="w-7 h-7 shrink-0" aria-hidden="true">
             <rect x="14" y="1" width="8" height="4" rx="1.5" fill="#FACC15" />
             <circle cx="18" cy="20" r="13" fill="#FFFFFF" stroke="#60A5FA" strokeWidth="2.5" />
@@ -1461,17 +1507,37 @@ export function SpeedRun3DGame({
       {/* Start Overlay (Opaque solid card, zero backdrop-blur) */}
       {phase === 'READY' && (
         <div className="absolute inset-0 z-20 bg-slate-950/65 flex items-center justify-center p-4">
-          <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-5 sm:p-7 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.35)]">
+          <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-5 sm:p-7 max-w-lg w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.35)]">
             <div className="inline-block px-3 py-1 rounded-xl bg-[#0055FF] text-white text-xs font-extrabold tracking-wide">
-              VISTA FRONTAL · CARRERA DE OBSTÁCULOS
+              VISTA FRONTAL · 3 NIVELES
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
               ¡Speed Run 3D entre Nubes!
             </h2>
             <p className="text-xs sm:text-sm text-slate-700 font-medium leading-relaxed">
-              Sigue los iconos gigantes en pantalla: salta las vallas, agáchate en los arcos
-              morados y esquiva los muros rojos moviéndote de carril.
+              {SPEED_RUN_LEVELS[level].subtitle}
             </p>
+
+            {/* Level selector (3 levels) */}
+            <div className="grid grid-cols-3 gap-2 p-1.5 bg-sky-100 border-2 border-sky-300 rounded-2xl">
+              {([1, 2, 3] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => handleSelectLevel(lvl)}
+                  className={`py-2 px-1.5 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                    level === lvl
+                      ? 'bg-[#0055FF] text-white shadow'
+                      : 'text-slate-700 hover:bg-white/80'
+                  }`}
+                >
+                  <div>Nivel {lvl}</div>
+                  <div className="text-[10px] opacity-85 font-bold">
+                    {lvl === 1 ? 'Fácil' : lvl === 2 ? 'Medio' : 'Experto'}
+                  </div>
+                </button>
+              ))}
+            </div>
 
             {/* 1 or 2 Players Switch */}
             <div className="grid grid-cols-2 gap-2 p-1.5 bg-amber-100/90 border-2 border-amber-300 rounded-2xl">
@@ -1501,10 +1567,10 @@ export function SpeedRun3DGame({
 
             <button
               type="button"
-              onClick={startRace}
+              onClick={() => startRace()}
               className="w-full h-14 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:translate-y-0.5 text-slate-950 font-display text-lg font-extrabold border-4 border-white shadow-[0_5px_0_#065f46] transition-all cursor-pointer"
             >
-              ¡EMPEZAR CARRERA 3D! 🏁
+              ¡EMPEZAR NIVEL {level}! 🏁
             </button>
           </div>
         </div>
@@ -1517,13 +1583,13 @@ export function SpeedRun3DGame({
             <div className="text-4xl">🏆</div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
               {playerCount === 1
-                ? '¡Meta alcanzada!'
+                ? `¡Nivel ${level} completado!`
                 : winnerId === 1
                   ? '¡Chispa Azul gana la carrera!'
                   : '¡Nube Roja gana la carrera!'}
             </h2>
             <p className="font-mono tabular-nums text-sm font-bold text-slate-600">
-              Tiempo total: {formatRaceTime(hudElapsedMs)}
+              Nivel {level} · Tiempo: {formatRaceTime(hudElapsedMs)}
             </p>
 
             {unlockedBadge && (
@@ -1556,13 +1622,24 @@ export function SpeedRun3DGame({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={startRace}
-              className="w-full h-14 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display text-lg font-extrabold border-4 border-white shadow-[0_5px_0_#92400e] transition-all cursor-pointer"
-            >
-              ¡CORRER OTRA VEZ! 🔄
-            </button>
+            <div className="flex flex-col gap-2.5">
+              {level < 3 && (
+                <button
+                  type="button"
+                  onClick={() => startRace((level + 1) as SpeedRunLevel)}
+                  className="w-full h-14 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display text-lg font-extrabold border-4 border-white shadow-[0_5px_0_#065f46] transition-all cursor-pointer"
+                >
+                  ¡SIGUIENTE: NIVEL {level + 1}! 🚀
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => startRace(level)}
+                className="w-full h-12 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display text-base font-extrabold border-4 border-white shadow-[0_5px_0_#92400e] transition-all cursor-pointer"
+              >
+                Repetir Nivel {level} 🔄
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  Camera,
   CheckCircle2,
   Maximize2,
   Minimize2,
@@ -78,9 +79,11 @@ interface MokoTvMenuProps {
   mobileJoinUrl: string;
   playerCount: 1 | 2;
   muted: boolean;
+  showCameraPreview?: boolean;
   isFullscreen: boolean;
   onPlayerCountChange: (count: 1 | 2) => void;
   onToggleMute: () => void;
+  onToggleCameraPreview?: () => void;
   onToggleFullscreen: () => void;
   onRecalibrateMobile: () => void;
   onLaunchGame: (gameId: GameId) => void;
@@ -420,9 +423,11 @@ export function MokoTvMenu({
   mobileJoinUrl,
   playerCount,
   muted,
+  showCameraPreview,
   isFullscreen,
   onPlayerCountChange,
   onToggleMute,
+  onToggleCameraPreview,
   onToggleFullscreen,
   onRecalibrateMobile,
   onLaunchGame,
@@ -1036,7 +1041,22 @@ export function MokoTvMenu({
             )}
 
             {/* Quick TV Options */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {onToggleCameraPreview && (
+                <button
+                  type="button"
+                  onClick={onToggleCameraPreview}
+                  className={`h-12 px-4 rounded-2xl border-2 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    showCameraPreview
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-900'
+                      : 'border-slate-200 hover:border-sky-400 bg-slate-50 text-slate-800'
+                  }`}
+                >
+                  <Camera className={`w-4 h-4 ${showCameraPreview ? 'text-emerald-600' : 'text-slate-500'}`} />
+                  {showCameraPreview ? 'Cámara + Esqueleto: Sí' : 'Cámara + Esqueleto: No'}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onPlayerCountChange(playerCount === 1 ? 2 : 1)}
