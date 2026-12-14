@@ -50,8 +50,8 @@ const EXTRA_GAMES: {
   },
   {
     id: 'pose-dojo-3d',
-    title: '🥋 ¡Imita las Poses! (Dojo 2D / 3D)',
-    subtitle: 'Elige entre el nuevo Dojo 2D con fondo ilustrado o la versión 3D WebGL.',
+    title: '🥋 ¡Imita las Poses! (Dojo)',
+    subtitle: 'Elige entre la versión ligera con tu imagen de fondo + personajes 3D o todo en 3D.',
     colorClass: 'bg-[#0055FF] text-white',
   },
   {
@@ -309,16 +309,16 @@ export function TorneosHubGame({
                 className="text-left rounded-3xl border-4 border-[#0055FF] bg-gradient-to-b from-sky-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
-                  2D FONDO WEBP · LIGERO
+                  FONDO WEBP + PERSONAJES 3D
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
-                  Dojo Poses 2D
+                  Dojo Fondo Imagen + 3D
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
-                  Tu fondo del dojo optimizado a 113 KB con cerezos y personajes 2D ultra fluidos.
+                  Tu imagen de fondo optimizada (113 KB) con los mismos personajes y holograma 3D.
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
-                  Probar Dojo 2D →
+                  Probar esta versión →
                 </div>
               </button>
 
@@ -331,13 +331,13 @@ export function TorneosHubGame({
                 className="text-left rounded-3xl border-4 border-indigo-600 bg-gradient-to-b from-indigo-100 to-slate-100 hover:brightness-105 p-5 shadow-[0_6px_0_#312E81] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-extrabold">
-                  3D WEBGL
+                  ESCENARIO 100% 3D
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
                   Dojo Poses 3D
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
-                  Escenario 3D completo construido con Three.js y luces volumétricas.
+                  Escenario completo modelado en Three.js (pagodas, árboles, suelo y personajes 3D).
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-indigo-700">
                   Jugar en 3D →

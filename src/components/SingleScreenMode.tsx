@@ -401,7 +401,7 @@ export function SingleScreenMode({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Dojo Poses 2D
+              Dojo Fondo + 3D
             </button>
             <button
               type="button"

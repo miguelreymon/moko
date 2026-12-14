@@ -30,7 +30,7 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
   'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo 3D)', unit: 'pts' },
-  'pose-dojo-2d': { title: '¡Imita las Poses! (Dojo 2D)', unit: 'pts' },
+  'pose-dojo-2d': { title: '¡Imita las Poses! (Fondo + 3D)', unit: 'pts' },
   'ar-blocks': { title: '¡No Toques los Bloques! (Cámara)', unit: 'rondas' },
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },

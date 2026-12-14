@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import {
-  PoseDojoScene2D,
-  type DojoPose2DName,
-} from '../games/poseDojo/dojoScene2d';
+  buildDojoForeground3D,
+  type DojoForeground3D,
+} from '../three/poseDojo/dojoForeground3d';
+import {
+  applyPoseToRig,
+  createDojoKarateMascots,
+  type DojoPoseName,
+} from '../three/poseDojo/karateMascots3d';
 import type { GameStateSnapshot, MotionAction, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import {
+  AdaptiveResolutionScaler,
+  computeCappedRenderSize,
+  getThreeRenderConfig,
+} from '../utils/tvPerformance';
 
 interface PoseDojo2DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -147,8 +159,7 @@ export function PoseDojo2DGame({
   externalPaused = false,
   fullscreenLayout = false,
 }: PoseDojo2DGameProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sceneRef = useRef<PoseDojoScene2D | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [phase, setPhase] = useState<DojoPhase>('READY');
   const [remainingSec, setRemainingSec] = useState(ROUND_DURATION_SEC);
@@ -158,6 +169,8 @@ export function PoseDojo2DGame({
   const [currentPoseIdx, setCurrentPoseIdx] = useState(0);
   const [cueBanner, setCueBanner] = useState<string | null>(null);
   const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   const phaseRef = useRef<DojoPhase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
@@ -185,8 +198,8 @@ export function PoseDojo2DGame({
   const advanceDelayRef = useRef<number | null>(null);
   const p1MatchedRef = useRef(false);
   const p2MatchedRef = useRef(false);
-  const p1RigPoseRef = useRef<{ pose: DojoPose2DName; timer: number }>({ pose: 'PUNCH', timer: 0 });
-  const p2RigPoseRef = useRef<{ pose: DojoPose2DName; timer: number }>({ pose: 'PUNCH', timer: 0 });
+  const p1RigPoseRef = useRef<{ pose: DojoPoseName; timer: number }>({ pose: 'PUNCH', timer: 0 });
+  const p2RigPoseRef = useRef<{ pose: DojoPoseName; timer: number }>({ pose: 'PUNCH', timer: 0 });
   const p1RingFlashRef = useRef(0);
   const p2RingFlashRef = useRef(0);
   const lastJumpSeq1Ref = useRef<number | null>(null);
@@ -226,7 +239,6 @@ export function PoseDojo2DGame({
 
         p1RigPoseRef.current = { pose: action, timer: 1.15 };
         p1RingFlashRef.current = 0.75;
-        sceneRef.current?.spawnBurst(playerCountRef.current === 2 ? 0.24 : 0.25, 0.72);
 
         if (combo1Ref.current >= 3) {
           soundFx.playBoostPad();
@@ -243,22 +255,87 @@ export function PoseDojo2DGame({
 
         p2RigPoseRef.current = { pose: action, timer: 1.15 };
         p2RingFlashRef.current = 0.75;
-        sceneRef.current?.spawnBurst(0.76, 0.72);
-        soundFx.playHit();
-        showCueBanner(`¡NUBE ROJA CLAVADO! +${pts} 🔥`);
+
+        if (!p1MatchedRef.current) {
+          soundFx.playHit();
+          showCueBanner(`¡NUBE ROJA PRIMERO! +${pts}`);
+        }
+      } else {
+        return;
       }
 
-      if (
-        (playerCountRef.current === 1 && p1MatchedRef.current) ||
-        (playerCountRef.current === 2 && p1MatchedRef.current && p2MatchedRef.current)
-      ) {
-        if (advanceDelayRef.current === null) {
-          advanceDelayRef.current = 0.75;
+      const bothDone =
+        playerCountRef.current === 1
+          ? p1MatchedRef.current
+          : p1MatchedRef.current && p2MatchedRef.current;
+
+      if (bothDone) {
+        if (advanceDelayRef.current === null || advanceDelayRef.current > 0.55) {
+          advanceDelayRef.current = 0.55;
         }
+      } else if (advanceDelayRef.current === null) {
+        advanceDelayRef.current = 1.25;
       }
     },
     [showCueBanner],
   );
+
+  // Subscribe to real-time MediaPipe pose telemetry
+  useEffect(() => {
+    return liveTelemetryBus.subscribeTelemetry((pkt) => {
+      if (phaseRef.current !== 'PLAYING') return;
+      const targetAction = DOJO_POSES[poseIdxRef.current]?.action;
+      if (!targetAction) return;
+
+      if (pkt.playerSlot === 2) {
+        telemetryP2Ref.current = pkt;
+        const jumpHit =
+          typeof pkt.jumpSeq === 'number' &&
+          lastJumpSeq2Ref.current !== null &&
+          pkt.jumpSeq > lastJumpSeq2Ref.current;
+        if (typeof pkt.jumpSeq === 'number') lastJumpSeq2Ref.current = pkt.jumpSeq;
+
+        if (
+          (targetAction === 'JUMP' && (jumpHit || pkt.activeActions.includes('JUMP'))) ||
+          pkt.activeActions.includes(targetAction) ||
+          pkt.primaryAction === targetAction
+        ) {
+          triggerMatchForPlayer(2, targetAction);
+        }
+      } else {
+        telemetryP1Ref.current = pkt;
+        const jumpHit1 =
+          typeof pkt.jumpSeq === 'number' &&
+          lastJumpSeq1Ref.current !== null &&
+          pkt.jumpSeq > lastJumpSeq1Ref.current;
+        if (typeof pkt.jumpSeq === 'number') lastJumpSeq1Ref.current = pkt.jumpSeq;
+
+        if (
+          (targetAction === 'JUMP' && (jumpHit1 || pkt.activeActions.includes('JUMP'))) ||
+          pkt.activeActions.includes(targetAction) ||
+          pkt.primaryAction === targetAction
+        ) {
+          triggerMatchForPlayer(1, targetAction);
+        }
+
+        if (pkt.p2 && playerCountRef.current === 2) {
+          const jumpHit2 =
+            typeof pkt.p2.jumpSeq === 'number' &&
+            lastJumpSeq2Ref.current !== null &&
+            pkt.p2.jumpSeq > lastJumpSeq2Ref.current;
+          if (typeof pkt.p2.jumpSeq === 'number') lastJumpSeq2Ref.current = pkt.p2.jumpSeq;
+
+          if (
+            (targetAction === 'JUMP' && (jumpHit2 || pkt.p2.activeActions.includes('JUMP'))) ||
+            pkt.p2.activeActions.includes(targetAction) ||
+            pkt.p2.primaryAction === targetAction
+          ) {
+            triggerMatchForPlayer(2, targetAction);
+          }
+        }
+      }
+    });
+  }, [triggerMatchForPlayer]);
 
   const startRound = useCallback(() => {
     score1Ref.current = 0;
@@ -270,142 +347,74 @@ export function PoseDojo2DGame({
     advanceDelayRef.current = null;
     p1MatchedRef.current = false;
     p2MatchedRef.current = false;
+    p1RigPoseRef.current = { pose: 'IDLE', timer: 0 };
+    p2RigPoseRef.current = { pose: 'IDLE', timer: 0 };
+    p1RingFlashRef.current = 0;
+    p2RingFlashRef.current = 0;
     recordedFinishRef.current = false;
 
+    phaseRef.current = 'PLAYING';
+    setPhase('PLAYING');
     setScoreP1(0);
     setScoreP2(0);
     setComboP1(0);
     setRemainingSec(ROUND_DURATION_SEC);
     setCurrentPoseIdx(0);
+    setCueBanner('¡IMITA LA POSE DEL HOLOGRAMA!');
     setUnlockedBadge(null);
-    setCueBanner(null);
 
-    phaseRef.current = 'PLAYING';
-    setPhase('PLAYING');
-    soundFx.playResumeSuccess();
+    soundFx.playBoostPad();
   }, []);
 
-  // Broadcast game state snapshots for TV/Mobile sync & Cup scoring
+  // Keyboard support for PC / TV remote testing
   useEffect(() => {
-    onGameStateRef.current?.({
-      game: 'pose-dojo-2d',
-      status: phase,
-      jumps: scoreP1,
-      jumpsP2: scoreP2,
-      remainingSec: Math.ceil(remainingSec),
-      durationSec: ROUND_DURATION_SEC,
-      playerCount,
-    });
-  }, [phase, playerCount, remainingSec, scoreP1, scoreP2]);
-
-  // Process telemetry packet helper
-  const processTelemetryPacket = useCallback(
-    (packet: TelemetryPacket | null) => {
-      if (!packet) return;
-      if (packet.playerSlot === 2) {
-        telemetryP2Ref.current = packet;
-      } else {
-        telemetryP1Ref.current = packet;
-      }
-
-      if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
-      const targetAction = DOJO_POSES[poseIdxRef.current]?.action;
-      if (!targetAction) return;
-
-      if (packet.playerSlot === 2) {
-        if (
-          packet.activeActions.includes(targetAction) ||
-          packet.primaryAction === targetAction ||
-          (targetAction === 'JUMP' &&
-            packet.jumpSeq != null &&
-            packet.jumpSeq !== lastJumpSeq2Ref.current)
-        ) {
-          triggerMatchForPlayer(2, targetAction);
-        }
-        if (packet.jumpSeq != null) lastJumpSeq2Ref.current = packet.jumpSeq;
-        return;
-      }
-
-      const p1JumpFired =
-        packet.jumpSeq != null &&
-        lastJumpSeq1Ref.current !== null &&
-        packet.jumpSeq !== lastJumpSeq1Ref.current;
-      if (packet.jumpSeq != null) lastJumpSeq1Ref.current = packet.jumpSeq;
-
-      if (
-        packet.activeActions.includes(targetAction) ||
-        packet.primaryAction === targetAction ||
-        (targetAction === 'JUMP' && p1JumpFired)
-      ) {
-        triggerMatchForPlayer(1, targetAction);
-      }
-
-      if (playerCountRef.current === 2 && packet.p2) {
-        const p2 = packet.p2;
-        const p2JumpFired =
-          p2.jumpSeq != null &&
-          lastJumpSeq2Ref.current !== null &&
-          p2.jumpSeq !== lastJumpSeq2Ref.current;
-        if (p2.jumpSeq != null) lastJumpSeq2Ref.current = p2.jumpSeq;
-
-        if (
-          p2.activeActions.includes(targetAction) ||
-          p2.primaryAction === targetAction ||
-          (targetAction === 'JUMP' && p2JumpFired)
-        ) {
-          triggerMatchForPlayer(2, targetAction);
-        }
-      }
-    },
-    [triggerMatchForPlayer],
-  );
-
-  useEffect(() => {
-    const unsub = liveTelemetryBus.subscribeTelemetry(processTelemetryPacket);
-    return () => {
-      unsub();
-    };
-  }, [processTelemetryPacket]);
-
-  useEffect(() => {
-    if (telemetryP1) processTelemetryPacket(telemetryP1);
-  }, [processTelemetryPacket, telemetryP1]);
-
-  useEffect(() => {
-    if (telemetryP2) processTelemetryPacket(telemetryP2);
-  }, [processTelemetryPacket, telemetryP2]);
-
-  // Keyboard fallback for desktop / remote testing
-  useEffect(() => {
-    const keyMap: Record<string, MotionAction> = {
-      KeyF: 'PUNCH',
-      KeyW: 'HANDS_UP',
-      ArrowUp: 'HANDS_UP',
-      KeyS: 'DUCK',
-      ArrowDown: 'DUCK',
-      KeyA: 'MOVE_LEFT',
-      ArrowLeft: 'MOVE_LEFT',
-      KeyD: 'MOVE_RIGHT',
-      ArrowRight: 'MOVE_RIGHT',
-      Space: 'JUMP',
-      KeyQ: 'FREEZE',
-      KeyE: 'RUN_IN_PLACE',
-    };
-
     const onKeyDown = (e: KeyboardEvent) => {
-      if (phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') {
-        if (e.code === 'Space' || e.code === 'Enter') {
+      if (phaseRef.current !== 'PLAYING') {
+        if ((e.code === 'Space' || e.code === 'Enter') && phaseRef.current === 'READY') {
           e.preventDefault();
           startRound();
         }
         return;
       }
-      const act = keyMap[e.code];
-      if (!act) return;
-      e.preventDefault();
-      if (phaseRef.current === 'PLAYING') {
-        p1RigPoseRef.current = { pose: act, timer: 0.75 };
-        triggerMatchForPlayer(1, act);
+
+      const key = e.key.toLowerCase();
+      const mapP1: Record<string, MotionAction> = {
+        f: 'PUNCH',
+        '1': 'PUNCH',
+        w: 'HANDS_UP',
+        arrowup: 'HANDS_UP',
+        '2': 'HANDS_UP',
+        s: 'DUCK',
+        arrowdown: 'DUCK',
+        '3': 'DUCK',
+        a: 'MOVE_LEFT',
+        arrowleft: 'MOVE_LEFT',
+        '4': 'MOVE_LEFT',
+        d: 'MOVE_RIGHT',
+        arrowright: 'MOVE_RIGHT',
+        '5': 'MOVE_RIGHT',
+        ' ': 'JUMP',
+        '6': 'JUMP',
+        q: 'FREEZE',
+        '7': 'FREEZE',
+        e: 'RUN_IN_PLACE',
+        '8': 'RUN_IN_PLACE',
+      };
+      const mapP2: Record<string, MotionAction> = {
+        j: 'PUNCH',
+        i: 'HANDS_UP',
+        k: 'DUCK',
+        u: 'MOVE_LEFT',
+        o: 'MOVE_RIGHT',
+        l: 'JUMP',
+      };
+
+      if (mapP1[key]) {
+        e.preventDefault();
+        triggerMatchForPlayer(1, mapP1[key]);
+      } else if (playerCountRef.current === 2 && mapP2[key]) {
+        e.preventDefault();
+        triggerMatchForPlayer(2, mapP2[key]);
       }
     };
 
@@ -413,24 +422,171 @@ export function PoseDojo2DGame({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [startRound, triggerMatchForPlayer]);
 
-  // Main 2D Canvas Animation + Game Loop (zero WebGL!)
+  // Report game state snapshots to TV Room & Torneos Cup Engine
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const scene = new PoseDojoScene2D(canvas);
-    sceneRef.current = scene;
+    onGameStateRef.current?.({
+      game: 'pose-dojo-2d',
+      status: phase,
+      jumps: scoreP1,
+      jumpsP2: playerCount === 2 ? scoreP2 : undefined,
+      remainingSec: Math.ceil(remainingSec),
+      durationSec: ROUND_DURATION_SEC,
+      playerCount,
+    });
+  }, [phase, scoreP1, scoreP2, remainingSec, playerCount]);
 
-    const onResize = () => scene.resize();
-    window.addEventListener('resize', onResize);
+  useEffect(() => {
+    return () => {
+      if (cueTimerRef.current) window.clearTimeout(cueTimerRef.current);
+    };
+  }, []);
 
+  // Transparent 3D Characters + Hologram over Static 113KB WebP Dojo Background!
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const cfg = getThreeRenderConfig();
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: cfg.antialias,
+        powerPreference: 'high-performance',
+        alpha: true,
+      });
+    } catch {
+      setWebglError('Tu navegador no permite WebGL 3D en este dispositivo.');
+      return;
+    }
+
+    const isSoftwareGl = cfg.isSoftwareGl;
+
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(cfg.pixelRatio);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    if (cfg.useACES) {
+      renderer.toneMappingExposure = 1.08;
+    }
+    renderer.shadowMap.enabled = false; // Lightweight contact shadows sit directly on the WebP deck
+
+    const scaler = new AdaptiveResolutionScaler(
+      renderer,
+      cfg.pixelRatio,
+      cfg.isSoftwareGl || cfg.isTv ? 0.6 : 0.75,
+    );
+
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    // Transparent scene so the 1920x1080 WebP dojo background shines behind the 3D characters!
+
+    let pmremGenerator: THREE.PMREMGenerator | null = null;
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    if (cfg.useEnvMap) {
+      pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envTarget.texture;
+    }
+
+    const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 80);
+    camera.position.set(0, 2.75, 8.6);
+    camera.lookAt(0, 1.55, -1.2);
+
+    // Sunny Dojo Lighting for the 3D characters
+    const hemiLight = new THREE.HemisphereLight(
+      0xbae6fd,
+      0xd97706,
+      cfg.useEnvMap ? 0.95 : 1.32,
+    );
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, cfg.useEnvMap ? 2.05 : 2.3);
+    sunLight.position.set(7.5, 13.5, 9.5);
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const holoLight = new THREE.PointLight(0x38bdf8, 2.4, 7.5, 1.6);
+    holoLight.position.set(0, 1.8, -1.3);
+    scene.add(holoLight);
+
+    // Lightweight 3D foreground props (rings, hologram portal, sakura petals) + full 3D karate mascots
+    const fg: DojoForeground3D = buildDojoForeground3D();
+    scene.add(fg.root);
+
+    const mascots = createDojoKarateMascots();
+    mascots.blueKarate.root.position.set(-2.95, 0, 1.55);
+    mascots.blueKarate.root.rotation.y = 0.24;
+    scene.add(mascots.blueKarate.root);
+
+    mascots.redKarate.root.position.set(2.95, 0, 1.55);
+    mascots.redKarate.root.rotation.y = -0.24;
+    scene.add(mascots.redKarate.root);
+
+    mascots.hologramFigure.root.position.set(0, 0.14, 0.08);
+    mascots.hologramFigure.root.scale.setScalar(1.06);
+    fg.hologramAnchor.add(mascots.hologramFigure.root);
+
+    let currentAspect = 16 / 9;
+    const resizeRenderer = () => {
+      const w = Math.max(240, container.clientWidth);
+      const h = Math.max(180, container.clientHeight);
+      const sized = computeCappedRenderSize(
+        w,
+        h,
+        cfg.maxInternalWidth,
+        cfg.maxInternalHeight,
+      );
+      renderer.setSize(sized.width, sized.height, false);
+      currentAspect = w / h;
+      camera.aspect = currentAspect;
+      camera.fov = currentAspect < 1 ? 64 : currentAspect < 1.35 ? 54 : 46;
+      camera.updateProjectionMatrix();
+    };
+    resizeRenderer();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(resizeRenderer);
+      resizeObserver.observe(container);
+    }
+    window.addEventListener('resize', resizeRenderer);
+
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setContextLost(true);
+    };
+    const onContextRestored = () => {
+      setContextLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    let disposed = false;
     let rafId = 0;
-    let lastMs = performance.now();
-    let lastSecUiPush = ROUND_DURATION_SEC;
+    let syncTimerId = 0;
+    let prevPerf = performance.now();
+    let lastSecUiPush = -1;
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) / 1000));
-      lastMs = now;
+    const tick = () => {
+      if (disposed) return;
 
+      const now = performance.now();
+      const frameMs = now - prevPerf;
+      scaler.recordFrame(frameMs);
+      const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
+      prevPerf = now;
+      const elapsedSec = now / 1000;
+
+      const isSolo = playerCountRef.current === 1;
+      mascots.redKarate.root.visible = !isSolo;
+      fg.p2RingGroup.visible = !isSolo;
+
+      // 1) Countdown & pose progression
       if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         remainingRef.current = Math.max(0, remainingRef.current - dt);
         const ceilSec = Math.ceil(remainingRef.current);
@@ -444,8 +600,6 @@ export function PoseDojo2DGame({
           setPhase('FINISHED');
           setRemainingSec(0);
           soundFx.playRoundFinish();
-          scene.spawnBurst(0.25, 0.65);
-          if (playerCountRef.current === 2) scene.spawnBurst(0.76, 0.65);
 
           if (!recordedFinishRef.current) {
             recordedFinishRef.current = true;
@@ -488,11 +642,14 @@ export function PoseDojo2DGame({
         }
       }
 
+      // 2) Pose 3D Characters & Center 3D Hologram
       const activeTargetAction = DOJO_POSES[poseIdxRef.current]?.action ?? 'PUNCH';
-      const holoPose: DojoPose2DName =
+      const holoPose: DojoPoseName =
         phaseRef.current === 'FINISHED' ? 'CELEBRATE' : activeTargetAction;
 
-      let p1Pose: DojoPose2DName = 'IDLE';
+      applyPoseToRig(mascots.hologramFigure, holoPose, elapsedSec, dt, false);
+
+      let p1Pose: DojoPoseName = 'IDLE';
       if (phaseRef.current === 'READY') {
         p1Pose = 'PUNCH';
       } else if (phaseRef.current === 'FINISHED') {
@@ -502,11 +659,14 @@ export function PoseDojo2DGame({
         p1Pose = p1RigPoseRef.current.pose;
       } else {
         const liveAct = telemetryP1Ref.current?.primaryAction;
-        if (liveAct && liveAct !== 'IDLE') p1Pose = liveAct;
+        if (liveAct && liveAct !== 'IDLE') {
+          p1Pose = liveAct;
+        }
       }
+      applyPoseToRig(mascots.blueKarate, p1Pose, elapsedSec, dt, false);
 
-      let p2Pose: DojoPose2DName = 'IDLE';
-      if (playerCountRef.current === 2) {
+      if (!isSolo) {
+        let p2Pose: DojoPoseName = 'IDLE';
         if (phaseRef.current === 'READY') {
           p2Pose = 'PUNCH';
         } else if (phaseRef.current === 'FINISHED') {
@@ -517,36 +677,120 @@ export function PoseDojo2DGame({
         } else {
           const liveAct2 =
             telemetryP2Ref.current?.primaryAction ?? telemetryP1Ref.current?.p2?.primaryAction;
-          if (liveAct2 && liveAct2 !== 'IDLE') p2Pose = liveAct2;
+          if (liveAct2 && liveAct2 !== 'IDLE') {
+            p2Pose = liveAct2;
+          }
+        }
+        applyPoseToRig(mascots.redKarate, p2Pose, elapsedSec, dt, true);
+      }
+
+      // 3) Floor Ring Match Flash & Pulse
+      if (p1RingFlashRef.current > 0) {
+        p1RingFlashRef.current = Math.max(0, p1RingFlashRef.current - dt);
+        fg.p1RingMat.color.setHex(0x22c55e);
+        fg.p1RingGroup.scale.setScalar(1 + Math.sin(p1RingFlashRef.current * Math.PI * 2) * 0.1);
+      } else {
+        fg.p1RingMat.color.setHex(0x2563eb);
+        fg.p1RingGroup.scale.setScalar(1);
+      }
+
+      if (p2RingFlashRef.current > 0) {
+        p2RingFlashRef.current = Math.max(0, p2RingFlashRef.current - dt);
+        fg.p2RingMat.color.setHex(0x22c55e);
+        fg.p2RingGroup.scale.setScalar(1 + Math.sin(p2RingFlashRef.current * Math.PI * 2) * 0.1);
+      } else {
+        fg.p2RingMat.color.setHex(0xf03a17);
+        fg.p2RingGroup.scale.setScalar(1);
+      }
+
+      // 4) Portal Glow & Sakura Petals
+      const pulse = 1 + Math.sin(elapsedSec * 3.5) * 0.025;
+      fg.hologramOuterRing.scale.setScalar(pulse);
+      holoLight.intensity = 2.2 + Math.sin(elapsedSec * 3.5) * 0.35;
+
+      for (const petal of fg.sakuraPetals) {
+        petal.mesh.position.y -= petal.fallRate * dt;
+        petal.mesh.position.x =
+          petal.baseX + Math.sin(elapsedSec * petal.speed + petal.phase) * 0.65;
+        petal.mesh.rotation.x = elapsedSec * 1.8 + petal.phase;
+        petal.mesh.rotation.z = elapsedSec * 1.4;
+        if (petal.mesh.position.y < 0.15) {
+          petal.mesh.position.y = 5.4;
         }
       }
 
-      p1RingFlashRef.current = Math.max(0, p1RingFlashRef.current - dt * 1.4);
-      p2RingFlashRef.current = Math.max(0, p2RingFlashRef.current - dt * 1.4);
+      renderer.render(scene, camera);
 
-      scene.render({
-        playerCount: playerCountRef.current,
-        holoPose,
-        p1Pose,
-        p2Pose,
-        p1RingFlash: p1RingFlashRef.current,
-        p2RingFlash: p2RingFlashRef.current,
-        nowMs: now,
-        dtSec: dt,
-      });
-
-      rafId = requestAnimationFrame(tick);
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
-    rafId = requestAnimationFrame(tick);
+    const glCtx = renderer.getContext();
+    const afterDraw = (cb: () => void) => {
+      if (disposed) return;
+      if (typeof WebGL2RenderingContext !== 'undefined' && glCtx instanceof WebGL2RenderingContext) {
+        const sync = glCtx.fenceSync(glCtx.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (sync) {
+          glCtx.flush();
+          const poll = () => {
+            if (disposed) {
+              glCtx.deleteSync(sync);
+              return;
+            }
+            const status = glCtx.clientWaitSync(sync, 0, 0);
+            if (status === glCtx.TIMEOUT_EXPIRED) {
+              syncTimerId = window.setTimeout(poll, 16);
+              return;
+            }
+            glCtx.deleteSync(sync);
+            cb();
+          };
+          syncTimerId = window.setTimeout(poll, 16);
+          return;
+        }
+      }
+      syncTimerId = window.setTimeout(cb, 80);
+    };
 
-    const unregister = registerMemoryCleanup(() => scene.dispose());
-    return () => {
+    if (isSoftwareGl) {
+      tick();
+    } else {
+      rafId = requestAnimationFrame(tick);
+    }
+
+    const disposeAll = () => {
+      if (disposed) return;
+      disposed = true;
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResize);
-      unregister();
-      scene.dispose();
-      sceneRef.current = null;
+      clearTimeout(syncTimerId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', resizeRenderer);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+
+      mascots.dispose();
+      fg.dispose();
+      envTarget?.dispose();
+      pmremGenerator?.dispose();
+      renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if already lost
+      }
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+
+    const unregisterMemory = registerMemoryCleanup(disposeAll);
+
+    return () => {
+      unregisterMemory();
+      disposeAll();
     };
   }, [pickNextPoseIdx]);
 
@@ -570,8 +814,8 @@ export function PoseDojo2DGame({
         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
       />
 
-      {/* Lightweight 2D Canvas Overlay for Hologram, Sakura Petals & Cartoon Mascots */}
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none block" />
+      {/* Transparent Three.js WebGL Overlay: 3D Karate Mascots + 3D Hologram + Rings */}
+      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top HUD Row */}
       <div
@@ -660,7 +904,7 @@ export function PoseDojo2DGame({
         </div>
       </div>
 
-      {/* Live Hit / Combo Banner */}
+      {/* Center Live Hit / Combo Pop Cue */}
       {cueBanner && phase === 'PLAYING' && (
         <div
           className={`pointer-events-none ${
@@ -676,7 +920,7 @@ export function PoseDojo2DGame({
         </div>
       )}
 
-      {/* Pose Instruction Pill (under title in TV mode so bottom floor stays spotless) */}
+      {/* Pose Instruction Pill */}
       <div
         className={`pointer-events-none ${
           fullscreenLayout ? 'top-[132px] sm:top-[148px]' : 'bottom-4'
@@ -727,14 +971,14 @@ export function PoseDojo2DGame({
         <div className="absolute inset-0 z-20 bg-slate-950/50 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-5 sm:p-7 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_#002A80]">
             <div className="inline-block px-3.5 py-1 rounded-full bg-[#FACC15] border-2 border-[#CA8A04] text-[#0F172A] font-cartoon text-xs font-bold tracking-wide">
-              🥋 DOJO MOKO 2D · FONDO ILUSTRADO
+              🥋 DOJO MOKO · FONDO IMAGEN + 3D
             </div>
             <h2 className="font-cartoon text-3xl sm:text-4xl font-bold text-[#0044CC] leading-tight">
               ¡Imita las Poses!
             </h2>
             <p className="text-xs sm:text-sm text-slate-700 font-semibold leading-relaxed">
-              Versión 2D ligera optimizada para Smart TV sobre el dojo de cerezos. Copia cada
-              postura de la figura azul antes de que acabe el tiempo.
+              Mismos personajes y holograma 3D sobre tu fondo ilustrado optimizado (113 KB) para
+              ir mucho más fluido en Smart TV.
             </p>
 
             <div className="grid grid-cols-2 gap-2 p-1.5 bg-sky-100 border-2 border-[#93C5FD] rounded-2xl">
@@ -769,7 +1013,7 @@ export function PoseDojo2DGame({
                 className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#4ADE80] to-[#16A34A] hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-xl font-bold border-4 border-white shadow-[0_5px_0_#14532D] transition-all cursor-pointer"
                 style={{ textShadow: '0 2px 0 #14532D' }}
               >
-                ¡ENTRAR AL DOJO 2D! 🥋
+                ¡ENTRAR AL DOJO! 🥋
               </button>
 
               {onSwitchTo3D && (
@@ -778,7 +1022,7 @@ export function PoseDojo2DGame({
                   onClick={onSwitchTo3D}
                   className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
                 >
-                  Cambiar a versión Dojo 3D WebGL →
+                  Cambiar a versión escenario 100% 3D →
                 </button>
               )}
             </div>
@@ -840,11 +1084,20 @@ export function PoseDojo2DGame({
                   onClick={onSwitchTo3D}
                   className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
                 >
-                  Comparar con Dojo 3D WebGL →
+                  Comparar con escenario 100% 3D →
                 </button>
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {(contextLost || webglError) && (
+        <div className="absolute inset-0 z-30 bg-slate-950/92 flex items-center justify-center p-6 text-center">
+          <p className="text-sm font-bold text-amber-300 max-w-md">
+            {webglError ||
+              'El contexto 3D WebGL se ha reiniciado. Recarga la vista si no vuelve automáticamente.'}
+          </p>
         </div>
       )}
     </div>
