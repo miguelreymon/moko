@@ -31,7 +31,13 @@ const ART_W = 1672;
 const ART_H = 941;
 
 type MenuItemKind = 'tile' | 'btn' | 'cloud';
-type ActiveModal = 'none' | 'settings' | 'records' | 'achievements' | 'fruit-picker';
+type ActiveModal =
+  | 'none'
+  | 'settings'
+  | 'records'
+  | 'achievements'
+  | 'fruit-picker'
+  | 'dance-picker';
 
 interface StageItem {
   key: string;
@@ -522,6 +528,10 @@ export function MokoTvMenu({
           setModal('fruit-picker');
           return;
         }
+        if (item.gameId === 'moko-dance') {
+          setModal('dance-picker');
+          return;
+        }
         const targetGame = item.gameId;
         if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
         launchTimerRef.current = window.setTimeout(() => {
@@ -834,9 +844,14 @@ export function MokoTvMenu({
                   progress.records['fruit-catcher']?.bestScore ?? 0,
                   progress.records['fruit-catcher-3d']?.bestScore ?? 0,
                 )
-              : item.gameId
-                ? (progress.records[item.gameId]?.bestScore ?? 0)
-                : 0;
+              : item.gameId === 'moko-dance'
+                ? Math.max(
+                    progress.records['moko-dance']?.bestScore ?? 0,
+                    progress.records['moko-disco']?.bestScore ?? 0,
+                  )
+                : item.gameId
+                  ? (progress.records[item.gameId]?.bestScore ?? 0)
+                  : 0;
 
           const bgWidthPct = (ART_W / item.w) * 100;
           const bgHeightPct = (ART_H / item.h) * 100;
@@ -1338,6 +1353,78 @@ export function MokoTvMenu({
                   Escenario 3D en el prado con frutas volumétricas al estilo Speed Run 3D.
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#DC2626]">
+                  Jugar en 3D →
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MOKO DANCE 3D / MOKO DISCO 2D PICKER MODAL */}
+      {modal === 'dance-picker' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#9333EA] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#581C87] space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  🕺 Elige versión de Baile
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
+                  Compara la versión clásica 3D con la nueva fiesta Disco 2D animada
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal('none')}
+                aria-label="Cerrar selector de baile"
+                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('moko-disco');
+                }}
+                className="text-left rounded-3xl border-4 border-[#EC4899] bg-gradient-to-b from-fuchsia-100 to-purple-100 hover:brightness-105 p-5 shadow-[0_6px_0_#831843] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EC4899] text-white text-[11px] font-extrabold">
+                  2D DIBUJO · NUEVO
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Moko Disco 2D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Estilo dibujo animado con bola disco, luces, bailarines y Moko imitando tu cuerpo.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#BE185D]">
+                  Probar Disco 2D →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('moko-dance');
+                }}
+                className="text-left rounded-3xl border-4 border-[#0044CC] bg-gradient-to-b from-sky-100 to-indigo-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
+                  3D WEBGL
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Moko Dance 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Versión 3D clásica en la pista de luces respondiendo 1:1 a tus movimientos.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
                   Jugar en 3D →
                 </div>
               </button>

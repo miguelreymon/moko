@@ -67,6 +67,9 @@ const JumpContestGame = lazy(() =>
 const MokoDanceGame = lazy(() =>
   import('./MokoDanceGame').then((m) => ({ default: m.MokoDanceGame })),
 );
+const MokoDiscoGame = lazy(() =>
+  import('./MokoDiscoGame').then((m) => ({ default: m.MokoDiscoGame })),
+);
 const MonkyJumpGame = lazy(() =>
   import('./MonkyJumpGame').then((m) => ({ default: m.MonkyJumpGame })),
 );
@@ -180,6 +183,7 @@ export function SingleScreenMode({
       activeGame === 'topo-loco' ||
       activeGame === 'dont-get-caught' ||
       activeGame === 'moko-dance' ||
+      activeGame === 'moko-disco' ||
       activeGame === 'monky-jump' ||
       activeGame === 'floor-is-lava-3d' ||
       activeGame === 'jump-contest' ||
@@ -459,7 +463,18 @@ export function SingleScreenMode({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Moko Dance
+              Moko Dance 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('moko-disco')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'moko-disco'
+                  ? 'bg-pink-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Moko Disco 2D
             </button>
             <button
               type="button"
@@ -728,6 +743,14 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'moko-disco' ? (
+                <MokoDiscoGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onSwitchTo3D={() => switchGameClean('moko-dance')}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'monky-jump' ? (

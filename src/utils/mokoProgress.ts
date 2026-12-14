@@ -36,7 +36,8 @@ export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> =
   'super-goalkeeper': { title: 'Súper Portero', unit: 'paradas' },
   'topo-loco': { title: '¡Topo Loco!', unit: 'topos' },
   'dont-get-caught': { title: 'Que no te pille', unit: 'pts' },
-  'moko-dance': { title: 'Moko Dance', unit: 'pts' },
+  'moko-dance': { title: 'Moko Dance 3D', unit: 'pts' },
+  'moko-disco': { title: 'Moko Disco 2D', unit: 'pts' },
   tournaments: { title: 'Torneos Moko', unit: 'copas' },
   'floor-is-lava-3d': { title: 'El Suelo es Lava 3D', unit: 'pts' },
   'monky-jump': { title: 'Monkyplay Monos', unit: 'saltos' },
@@ -96,7 +97,11 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     description: 'Logra 18 puntos o más en Moko Dance.',
     badgeColor: '#A855F7',
     targetText: '18 pts en Moko Dance',
-    isUnlocked: (s) => (s.records['moko-dance']?.bestScore ?? 0) >= 18,
+    isUnlocked: (s) =>
+      Math.max(
+        s.records['moko-dance']?.bestScore ?? 0,
+        s.records['moko-disco']?.bestScore ?? 0,
+      ) >= 18,
   },
   {
     id: 'tournament-champ',

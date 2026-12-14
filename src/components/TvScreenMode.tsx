@@ -85,6 +85,9 @@ const JumpContestGame = lazy(() =>
 const MokoDanceGame = lazy(() =>
   import('./MokoDanceGame').then((m) => ({ default: m.MokoDanceGame })),
 );
+const MokoDiscoGame = lazy(() =>
+  import('./MokoDiscoGame').then((m) => ({ default: m.MokoDiscoGame })),
+);
 const MonkyJumpGame = lazy(() =>
   import('./MonkyJumpGame').then((m) => ({ default: m.MonkyJumpGame })),
 );
@@ -785,6 +788,17 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                fullscreenLayout
+              />
+            ) : activeGame === 'moko-disco' ? (
+              <MokoDiscoGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                onSwitchTo3D={() => handleLaunchGame('moko-dance')}
                 externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />

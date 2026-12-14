@@ -85,6 +85,7 @@ export type GameId =
   | 'topo-loco'
   | 'dont-get-caught'
   | 'moko-dance'
+  | 'moko-disco'
   | 'tournaments'
   | 'monky-jump'
   | 'floor-is-lava-3d'
