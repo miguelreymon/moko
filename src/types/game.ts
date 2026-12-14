@@ -48,11 +48,14 @@ export interface Player2Telemetry {
   skeleton?: MiniSkeletonPoint[];
 }
 
+export type CalibrationStatus = 'SEARCHING' | 'NOT_VERTICAL' | 'HOLD_STILL' | 'READY';
+
 export interface TelemetryPacket {
   ts: number;
   playerSlot?: 1 | 2;
   calibrated: boolean;
   calibrationProgress: number; // 0..1
+  calibrationStatus?: CalibrationStatus;
   lane: LanePosition;
   activeActions: MotionAction[];
   primaryAction: MotionAction | 'IDLE';

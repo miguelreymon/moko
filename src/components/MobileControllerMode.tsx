@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Camera, RefreshCw, Smartphone, Wifi, WifiOff } from 'lucide-react';
+import { soundFx } from '../audio/soundEffects';
 import {
   startPoseTrackingSession,
   type PoseSessionController,
@@ -11,6 +12,7 @@ import {
   type TelemetryPacket,
 } from '../types/game';
 import { RoomWebSocketClient } from '../utils/wsClient';
+import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 
 interface MobileControllerModeProps {
   initialRoomCode?: string;
@@ -45,6 +47,7 @@ export function MobileControllerMode({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const poseCtrlRef = useRef<PoseSessionController | null>(null);
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
+  const wasCalibratedRef = useRef(false);
 
   // Connect WebSocket (or P2P WebRTC fallback) once a 4-digit room is confirmed
   useEffect(() => {
@@ -98,6 +101,12 @@ export function MobileControllerMode({
       },
       onTelemetry: (packet) => {
         if (cancelled) return;
+        if (packet.calibrated && !wasCalibratedRef.current) {
+          wasCalibratedRef.current = true;
+          soundFx.playResumeSuccess();
+        } else if (!packet.calibrated) {
+          wasCalibratedRef.current = false;
+        }
         setTelemetry(packet);
         wsClientRef.current?.sendTelemetry(packet);
       },
@@ -327,22 +336,16 @@ export function MobileControllerMode({
               </div>
             )}
 
-            {/* Calibration progress overlay */}
-            {cameraReady && telemetry && !telemetry.calibrated && (
-              <div className="absolute inset-x-4 top-4 bg-slate-950/90 backdrop-blur-md border border-amber-400/60 rounded-2xl p-4 text-center space-y-2">
-                <p className="text-sm font-bold text-amber-300">
-                  {camMode === 'dual'
-                    ? 'Poneos de pie 1 segundo (izq Azul · der Rojo)...'
-                    : 'Quédate de pie 1 segundo frente a la cámara...'}
-                </p>
-                <div className="h-2.5 w-full bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-amber-400 transition-[width] duration-100"
-                    style={{
-                      width: `${Math.round(telemetry.calibrationProgress * 100)}%`,
-                    }}
-                  />
-                </div>
+            {/* Kid-friendly Vertical Calibration progress overlay */}
+            {cameraReady && (!telemetry || !telemetry.calibrated) && (
+              <div className="absolute inset-x-3 top-3 z-10">
+                <CalibrationGateOverlay
+                  cameraReady={cameraReady}
+                  cameraError={cameraError}
+                  telemetry={telemetry}
+                  isDualMode={camMode === 'dual'}
+                  compact
+                />
               </div>
             )}
 

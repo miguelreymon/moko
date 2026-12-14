@@ -26,6 +26,7 @@ interface JumpContestGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange?: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  fullscreenLayout?: boolean;
 }
 
 type RoundStatus = 'READY' | 'PLAYING' | 'FINISHED';
@@ -75,6 +76,7 @@ export function JumpContestGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  fullscreenLayout = false,
 }: JumpContestGameProps) {
   const [status, setStatus] = useState<RoundStatus>('READY');
   const [durationSec, setDurationSec] = useState<number>(30);
@@ -456,7 +458,13 @@ export function JumpContestGame({
           : '¡Empate de saltos!';
 
   return (
-    <div className="relative w-full aspect-video min-h-[390px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-white/80 shadow-2xl select-none bg-[#0073FF]">
+    <div
+      className={
+        fullscreenLayout
+          ? 'relative w-full h-full overflow-hidden select-none bg-[#0073FF]'
+          : 'relative w-full aspect-video min-h-[390px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-white/80 shadow-2xl select-none bg-[#0073FF]'
+      }
+    >
       {/* Animated Layered Cartoon SVG World */}
       <svg
         viewBox="0 0 1200 675"

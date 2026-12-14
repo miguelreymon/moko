@@ -1,9 +1,16 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { MonitorPlay, Smartphone, Tv } from 'lucide-react';
-import { MobileControllerMode } from './components/MobileControllerMode';
-import { SingleScreenMode } from './components/SingleScreenMode';
-import { TvScreenMode } from './components/TvScreenMode';
 import type { GameId } from './types/game';
+
+const TvScreenMode = lazy(() =>
+  import('./components/TvScreenMode').then((m) => ({ default: m.TvScreenMode })),
+);
+const MobileControllerMode = lazy(() =>
+  import('./components/MobileControllerMode').then((m) => ({ default: m.MobileControllerMode })),
+);
+const SingleScreenMode = lazy(() =>
+  import('./components/SingleScreenMode').then((m) => ({ default: m.SingleScreenMode })),
+);
 
 type AppMode = 'home' | 'tv' | 'mobile' | 'single';
 
@@ -42,16 +49,44 @@ export default function App() {
     }
   };
 
+  const suspenseFallback = (
+    <div
+      style={{
+        minHeight: '100vh',
+        backgroundColor: '#090d16',
+        color: '#f8fafc',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontFamily: 'system-ui, sans-serif',
+      }}
+    >
+      Cargando modo de juego...
+    </div>
+  );
+
   if (mode === 'tv') {
-    return <TvScreenMode initialGame={selectedGame} onBack={goHome} />;
+    return (
+      <Suspense fallback={suspenseFallback}>
+        <TvScreenMode initialGame={selectedGame} onBack={goHome} />
+      </Suspense>
+    );
   }
 
   if (mode === 'mobile') {
-    return <MobileControllerMode initialRoomCode={initialRoom} onBack={goHome} />;
+    return (
+      <Suspense fallback={suspenseFallback}>
+        <MobileControllerMode initialRoomCode={initialRoom} onBack={goHome} />
+      </Suspense>
+    );
   }
 
   if (mode === 'single') {
-    return <SingleScreenMode initialGame={selectedGame} onBack={goHome} />;
+    return (
+      <Suspense fallback={suspenseFallback}>
+        <SingleScreenMode initialGame={selectedGame} onBack={goHome} />
+      </Suspense>
+    );
   }
 
   return (
@@ -229,14 +264,14 @@ export default function App() {
               </div>
               <div>
                 <div className="text-xs font-semibold text-sky-300">
-                  Opción 3 · Pruebas rápidas
+                  Opción 3 · Móvil o PC directo
                 </div>
                 <h2 className="font-display text-2xl font-bold text-white mt-1">
-                  Modo 1 Pantalla
+                  Jugar en 1 Pantalla
                 </h2>
                 <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                  Todo en una sola ventana: el concurso de saltos (1 o 2 jugadores) junto a tu
-                  webcam para jugar al instante.
+                  Juego a pantalla completa con calibración vertical sencilla y tu cámara en un
+                  recuadro pequeño en la esquina.
                 </p>
               </div>
             </div>

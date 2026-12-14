@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
@@ -31,9 +31,12 @@ import { JumpContestGame } from './JumpContestGame';
 import { MiniSkeletonView } from './MiniSkeletonView';
 import { PauseChallengeOverlay } from './PauseChallengeOverlay';
 import { QuickCueEditor } from './QuickCueEditor';
-import { SpeedRun3DGame } from './SpeedRun3DGame';
 import { VideoLoaderBar } from './VideoLoaderBar';
 import { YouTubePlayerBox } from './YouTubePlayerBox';
+
+const SpeedRun3DGame = lazy(() =>
+  import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
+);
 
 interface TvScreenModeProps {
   initialGame?: GameId;
@@ -413,13 +416,21 @@ export function TvScreenMode({ initialGame = 'jump-contest', onBack }: TvScreenM
           }`}
         >
           {activeGame === 'speed-run-3d' ? (
-            <SpeedRun3DGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-              onGameStateChange={handleGameStateChange}
-            />
+            <Suspense
+              fallback={
+                <div className="w-full min-h-[380px] aspect-video max-h-[78vh] rounded-3xl bg-slate-900 border border-slate-800 flex items-center justify-center text-sm font-bold text-slate-300">
+                  Cargando mundo 3D...
+                </div>
+              }
+            >
+              <SpeedRun3DGame
+                telemetryP1={telemetryP1}
+                telemetryP2={telemetryP2}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+              />
+            </Suspense>
           ) : activeGame === 'jump-contest' ? (
             <JumpContestGame
               telemetryP1={telemetryP1}

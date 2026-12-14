@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
+  Eye,
+  EyeOff,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -24,13 +28,17 @@ import {
   type VideoCue,
 } from '../types/game';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
+import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { CartoonJumpGame } from './CartoonJumpGame';
 import { JumpContestGame } from './JumpContestGame';
 import { PauseChallengeOverlay } from './PauseChallengeOverlay';
 import { QuickCueEditor } from './QuickCueEditor';
-import { SpeedRun3DGame } from './SpeedRun3DGame';
 import { VideoLoaderBar } from './VideoLoaderBar';
 import { YouTubePlayerBox } from './YouTubePlayerBox';
+
+const SpeedRun3DGame = lazy(() =>
+  import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
+);
 
 interface SingleScreenModeProps {
   initialGame?: GameId;
@@ -38,11 +46,18 @@ interface SingleScreenModeProps {
 }
 
 export function SingleScreenMode({
-  initialGame = 'jump-contest',
+  initialGame = 'speed-run-3d',
   onBack,
 }: SingleScreenModeProps) {
   const [activeGame, setActiveGame] = useState<GameId>(initialGame);
-  const [playerCount, setPlayerCount] = useState<1 | 2>(2);
+  const [playerCount, setPlayerCount] = useState<1 | 2>(1);
+
+  // Mobile phones automatically start in edge-to-edge fullscreen gameplay with mini camera PiP
+  const [isFullscreenPlay, setIsFullscreenPlay] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 900 : false,
+  );
+  const [showMiniCam, setShowMiniCam] = useState(true);
+  const [calibrationSkipped, setCalibrationSkipped] = useState(false);
 
   const initialPreset = PRESET_VIDEOS[0];
   const [videoId, setVideoId] = useState(initialPreset.videoId);
@@ -62,10 +77,12 @@ export function SingleScreenMode({
   const [fps, setFps] = useState(0);
   const [telemetry, setTelemetry] = useState<TelemetryPacket | null>(null);
 
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const poseCtrlRef = useRef<PoseSessionController | null>(null);
+  const wasCalibratedRef = useRef(false);
 
   const sync = useCueSyncEngine({
     playerRef,
@@ -84,6 +101,7 @@ export function SingleScreenMode({
     let cancelled = false;
     setCameraReady(false);
     setCameraError(null);
+    wasCalibratedRef.current = false;
 
     startPoseTrackingSession({
       videoEl: videoRef.current,
@@ -99,7 +117,14 @@ export function SingleScreenMode({
         if (!cancelled) setCameraError(msg);
       },
       onTelemetry: (packet) => {
-        if (!cancelled) setTelemetry(packet);
+        if (cancelled) return;
+        if (packet.calibrated && !wasCalibratedRef.current) {
+          wasCalibratedRef.current = true;
+          soundFx.playResumeSuccess();
+        } else if (!packet.calibrated) {
+          wasCalibratedRef.current = false;
+        }
+        setTelemetry(packet);
       },
     }).then((ctrl) => {
       if (cancelled) {
@@ -115,6 +140,26 @@ export function SingleScreenMode({
       poseCtrlRef.current = null;
     };
   }, [maxPoses]);
+
+  const toggleFullscreenPlay = async () => {
+    const next = !isFullscreenPlay;
+    setIsFullscreenPlay(next);
+    try {
+      if (next && stageContainerRef.current?.requestFullscreen) {
+        await stageContainerRef.current.requestFullscreen();
+      } else if (!next && document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // iOS Safari & restricted webviews use CSS fixed inset-0 fullscreen seamlessly
+    }
+  };
+
+  const handleRecalibrate = () => {
+    wasCalibratedRef.current = false;
+    setCalibrationSkipped(false);
+    poseCtrlRef.current?.recalibrate();
+  };
 
   const toggleMute = () => {
     const next = !muted;
@@ -170,134 +215,213 @@ export function SingleScreenMode({
       ? ACTION_META[telemetry.primaryAction]
       : null;
 
+  const showCalibrationGate = !calibrationSkipped && !telemetry?.calibrated;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-50 flex flex-col">
-      <header className="border-b border-slate-800/80 bg-slate-950/90 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Inicio
-          </button>
-          <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
-            Modo 1 Pantalla
-          </span>
-        </div>
-
-        {/* Game Switcher */}
-        <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveGame('speed-run-3d')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              activeGame === 'speed-run-3d'
-                ? 'bg-[#0055FF] text-white'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Speed Run 3D
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('jump-contest')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              activeGame === 'jump-contest'
-                ? 'bg-sky-400 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Concurso Saltos
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('cartoon-jump')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              activeGame === 'cartoon-jump'
-                ? 'bg-amber-400 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Charco Pepi
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('youtube-runner')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              activeGame === 'youtube-runner'
-                ? 'bg-emerald-400 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            YouTube Brain Break
-          </button>
-        </div>
-
-        {activeGame === 'youtube-runner' && (
-          <div className="flex items-center gap-5 text-xs sm:text-sm">
-            <div>
-              <span className="text-slate-400 mr-1.5">Puntos</span>
-              <span className="font-mono tabular-nums font-bold text-emerald-400 text-base">
-                {sync.score}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400 mr-1.5">Racha</span>
-              <span className="font-mono tabular-nums font-bold text-amber-300 text-base">
-                x{sync.streak}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400 mr-1.5">Retos</span>
-              <span className="font-mono tabular-nums font-semibold text-white">
-                {sync.completedCount}/{sync.totalCount}
-              </span>
-            </div>
+    <div
+      ref={stageContainerRef}
+      className={
+        isFullscreenPlay
+          ? 'fixed inset-0 z-40 bg-slate-950 text-slate-50 flex flex-col overflow-hidden'
+          : 'min-h-screen bg-slate-950 text-slate-50 flex flex-col'
+      }
+    >
+      {/* Compact Header when NOT in Fullscreen Play */}
+      {!isFullscreenPlay && (
+        <header className="border-b border-slate-800/80 bg-slate-950/90 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Inicio
+            </button>
+            <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
+              Modo 1 Pantalla
+            </span>
           </div>
-        )}
 
-        <div className="flex items-center gap-2">
+          {/* Game Switcher */}
+          <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveGame('speed-run-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'speed-run-3d'
+                  ? 'bg-[#0055FF] text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Speed Run 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveGame('jump-contest')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'jump-contest'
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Concurso Saltos
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveGame('cartoon-jump')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'cartoon-jump'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Charco Pepi
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveGame('youtube-runner')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'youtube-runner'
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              YouTube Brain Break
+            </button>
+          </div>
+
           {activeGame === 'youtube-runner' && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowEditor((v) => !v)}
-                className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  showEditor
-                    ? 'bg-slate-100 text-slate-950 border-white'
-                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-800'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Editor
-              </button>
-
-              <button
-                type="button"
-                onClick={() => sync.resetProgress()}
-                title="Reiniciar partida"
-                className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            </>
+            <div className="flex items-center gap-5 text-xs sm:text-sm">
+              <div>
+                <span className="text-slate-400 mr-1.5">Puntos</span>
+                <span className="font-mono tabular-nums font-bold text-emerald-400 text-base">
+                  {sync.score}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 mr-1.5">Racha</span>
+                <span className="font-mono tabular-nums font-bold text-amber-300 text-base">
+                  x{sync.streak}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 mr-1.5">Retos</span>
+                <span className="font-mono tabular-nums font-semibold text-white">
+                  {sync.completedCount}/{sync.totalCount}
+                </span>
+              </div>
+            </div>
           )}
 
+          <div className="flex items-center gap-2">
+            {activeGame === 'youtube-runner' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowEditor((v) => !v)}
+                  className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    showEditor
+                      ? 'bg-slate-100 text-slate-950 border-white'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-800'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Editor
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => sync.resetProgress()}
+                  title="Reiniciar partida"
+                  className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleFullscreenPlay}
+              className="h-10 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+              Pantalla completa
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? 'Activar sonido' : 'Silenciar'}
+              className="h-10 w-10 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Floating Compact Bar in Fullscreen Mobile Play */}
+      {isFullscreenPlay && (
+        <div className="fixed top-2 right-2 z-50 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              setActiveGame((prev) =>
+                prev === 'speed-run-3d'
+                  ? 'jump-contest'
+                  : prev === 'jump-contest'
+                    ? 'cartoon-jump'
+                    : 'speed-run-3d',
+              )
+            }
+            className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
+          >
+            Cambiar juego
+          </button>
+          <button
+            type="button"
+            onClick={handleRecalibrate}
+            title="Recalibrar postura vertical"
+            className="h-8 px-2.5 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Calibrar
+          </button>
           <button
             type="button"
             onClick={toggleMute}
-            aria-label={muted ? 'Activar sonido' : 'Silenciar'}
-            className="h-10 w-10 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Silenciar"
+            className="h-8 w-8 rounded-xl bg-slate-950/85 border border-white/30 text-white inline-flex items-center justify-center cursor-pointer"
           >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+              }
+              onBack();
+            }}
+            aria-label="Salir"
+            className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            Salir
           </button>
         </div>
-      </header>
+      )}
 
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-4 space-y-4">
-        {activeGame === 'youtube-runner' && (
+      <main
+        className={
+          isFullscreenPlay
+            ? 'relative flex-1 w-full h-full overflow-hidden'
+            : 'flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-4 space-y-4'
+        }
+      >
+        {!isFullscreenPlay && activeGame === 'youtube-runner' && (
           <VideoLoaderBar
             activeVideoId={videoId}
             activeTitle={videoTitle}
@@ -306,53 +430,103 @@ export function SingleScreenMode({
           />
         )}
 
-        {/* Side-by-Side Game + Webcam Stage */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1.65fr_1fr] gap-4 items-stretch">
-          {activeGame === 'speed-run-3d' ? (
-            <SpeedRun3DGame
-              telemetryP1={telemetry}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-            />
-          ) : activeGame === 'jump-contest' ? (
-            <JumpContestGame
-              telemetryP1={telemetry}
-              playerCount={playerCount}
-              onPlayerCountChange={setPlayerCount}
-            />
-          ) : activeGame === 'cartoon-jump' ? (
-            <CartoonJumpGame telemetry={telemetry} />
-          ) : (
-            <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl">
-              <YouTubePlayerBox
-                videoId={videoId}
-                playerRef={playerRef}
-                onPlayingChange={setIsPlaying}
+        {/* Main Game + Camera Container */}
+        <div
+          className={
+            isFullscreenPlay
+              ? 'relative w-full h-full'
+              : 'grid grid-cols-1 lg:grid-cols-[1.65fr_1fr] gap-4 items-stretch'
+          }
+        >
+          {/* Game Stage (fills 100% of screen in Fullscreen Play) */}
+          <div className={isFullscreenPlay ? 'w-full h-full' : 'w-full'}>
+            {activeGame === 'speed-run-3d' ? (
+              <Suspense
+                fallback={
+                  <div className="w-full h-full min-h-[380px] rounded-3xl bg-slate-900 flex items-center justify-center text-sm font-bold text-slate-300">
+                    Cargando mundo 3D...
+                  </div>
+                }
+              >
+                <SpeedRun3DGame
+                  telemetryP1={telemetry}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              </Suspense>
+            ) : activeGame === 'jump-contest' ? (
+              <JumpContestGame
+                telemetryP1={telemetry}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                fullscreenLayout={isFullscreenPlay}
               />
-              <PauseChallengeOverlay
-                upcomingCue={sync.upcomingCue}
-                waitingCue={sync.waitingCue}
-                feedbackBanner={sync.feedbackBanner}
-                onSkip={sync.skipWaitingCue}
+            ) : activeGame === 'cartoon-jump' ? (
+              <CartoonJumpGame
+                telemetry={telemetry}
+                fullscreenLayout={isFullscreenPlay}
               />
-            </div>
-          )}
+            ) : (
+              <div
+                className={
+                  isFullscreenPlay
+                    ? 'relative w-full h-full bg-black'
+                    : 'relative aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl'
+                }
+              >
+                <YouTubePlayerBox
+                  videoId={videoId}
+                  playerRef={playerRef}
+                  onPlayingChange={setIsPlaying}
+                />
+                <PauseChallengeOverlay
+                  upcomingCue={sync.upcomingCue}
+                  waitingCue={sync.waitingCue}
+                  feedbackBanner={sync.feedbackBanner}
+                  onSkip={sync.skipWaitingCue}
+                />
+              </div>
+            )}
+          </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col gap-3">
-            <div className="flex items-center justify-between text-xs px-1">
-              <span className="font-semibold text-slate-200">
-                {cameraReady
-                  ? maxPoses === 2
-                    ? '2 jugadores · Izq Azul / Der Rojo'
-                    : telemetry?.calibrated
-                      ? 'Cámara lista ✅'
-                      : `Calibrando ${Math.round((telemetry?.calibrationProgress ?? 0) * 100)}%`
-                  : 'Iniciando cámara...'}
-              </span>
-              <span className="font-mono tabular-nums text-slate-400">{fps} FPS</span>
-            </div>
+          {/* Camera Preview: Full-center Vertical Calibration Gate BEFORE start, then tiny non-intrusive PiP corner box! */}
+          <div
+            className={
+              isFullscreenPlay
+                ? showCalibrationGate
+                  ? 'fixed inset-0 z-50 bg-slate-950/92 flex flex-col items-center justify-center p-4 gap-3'
+                  : 'fixed bottom-3 right-3 z-50 flex flex-col items-end gap-1.5'
+                : 'bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col gap-3'
+            }
+          >
+            {!isFullscreenPlay && (
+              <div className="flex items-center justify-between text-xs px-1">
+                <span className="font-semibold text-slate-200">
+                  {cameraReady
+                    ? maxPoses === 2
+                      ? '2 jugadores · Izq Azul / Der Rojo'
+                      : telemetry?.calibrated
+                        ? 'Cámara calibrada ✅'
+                        : 'Calibrando postura vertical...'
+                    : 'Iniciando cámara...'}
+                </span>
+                <span className="font-mono tabular-nums text-slate-400">{fps} FPS</span>
+              </div>
+            )}
 
-            <div className="relative flex-1 min-h-[240px] bg-black rounded-xl overflow-hidden border border-slate-800">
+            {/* Video + Skeleton Box (either large calibration preview or tiny floating PiP corner box) */}
+            <div
+              className={
+                isFullscreenPlay
+                  ? showCalibrationGate
+                    ? 'relative w-full max-w-xs aspect-[3/4] sm:aspect-[4/3] bg-black rounded-3xl overflow-hidden border-4 border-amber-400/80 shadow-2xl'
+                    : showMiniCam
+                      ? 'relative w-24 h-32 sm:w-36 sm:h-28 bg-black rounded-2xl overflow-hidden border-2 border-white/80 shadow-2xl'
+                      : 'hidden'
+                  : 'relative flex-1 min-h-[240px] bg-black rounded-xl overflow-hidden border border-slate-800'
+              }
+            >
               <video
                 ref={videoRef}
                 playsInline
@@ -365,44 +539,79 @@ export function SingleScreenMode({
                 className="absolute inset-0 w-full h-full object-cover pointer-events-none"
               />
 
+              {/* Subtle vertical framing guide during calibration */}
+              {showCalibrationGate && cameraReady && (
+                <div className="pointer-events-none absolute inset-4 border-2 border-dashed border-emerald-400/50 rounded-2xl" />
+              )}
+
               {!cameraReady && !cameraError && (
-                <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                  <Camera className="w-8 h-8 text-emerald-400" />
-                  <p className="text-xs text-slate-300">
-                    Activando webcam y MediaPipe Pose WASM...
-                  </p>
+                <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center gap-2 p-3 text-center">
+                  <Camera className="w-6 h-6 text-emerald-400" />
+                  <p className="text-[11px] text-slate-300">Activando cámara...</p>
                 </div>
               )}
 
-              {cameraError && (
-                <div className="absolute inset-0 bg-slate-950/95 flex items-center justify-center p-4 text-center">
-                  <p className="text-xs font-semibold text-rose-400">{cameraError}</p>
+              {/* Action pill inside mini PiP */}
+              {isFullscreenPlay && !showCalibrationGate && activeMeta && (
+                <div className="pointer-events-none absolute inset-x-1 bottom-1 bg-slate-950/85 rounded-lg px-1.5 py-0.5 text-center text-[10px] font-extrabold text-amber-300 truncate">
+                  {activeMeta.emoji} {activeMeta.shortLabel}
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5">
-              <div>
-                <div className="text-[11px] text-slate-400">
-                  {maxPoses === 2 ? 'Azul (Izq) · Rojo (Der)' : 'Acción detectada'}
-                </div>
-                <div className="font-display text-base font-bold text-white">
-                  {activeMeta ? `${activeMeta.emoji} ${activeMeta.label}` : 'Listo'}
-                </div>
+            {/* Calibration Gate Card */}
+            {showCalibrationGate && (
+              <div className={isFullscreenPlay ? 'w-full max-w-xs' : 'w-full'}>
+                <CalibrationGateOverlay
+                  cameraReady={cameraReady}
+                  cameraError={cameraError}
+                  telemetry={telemetry}
+                  isDualMode={maxPoses === 2}
+                  onSkip={() => setCalibrationSkipped(true)}
+                  compact
+                />
               </div>
-              <button
-                type="button"
-                onClick={() => poseCtrlRef.current?.recalibrate()}
-                className="h-10 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Recalibrar postura
-              </button>
-            </div>
+            )}
+
+            {/* Mini PiP quick toggle buttons in Fullscreen mode */}
+            {isFullscreenPlay && !showCalibrationGate && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowMiniCam((v) => !v)}
+                  className="h-7 px-2 rounded-lg bg-slate-950/85 border border-white/30 text-[10px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {showMiniCam ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {showMiniCam ? 'Ocultar' : 'Cámara'}
+                </button>
+              </div>
+            )}
+
+            {/* Desktop side-panel action readout */}
+            {!isFullscreenPlay && (
+              <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5">
+                <div>
+                  <div className="text-[11px] text-slate-400">
+                    {maxPoses === 2 ? 'Azul (Izq) · Rojo (Der)' : 'Acción detectada'}
+                  </div>
+                  <div className="font-display text-base font-bold text-white">
+                    {activeMeta ? `${activeMeta.emoji} ${activeMeta.label}` : 'Listo'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRecalibrate}
+                  className="h-10 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Recalibrar postura
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {activeGame === 'youtube-runner' && showEditor && (
+        {!isFullscreenPlay && activeGame === 'youtube-runner' && showEditor && (
           <QuickCueEditor
             cues={cues}
             cueStatuses={sync.cueStatuses}

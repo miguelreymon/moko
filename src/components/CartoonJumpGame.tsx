@@ -7,6 +7,7 @@ interface CartoonJumpGameProps {
   telemetry: TelemetryPacket | null;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
   showTestJumpButton?: boolean;
+  fullscreenLayout?: boolean;
 }
 
 type RoundStatus = 'READY' | 'PLAYING' | 'FINISHED';
@@ -42,6 +43,7 @@ export function CartoonJumpGame({
   telemetry,
   onGameStateChange,
   showTestJumpButton = true,
+  fullscreenLayout = false,
 }: CartoonJumpGameProps) {
   const [status, setStatus] = useState<RoundStatus>('READY');
   const [durationSec, setDurationSec] = useState<number>(30);
@@ -229,7 +231,13 @@ export function CartoonJumpGame({
         : 'bg-rose-500';
 
   return (
-    <div className="relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-slate-900 shadow-2xl select-none bg-[#87CEEB]">
+    <div
+      className={
+        fullscreenLayout
+          ? 'relative w-full h-full overflow-hidden select-none bg-[#87CEEB]'
+          : 'relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-slate-900 shadow-2xl select-none bg-[#87CEEB]'
+      }
+    >
       {/* Peppa-Pig-Inspired Storybook Cartoon Scene (100% Vector SVG) */}
       <svg
         viewBox="0 0 1200 675"

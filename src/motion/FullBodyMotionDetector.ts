@@ -1,5 +1,6 @@
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import type {
+  CalibrationStatus,
   LanePosition,
   MiniSkeletonPoint,
   MotionAction,
@@ -36,7 +37,7 @@ interface EnergySample {
   energy: number;
 }
 
-const CALIBRATION_TARGET_FRAMES = 18;
+const CALIBRATION_TARGET_FRAMES = 22;
 const SKELETON_INDICES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26] as const;
 
 function clamp(val: number, min: number, max: number): number {
@@ -97,6 +98,7 @@ export class FullBodyMotionDetector {
         calibrationProgress: this.baseline
           ? 1
           : this.calibrationSamples.length / CALIBRATION_TARGET_FRAMES,
+        calibrationStatus: this.baseline ? 'READY' : 'SEARCHING',
         lane: 'CENTER',
         activeActions: [],
         primaryAction: 'IDLE',
@@ -138,17 +140,45 @@ export class FullBodyMotionDetector {
       : shoulderY + shoulderWidth * 1.35;
     const torsoHeight = Math.max(hipY - shoulderY, shoulderWidth * 1.1);
 
-    // A) Auto-calibration
+    // A) Real vertical upright posture calibration
     if (!this.baseline) {
+      let calStatus: CalibrationStatus = 'SEARCHING';
+
       if (coreVisible) {
-        this.calibrationSamples.push({
-          centerX,
-          noseY: nose.y,
-          shoulderY,
-          hipY,
-          shoulderWidth,
-          torsoHeight,
-        });
+        const uprightHeadAboveShoulders = shoulderY > nose.y + 0.025;
+        const shouldersLevel =
+          Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.14, shoulderWidth * 0.72);
+        const insideFrame = centerX >= 0.14 && centerX <= 0.86;
+
+        if (!uprightHeadAboveShoulders || !shouldersLevel || !insideFrame) {
+          calStatus = 'NOT_VERTICAL';
+          // Decay partial samples if child is crooked or stepping out of frame
+          if (this.calibrationSamples.length > 0) {
+            this.calibrationSamples.pop();
+          }
+        } else {
+          const prev = this.calibrationSamples[this.calibrationSamples.length - 1];
+          const isSteady =
+            !prev ||
+            (Math.abs(shoulderY - prev.shoulderY) < 0.035 &&
+              Math.abs(centerX - prev.centerX) < 0.045);
+
+          if (!isSteady) {
+            calStatus = 'HOLD_STILL';
+            // Keep latest steady anchor so kid doesn't lose everything on tiny fidget
+            this.calibrationSamples = this.calibrationSamples.slice(-4);
+          } else {
+            calStatus = 'HOLD_STILL';
+            this.calibrationSamples.push({
+              centerX,
+              noseY: nose.y,
+              shoulderY,
+              hipY,
+              shoulderWidth,
+              torsoHeight,
+            });
+          }
+        }
       }
 
       const progress = clamp(
@@ -187,12 +217,14 @@ export class FullBodyMotionDetector {
         this.prevNose = { x: nose.x, y: nose.y };
         this.prevLWrist = { x: lWrist.x, y: lWrist.y };
         this.prevRWrist = { x: rWrist.x, y: rWrist.y };
+        calStatus = 'READY';
       }
 
       return {
         ts: nowMs,
         calibrated: this.baseline !== null,
         calibrationProgress: this.baseline ? 1 : progress,
+        calibrationStatus: calStatus,
         lane: 'CENTER',
         activeActions: [],
         primaryAction: 'IDLE',
@@ -380,6 +412,7 @@ export class FullBodyMotionDetector {
       ts: nowMs,
       calibrated: true,
       calibrationProgress: 1,
+      calibrationStatus: 'READY',
       lane,
       activeActions,
       primaryAction,

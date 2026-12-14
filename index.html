@@ -13,8 +13,30 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-slate-950 text-slate-50 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+  <body style="margin:0;background-color:#090d16;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif" class="bg-slate-950 text-slate-50 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
     <div id="root"></div>
+    <script>
+      (function () {
+        var shown = false;
+        function showBootFallback(msg) {
+          if (shown) return;
+          var root = document.getElementById('root');
+          if (root && root.childElementCount > 0) return;
+          shown = true;
+          var box = document.createElement('div');
+          box.style.cssText = 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#090d16;color:#f8fafc;text-align:center;font-family:system-ui,sans-serif;';
+          box.innerHTML = '<div style="max-width:460px;background:#111827;border:2px solid #334155;border-radius:20px;padding:24px;"><h2 style="margin:0 0 8px;font-size:20px;color:#fbbf24;">No se pudo iniciar en este navegador</h2><p style="margin:0 0 14px;font-size:14px;color:#cbd5e1;line-height:1.5;">' + (msg || 'El navegador de esta TV puede ser antiguo o haber bloqueado un script.') + '</p><button onclick="location.reload()" style="padding:10px 18px;border-radius:10px;border:0;background:#34d399;color:#022c22;font-weight:700;cursor:pointer;">Reintentar</button></div>';
+          document.body.appendChild(box);
+        }
+        window.addEventListener('error', function (ev) {
+          showBootFallback(ev && ev.message ? ev.message : 'Error de arranque');
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason && ev.reason.message ? ev.reason.message : '';
+          if (reason) showBootFallback(reason);
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

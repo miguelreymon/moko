@@ -14,6 +14,7 @@ interface SpeedRun3DGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  fullscreenLayout?: boolean;
 }
 
 type RacePhase = 'READY' | 'PLAYING' | 'FINISHED';
@@ -153,6 +154,7 @@ export function SpeedRun3DGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  fullscreenLayout = false,
 }: SpeedRun3DGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -164,6 +166,7 @@ export function SpeedRun3DGame({
   const [isSpeedBoosted, setIsSpeedBoosted] = useState(false);
   const [winnerId, setWinnerId] = useState<1 | 2 | 'tie' | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   const phaseRef = useRef<RacePhase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
@@ -276,11 +279,17 @@ export function SpeedRun3DGame({
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError('Tu navegador o Smart TV no soporta gráficos 3D WebGL. Prueba el juego "Concurso Saltos 2D".');
+      return;
+    }
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -312,12 +321,19 @@ export function SpeedRun3DGame({
     scene.background = new THREE.Color(0x38bdf8);
     scene.fog = new THREE.Fog(0x7dd3fc, 55, 185);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.65;
+    let pmremGenerator: THREE.PMREMGenerator | null = null;
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    try {
+      pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = 0.65;
+    } catch {
+      // Fallback safely on older WebGL implementations without PMREM
+    }
 
-    const camera = new THREE.PerspectiveCamera(52, width / height, 0.3, 300);
+    let currentAspect = width / height;
+    const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 52, currentAspect, 0.3, 300);
     camera.position.set(6.5, 4.8, 7.2);
 
     // Warm sunlight + vibrant sky hemisphere lighting
@@ -389,19 +405,38 @@ export function SpeedRun3DGame({
     };
 
     if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore non-fatal compile prewarm errors on restricted TV GPUs
+      }
     }
 
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(entry.contentRect.width, 320);
-        const h = Math.max(entry.contentRect.height, 240);
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
+    const applyResize = (w: number, h: number) => {
+      const safeW = Math.max(w, 320);
+      const safeH = Math.max(h, 240);
+      currentAspect = safeW / safeH;
+      camera.aspect = currentAspect;
+      camera.updateProjectionMatrix();
+      renderer.setSize(safeW, safeH, false);
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    const onWindowResize = () => {
+      if (container) {
+        applyResize(container.clientWidth, container.clientHeight);
       }
-    });
-    resizeObserver.observe(container);
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          applyResize(entry.contentRect.width, entry.contentRect.height);
+        }
+      });
+      resizeObserver.observe(container);
+    } else {
+      window.addEventListener('resize', onWindowResize);
+    }
 
     // Pre-allocated camera & vector helpers (zero allocations inside loop)
     const _camDesiredPos = new THREE.Vector3();
@@ -815,8 +850,9 @@ export function SpeedRun3DGame({
       _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-7 * dt));
       camera.lookAt(_camLookSmooth);
 
-      // Subtle speed-boost FOV surge
-      const targetFov = r1.boostTimer > 0 || r2.boostTimer > 0 ? 59 : 52;
+      // Subtle speed-boost FOV surge (wider in portrait mobile mode)
+      const baseFov = currentAspect < 1 ? 66 : 52;
+      const targetFov = r1.boostTimer > 0 || r2.boostTimer > 0 ? baseFov + 7 : baseFov;
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
         camera.updateProjectionMatrix();
@@ -886,7 +922,8 @@ export function SpeedRun3DGame({
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(syncTimerId);
-      resizeObserver.disconnect();
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', onWindowResize);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
@@ -895,8 +932,8 @@ export function SpeedRun3DGame({
       world.dispose();
       smokeGeo.dispose();
       mats.dispose();
-      envTarget.dispose();
-      pmremGenerator.dispose();
+      envTarget?.dispose();
+      pmremGenerator?.dispose();
       renderer.dispose();
 
       if (renderer.domElement.parentNode === container) {
@@ -907,7 +944,13 @@ export function SpeedRun3DGame({
   }, []);
 
   return (
-    <div className="relative w-full aspect-video max-h-[78vh] rounded-3xl overflow-hidden border-4 border-white/25 bg-[#38bdf8] shadow-2xl select-none">
+    <div
+      className={
+        fullscreenLayout
+          ? 'relative w-full h-full overflow-hidden bg-[#38bdf8] select-none'
+          : 'relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-white/25 bg-[#38bdf8] shadow-2xl select-none'
+      }
+    >
       {/* Dedicated Three.js Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
@@ -1112,10 +1155,11 @@ export function SpeedRun3DGame({
         </div>
       )}
 
-      {contextLost && (
-        <div className="absolute inset-0 z-30 bg-slate-950/90 flex items-center justify-center p-6 text-center">
-          <p className="text-sm font-bold text-amber-300">
-            El contexto 3D WebGL se ha reiniciado. Recarga la vista si no vuelve automáticamente.
+      {(contextLost || webglError) && (
+        <div className="absolute inset-0 z-30 bg-slate-950/92 flex items-center justify-center p-6 text-center">
+          <p className="text-sm font-bold text-amber-300 max-w-md">
+            {webglError ||
+              'El contexto 3D WebGL se ha reiniciado. Recarga la vista si no vuelve automáticamente.'}
           </p>
         </div>
       )}

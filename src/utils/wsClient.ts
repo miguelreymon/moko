@@ -125,6 +125,12 @@ export class RoomWebSocketClient {
       this.wsFallbackTimer = null;
     }
 
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.callbacks.onConnectionChange?.(false, 'ws');
+      this.callbacks.onError?.('Este navegador no soporta conexión P2P WebRTC.');
+      return;
+    }
+
     if (this.role === 'tv') {
       const code =
         this.activeRoomCode && /^\d{4}$/.test(this.activeRoomCode)
@@ -132,9 +138,15 @@ export class RoomWebSocketClient {
           : String(Math.floor(1000 + Math.random() * 9000));
       this.activeRoomCode = code;
 
-      const peer = new Peer(`${PEER_PREFIX}${code}`, {
-        debug: 0,
-      });
+      let peer: Peer;
+      try {
+        peer = new Peer(`${PEER_PREFIX}${code}`, {
+          debug: 0,
+        });
+      } catch {
+        this.callbacks.onError?.('No se pudo abrir la sala P2P en este navegador.');
+        return;
+      }
       this.peer = peer;
 
       peer.on('open', () => {
@@ -202,7 +214,13 @@ export class RoomWebSocketClient {
         return;
       }
 
-      const peer = new Peer({ debug: 0 });
+      let peer: Peer;
+      try {
+        peer = new Peer({ debug: 0 });
+      } catch {
+        this.callbacks.onError?.('Este navegador no pudo iniciar la conexión P2P.');
+        return;
+      }
       this.peer = peer;
 
       peer.on('open', () => {
