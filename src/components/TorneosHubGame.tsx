@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, Flame, Play, Sparkles, Trophy, Tv } from 'lucide-react';
+import { Award, Flame, Play, Sparkles, Trophy, Tv, X } from 'lucide-react';
 import type { GameId } from '../types/game';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 
@@ -50,8 +50,8 @@ const EXTRA_GAMES: {
   },
   {
     id: 'pose-dojo-3d',
-    title: '🥋 ¡Imita las Poses! (Dojo 3D)',
-    subtitle: 'Copia los movimientos del holograma luminoso en el dojo soleado.',
+    title: '🥋 ¡Imita las Poses! (Dojo 2D / 3D)',
+    subtitle: 'Elige entre el nuevo Dojo 2D con fondo ilustrado o la versión 3D WebGL.',
     colorClass: 'bg-[#0055FF] text-white',
   },
   {
@@ -111,6 +111,7 @@ export function TorneosHubGame({
 }: TorneosHubGameProps) {
   const [progress, setProgress] = useState(() => loadMokoProgress());
   const [quickSpinGame, setQuickSpinGame] = useState<string | null>(null);
+  const [showDojoPicker, setShowDojoPicker] = useState(false);
 
   const handleRandomPlay = () => {
     const pool: GameId[] = [
@@ -250,7 +251,13 @@ export function TorneosHubGame({
               <button
                 key={g.id}
                 type="button"
-                onClick={() => onLaunchGame(g.id)}
+                onClick={() => {
+                  if (g.id === 'pose-dojo-3d') {
+                    setShowDojoPicker(true);
+                  } else {
+                    onLaunchGame(g.id);
+                  }
+                }}
                 className="text-left bg-slate-50 hover:bg-amber-50 border-2 border-slate-200 hover:border-amber-400 rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer"
               >
                 <div>
@@ -261,12 +268,85 @@ export function TorneosHubGame({
                   </span>
                   <p className="text-xs text-slate-600 mt-2 leading-relaxed">{g.subtitle}</p>
                 </div>
-                <div className="text-xs font-extrabold text-blue-600">Jugar ahora →</div>
+                <div className="text-xs font-extrabold text-blue-600">
+                  {g.id === 'pose-dojo-3d' ? 'Elegir versión 2D / 3D →' : 'Jugar ahora →'}
+                </div>
               </button>
             ))}
           </div>
         </section>
       </div>
+
+      {showDojoPicker && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  🥋 Elige versión del Dojo
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
+                  Compara la nueva versión 2D ligera con tu fondo frente a la 3D
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDojoPicker(false)}
+                aria-label="Cerrar selector de Dojo"
+                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDojoPicker(false);
+                  onLaunchGame('pose-dojo-2d');
+                }}
+                className="text-left rounded-3xl border-4 border-[#0055FF] bg-gradient-to-b from-sky-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
+                  2D FONDO WEBP · LIGERO
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Dojo Poses 2D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Tu fondo del dojo optimizado a 113 KB con cerezos y personajes 2D ultra fluidos.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
+                  Probar Dojo 2D →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDojoPicker(false);
+                  onLaunchGame('pose-dojo-3d');
+                }}
+                className="text-left rounded-3xl border-4 border-indigo-600 bg-gradient-to-b from-indigo-100 to-slate-100 hover:brightness-105 p-5 shadow-[0_6px_0_#312E81] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-extrabold">
+                  3D WEBGL
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Dojo Poses 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Escenario 3D completo construido con Three.js y luces volumétricas.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-indigo-700">
+                  Jugar en 3D →
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -64,6 +64,9 @@ const SpeedRun3DGame = lazy(() =>
 const PoseDojo3DGame = lazy(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
+const PoseDojo2DGame = lazy(() =>
+  import('./PoseDojo2DGame').then((m) => ({ default: m.PoseDojo2DGame })),
+);
 const ArBlocksGame = lazy(() =>
   import('./ArBlocksGame').then((m) => ({ default: m.ArBlocksGame })),
 );
@@ -716,6 +719,17 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
+                fullscreenLayout
+              />
+            ) : activeGame === 'pose-dojo-2d' ? (
+              <PoseDojo2DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                onSwitchTo3D={() => handleLaunchGame('pose-dojo-3d')}
                 externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />

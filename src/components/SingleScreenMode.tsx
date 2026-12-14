@@ -46,6 +46,9 @@ const SpeedRun3DGame = lazy(() =>
 const PoseDojo3DGame = lazy(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
+const PoseDojo2DGame = lazy(() =>
+  import('./PoseDojo2DGame').then((m) => ({ default: m.PoseDojo2DGame })),
+);
 const ArBlocksGame = lazy(() =>
   import('./ArBlocksGame').then((m) => ({ default: m.ArBlocksGame })),
 );
@@ -188,6 +191,7 @@ export function SingleScreenMode({
       activeGame === 'floor-is-lava-3d' ||
       activeGame === 'jump-contest' ||
       activeGame === 'pose-dojo-3d' ||
+      activeGame === 'pose-dojo-2d' ||
       activeGame === 'ar-blocks' ||
       activeGame === 'speed-run-3d') &&
     playerCount === 2
@@ -387,6 +391,17 @@ export function SingleScreenMode({
               }`}
             >
               Dojo Poses 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('pose-dojo-2d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'pose-dojo-2d'
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Dojo Poses 2D
             </button>
             <button
               type="button"
@@ -779,6 +794,14 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'pose-dojo-2d' ? (
+                <PoseDojo2DGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onSwitchTo3D={() => switchGameClean('pose-dojo-3d')}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'ar-blocks' ? (

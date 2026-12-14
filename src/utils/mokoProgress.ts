@@ -29,7 +29,8 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
-  'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo)', unit: 'pts' },
+  'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo 3D)', unit: 'pts' },
+  'pose-dojo-2d': { title: '¡Imita las Poses! (Dojo 2D)', unit: 'pts' },
   'ar-blocks': { title: '¡No Toques los Bloques! (Cámara)', unit: 'rondas' },
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
@@ -117,7 +118,11 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     description: 'Consigue 16 puntos o más imitando poses en el Dojo Moko.',
     badgeColor: '#2563EB',
     targetText: '16 pts en ¡Imita las Poses!',
-    isUnlocked: (s) => (s.records['pose-dojo-3d']?.bestScore ?? 0) >= 16,
+    isUnlocked: (s) =>
+      Math.max(
+        s.records['pose-dojo-3d']?.bestScore ?? 0,
+        s.records['pose-dojo-2d']?.bestScore ?? 0,
+      ) >= 16,
   },
   {
     id: 'block-dodger',
