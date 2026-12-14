@@ -1083,14 +1083,7 @@ export function MokoTvMenu({
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <button
-                type="button"
-                onClick={onBackHome}
-                className="h-11 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer"
-              >
-                Cambiar modo (Inicio)
-              </button>
+            <div className="flex items-center justify-end gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => setModal('none')}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../three/speedRun/characters3d';
@@ -8,6 +9,7 @@ import { buildSkyCourseWorld, LANE_X, type SkyCourseWorld } from '../three/speed
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
+import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import {
   AdaptiveResolutionScaler,
@@ -21,10 +23,12 @@ interface SpeedRun3DGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
-type RacePhase = 'READY' | 'PLAYING' | 'FINISHED';
+type RacePhase = 'READY' | 'COUNTDOWN' | 'PLAYING' | 'FINISHED';
+type ActionCue = 'JUMP' | 'DUCK' | 'LEFT' | 'RIGHT';
 
 interface RacerRuntime {
   id: 1 | 2;
@@ -45,9 +49,10 @@ interface RacerRuntime {
   runCycle: number;
   lastPadKey: string;
   lastSpringKey: string;
+  lastCheckpointZ: number;
+  lastCheckpointY: number;
   laneCooldown: number;
   jumpEdgeCooldown: number;
-  cpuThinkTimer: number;
   smokeSpawnAccum: number;
 }
 
@@ -92,21 +97,105 @@ function findGroundUnder(
   return bestY;
 }
 
-function findSafeRespawnPoint(world: SkyCourseWorld, z: number): { x: number; y: number; z: number } {
+function findSafeRespawnPoint(
+  world: SkyCourseWorld,
+  racer: RacerRuntime,
+): { x: number; y: number; z: number } {
   let best = world.platforms[0];
   let bestDist = Infinity;
+  const targetZ = Math.max(racer.z, racer.lastCheckpointZ);
   for (const p of world.platforms) {
     const centerZ = (p.zStart + p.zEnd) * 0.5;
-    if (centerZ >= z - 4) {
-      const dist = Math.abs(centerZ - z);
+    if (centerZ >= targetZ - 6) {
+      const dist = Math.abs(centerZ - targetZ);
       if (dist < bestDist) {
         bestDist = dist;
         best = p;
       }
     }
   }
-  const safeZ = Math.min(best.zStart - 1.5, Math.max(best.zEnd + 1.5, (best.zStart + best.zEnd) * 0.5));
-  return { x: 0, y: best.topY + 1.2, z: safeZ };
+  const safeZ = Math.min(best.zStart - 1.8, Math.max(best.zEnd + 2.0, (best.zStart + best.zEnd) * 0.5));
+  return { x: 0, y: Math.max(best.topY, racer.lastCheckpointY) + 1.2, z: safeZ };
+}
+
+function computeUpcomingCue(world: SkyCourseWorld, racer: RacerRuntime): ActionCue | null {
+  if (racer.finished) return null;
+
+  let bestDist = Infinity;
+  let bestCue: ActionCue | null = null;
+
+  // 1. Track Hazards (jump hurdles, duck gates, harmful lane blockers)
+  for (const h of world.trackHazards) {
+    const dist = racer.z - h.z;
+    if (dist <= 0.4 || dist > 20.0) continue;
+
+    if (h.kind === 'jump-hurdle') {
+      if (racer.grounded && dist < bestDist) {
+        bestDist = dist;
+        bestCue = 'JUMP';
+      }
+    } else if (h.kind === 'duck-gate') {
+      if (racer.duckTimer <= 0 && dist < bestDist) {
+        bestDist = dist;
+        bestCue = 'DUCK';
+      }
+    } else if (h.kind === 'lane-blocker') {
+      if (h.lanes.includes(racer.laneIdx) && dist < bestDist) {
+        // Pick nearest unblocked lane
+        let bestLane = -1;
+        let bestLaneDist = Infinity;
+        for (const candidate of [0, 1, 2]) {
+          if (!h.lanes.includes(candidate)) {
+            const d = Math.abs(candidate - racer.laneIdx);
+            if (d < bestLaneDist) {
+              bestLaneDist = d;
+              bestLane = candidate;
+            }
+          }
+        }
+        if (bestLane !== -1) {
+          bestDist = dist;
+          bestCue = bestLane < racer.laneIdx ? 'LEFT' : 'RIGHT';
+        }
+      }
+    }
+  }
+
+  // 2. Rotating Sweepers
+  for (const obs of world.obstacles) {
+    const dist = racer.z - obs.z;
+    if (dist <= 0.4 || dist > 18.0) continue;
+    if (obs.type === 'low-bar') {
+      if (racer.grounded && dist < bestDist) {
+        bestDist = dist;
+        bestCue = 'JUMP';
+      }
+    } else if (racer.duckTimer <= 0 && dist < bestDist) {
+      bestDist = dist;
+      bestCue = 'DUCK';
+    }
+  }
+
+  // 3. Upcoming Platform Gap
+  if (racer.grounded) {
+    for (const p of world.platforms) {
+      if (racer.z <= p.zStart + 0.3 && racer.z >= p.zEnd - 0.3) {
+        const distToEdge = racer.z - p.zEnd;
+        if (distToEdge > 0.2 && distToEdge < 10.5 && p.zEnd > world.finishZ) {
+          const hasNextTouching = world.platforms.some(
+            (other) => other !== p && other.zStart >= p.zEnd - 0.4 && other.zEnd < p.zEnd,
+          );
+          if (!hasNextTouching && distToEdge < bestDist) {
+            bestDist = distToEdge;
+            bestCue = 'JUMP';
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  return bestCue;
 }
 
 function createInitialRacer(id: 1 | 2, playerCount: 1 | 2): RacerRuntime {
@@ -130,11 +219,85 @@ function createInitialRacer(id: 1 | 2, playerCount: 1 | 2): RacerRuntime {
     runCycle: id === 1 ? 0 : Math.PI * 0.7,
     lastPadKey: '',
     lastSpringKey: '',
+    lastCheckpointZ: -1,
+    lastCheckpointY: 0,
     laneCooldown: 0,
     jumpEdgeCooldown: 0,
-    cpuThinkTimer: 0.3,
     smokeSpawnAccum: 0,
   };
+}
+
+function CueCard({
+  cue,
+  playerLabel,
+  compact = false,
+}: {
+  cue: ActionCue;
+  playerLabel?: string;
+  compact?: boolean;
+}) {
+  const config =
+    cue === 'JUMP'
+      ? {
+          bg: 'bg-amber-400',
+          shadow: 'shadow-[0_8px_0_#92400e]',
+          text: 'text-slate-950',
+          label: '¡SALTA!',
+          Icon: ArrowUp,
+        }
+      : cue === 'DUCK'
+        ? {
+            bg: 'bg-violet-600',
+            shadow: 'shadow-[0_8px_0_#4c1d95]',
+            text: 'text-white',
+            label: '¡AGÁCHATE!',
+            Icon: ArrowDown,
+          }
+        : cue === 'LEFT'
+          ? {
+              bg: 'bg-rose-500',
+              shadow: 'shadow-[0_8px_0_#9f1239]',
+              text: 'text-white',
+              label: '¡IZQUIERDA!',
+              Icon: ArrowLeft,
+            }
+          : {
+              bg: 'bg-rose-500',
+              shadow: 'shadow-[0_8px_0_#9f1239]',
+              text: 'text-white',
+              label: '¡DERECHA!',
+              Icon: ArrowRight,
+            };
+
+  const Icon = config.Icon;
+
+  return (
+    <div
+      className={`flex flex-col items-center justify-center rounded-[28px] border-4 border-white ${config.bg} ${config.shadow} ${config.text} ${
+        compact ? 'px-5 py-3 min-w-[132px]' : 'px-7 py-4 sm:px-9 sm:py-5 min-w-[168px] sm:min-w-[205px]'
+      }`}
+    >
+      {playerLabel && (
+        <span className="text-[11px] font-black uppercase tracking-wider opacity-90 mb-0.5">
+          {playerLabel}
+        </span>
+      )}
+      <Icon
+        className={
+          compact
+            ? 'w-12 h-12 sm:w-14 sm:h-14 stroke-[3.5]'
+            : 'w-16 h-16 sm:w-24 sm:h-24 stroke-[3.5]'
+        }
+      />
+      <span
+        className={`font-display font-black tracking-wide leading-none mt-1 ${
+          compact ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
+        }`}
+      >
+        {config.label}
+      </span>
+    </div>
+  );
 }
 
 export function SpeedRun3DGame({
@@ -143,22 +306,29 @@ export function SpeedRun3DGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: SpeedRun3DGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [phase, setPhase] = useState<RacePhase>('READY');
+  const [countdownNum, setCountdownNum] = useState<number>(3);
   const [hudCoinsP1, setHudCoinsP1] = useState(0);
   const [hudCoinsP2, setHudCoinsP2] = useState(0);
   const [hudElapsedMs, setHudElapsedMs] = useState(0);
   const [hudProgressPct, setHudProgressPct] = useState(0);
   const [isSpeedBoosted, setIsSpeedBoosted] = useState(false);
+  const [cueP1, setCueP1] = useState<ActionCue | null>(null);
+  const [cueP2, setCueP2] = useState<ActionCue | null>(null);
+  const [calloutText, setCalloutText] = useState<string | null>(null);
   const [winnerId, setWinnerId] = useState<1 | 2 | 'tie' | null>(null);
+  const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const phaseRef = useRef<RacePhase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
+  const externalPausedRef = useRef<boolean>(externalPaused);
   const telemetryP1Ref = useRef<TelemetryPacket | null>(
     telemetryP1 ?? liveTelemetryBus.getLatest(1),
   );
@@ -168,6 +338,7 @@ export function SpeedRun3DGame({
   const onGameStateRef = useRef(onGameStateChange);
 
   playerCountRef.current = playerCount;
+  externalPausedRef.current = externalPaused;
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
@@ -177,6 +348,11 @@ export function SpeedRun3DGame({
     createInitialRacer(2, playerCount),
   ]);
   const raceStartPerfRef = useRef<number>(0);
+  const countdownStartPerfRef = useRef<number>(0);
+  const lastCountdownBeepRef = useRef<number>(4);
+  const calloutUntilPerfRef = useRef<number>(0);
+  const calloutMsgRef = useRef<string | null>(null);
+  const recordedFinishRef = useRef<boolean>(false);
   const worldRef = useRef<SkyCourseWorld | null>(null);
   const manualActionQueueRef = useRef<
     Array<{ player: 1 | 2; action: 'LEFT' | 'RIGHT' | 'JUMP' | 'DUCK' }>
@@ -185,12 +361,23 @@ export function SpeedRun3DGame({
   const lastJumpSeqP1Ref = useRef<number | null>(null);
   const lastJumpSeqP2Ref = useRef<number | null>(null);
 
+  const showCallout = useCallback((msg: string, durationMs = 1100) => {
+    calloutMsgRef.current = msg;
+    calloutUntilPerfRef.current = performance.now() + durationMs;
+    setCalloutText(msg);
+  }, []);
+
   useEffect(() => {
     return liveTelemetryBus.subscribeTelemetry((pkt) => {
       if (pkt.playerSlot === 2) {
         telemetryP2Ref.current = pkt;
         if (typeof pkt.jumpSeq === 'number') {
-          if (lastJumpSeqP2Ref.current !== null && pkt.jumpSeq > lastJumpSeqP2Ref.current && phaseRef.current === 'PLAYING') {
+          if (
+            !externalPausedRef.current &&
+            lastJumpSeqP2Ref.current !== null &&
+            pkt.jumpSeq > lastJumpSeqP2Ref.current &&
+            phaseRef.current === 'PLAYING'
+          ) {
             manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
           }
           lastJumpSeqP2Ref.current = pkt.jumpSeq;
@@ -198,13 +385,23 @@ export function SpeedRun3DGame({
       } else {
         telemetryP1Ref.current = pkt;
         if (typeof pkt.jumpSeq === 'number') {
-          if (lastJumpSeqP1Ref.current !== null && pkt.jumpSeq > lastJumpSeqP1Ref.current && phaseRef.current === 'PLAYING') {
+          if (
+            !externalPausedRef.current &&
+            lastJumpSeqP1Ref.current !== null &&
+            pkt.jumpSeq > lastJumpSeqP1Ref.current &&
+            phaseRef.current === 'PLAYING'
+          ) {
             manualActionQueueRef.current.push({ player: 1, action: 'JUMP' });
           }
           lastJumpSeqP1Ref.current = pkt.jumpSeq;
         }
         if (pkt.p2 && typeof pkt.p2.jumpSeq === 'number' && playerCountRef.current === 2) {
-          if (lastJumpSeqP2Ref.current !== null && pkt.p2.jumpSeq > lastJumpSeqP2Ref.current && phaseRef.current === 'PLAYING') {
+          if (
+            !externalPausedRef.current &&
+            lastJumpSeqP2Ref.current !== null &&
+            pkt.p2.jumpSeq > lastJumpSeqP2Ref.current &&
+            phaseRef.current === 'PLAYING'
+          ) {
             manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
           }
           lastJumpSeqP2Ref.current = pkt.p2.jumpSeq;
@@ -219,6 +416,8 @@ export function SpeedRun3DGame({
       createInitialRacer(1, count),
       createInitialRacer(2, count),
     ];
+    manualActionQueueRef.current = [];
+    recordedFinishRef.current = false;
 
     if (worldRef.current) {
       for (const coin of worldRef.current.coins) {
@@ -232,20 +431,31 @@ export function SpeedRun3DGame({
       }
     }
 
+    const now = performance.now();
     phaseRef.current = targetPhase;
-    raceStartPerfRef.current = performance.now();
+    raceStartPerfRef.current = now;
+    countdownStartPerfRef.current = now;
+    lastCountdownBeepRef.current = 4;
+    calloutMsgRef.current = null;
+    calloutUntilPerfRef.current = 0;
+
     setPhase(targetPhase);
+    setCountdownNum(3);
     setHudCoinsP1(0);
     setHudCoinsP2(0);
     setHudElapsedMs(0);
     setHudProgressPct(0);
     setIsSpeedBoosted(false);
+    setCueP1(null);
+    setCueP2(null);
+    setCalloutText(null);
     setWinnerId(null);
+    setUnlockedBadge(null);
   }, []);
 
   const startRace = useCallback(() => {
-    resetRaceState('PLAYING');
-    soundFx.playBoostPad();
+    resetRaceState('COUNTDOWN');
+    soundFx.playCountdownTick();
   }, [resetRaceState]);
 
   useEffect(() => {
@@ -259,18 +469,19 @@ export function SpeedRun3DGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'speed-run-3d',
-      status: phase,
+      status: phase === 'COUNTDOWN' ? 'READY' : phase,
       jumps: hudCoinsP1,
       jumpsP2: hudCoinsP2,
       remainingSec: hudElapsedSec,
       durationSec: 60,
+      playerCount,
     });
-  }, [phase, hudCoinsP1, hudCoinsP2, hudElapsedSec]);
+  }, [phase, hudCoinsP1, hudCoinsP2, hudElapsedSec, playerCount]);
 
   // Keyboard support for testing or couch play without camera
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
+      if (e.repeat || externalPausedRef.current) return;
       keyStateRef.current[e.code] = true;
 
       if (e.code === 'KeyA') manualActionQueueRef.current.push({ player: 1, action: 'LEFT' });
@@ -375,10 +586,10 @@ export function SpeedRun3DGame({
     }
 
     let currentAspect = rawWidth / rawHeight;
-    const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 52, currentAspect, 0.3, 300);
-    camera.position.set(6.5, 4.8, 7.2);
+    const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 54, currentAspect, 0.3, 300);
+    // Straight-ahead frontal chase view (never sideways!)
+    camera.position.set(0, 4.3, 8.0);
 
-    // Warm sunlight + vibrant sky hemisphere lighting (compensated when PMREM is skipped on TV)
     const hemiLight = new THREE.HemisphereLight(
       0xe0f2fe,
       0x65a30d,
@@ -387,7 +598,7 @@ export function SpeedRun3DGame({
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfffbeb, cfg.useEnvMap ? 1.85 : 2.1);
-    sunLight.position.set(16, 26, 14);
+    sunLight.position.set(14, 26, 14);
     sunLight.castShadow = cfg.shadows;
     if (cfg.shadows) {
       sunLight.shadow.mapSize.set(1024, 1024);
@@ -493,14 +704,14 @@ export function SpeedRun3DGame({
     // Pre-allocated camera & vector helpers (zero allocations inside loop)
     const _camDesiredPos = new THREE.Vector3();
     const _camTarget = new THREE.Vector3();
-    const _camLookSmooth = new THREE.Vector3(0, 1.0, -10);
+    const _camLookSmooth = new THREE.Vector3(0, 1.3, -12);
 
     let lastHudPushPerf = 0;
     let disposed = false;
     let rafId = 0;
     let prevPerf = performance.now();
 
-    const triggerJump = (racer: RacerRuntime, forceY = 11.4) => {
+    const triggerJump = (racer: RacerRuntime, forceY = 11.6) => {
       if (!racer.grounded && forceY < 15) return;
       racer.vy = forceY;
       racer.grounded = false;
@@ -515,7 +726,6 @@ export function SpeedRun3DGame({
     };
 
     const applyPlayerInputs = (r1: RacerRuntime, r2: RacerRuntime, dt: number) => {
-      // Drain manual button / keyboard queue
       while (manualActionQueueRef.current.length > 0) {
         const ev = manualActionQueueRef.current.shift()!;
         const target = ev.player === 1 ? r1 : r2;
@@ -523,14 +733,12 @@ export function SpeedRun3DGame({
         if (ev.action === 'LEFT') target.laneIdx = Math.max(0, target.laneIdx - 1);
         if (ev.action === 'RIGHT') target.laneIdx = Math.min(2, target.laneIdx + 1);
         if (ev.action === 'JUMP') triggerJump(target);
-        if (ev.action === 'DUCK') target.duckTimer = 0.7;
+        if (ev.action === 'DUCK') target.duckTimer = 0.75;
       }
 
-      // Camera / MediaPipe Pose Inputs
       const t1 = telemetryP1Ref.current;
       const t2 = telemetryP2Ref.current;
 
-      // Helper to read actions for a racer
       const processMotion = (
         racer: RacerRuntime,
         actions: string[] | undefined,
@@ -559,7 +767,7 @@ export function SpeedRun3DGame({
         }
 
         if (actions.includes('DUCK')) {
-          racer.duckTimer = Math.max(racer.duckTimer, 0.5);
+          racer.duckTimer = Math.max(racer.duckTimer, 0.55);
         }
 
         if (actions.includes('RUN_IN_PLACE')) {
@@ -580,6 +788,16 @@ export function SpeedRun3DGame({
       }
     };
 
+    const applyObstacleBonk = (racer: RacerRuntime) => {
+      racer.bonkTimer = 0.36;
+      racer.invulnTimer = 1.15;
+      racer.vy = 6.2;
+      racer.grounded = false;
+      racer.coins = Math.max(0, racer.coins - 1);
+      soundFx.playObstacleBonk();
+      spawnSmoke(racer.x, racer.y + 0.6, racer.z, 5);
+    };
+
     const stepRacerPhysics = (racer: RacerRuntime, rig: Character3DRig, dt: number, elapsedSec: number) => {
       racer.boostTimer = Math.max(0, racer.boostTimer - dt);
       racer.duckTimer = Math.max(0, racer.duckTimer - dt);
@@ -590,16 +808,13 @@ export function SpeedRun3DGame({
       racer.x = THREE.MathUtils.damp(racer.x, targetX, 11, dt);
 
       if (phaseRef.current === 'PLAYING' && !racer.finished) {
-        // Forward run speed
         let forwardSpeed = 8.4;
         if (racer.boostTimer > 0) forwardSpeed = 14.2;
         if (racer.bonkTimer > 0) forwardSpeed = -3.2;
-        if (racer.isCpu) forwardSpeed *= 0.94; // Fair kid-friendly rival pace
 
         racer.z -= forwardSpeed * dt;
         racer.runCycle += dt * (racer.boostTimer > 0 ? 18 : 12);
 
-        // Smoke puff trail while sprinting or boosted
         if (racer.grounded) {
           racer.smokeSpawnAccum += dt * (racer.boostTimer > 0 ? 12 : 4.5);
           if (racer.smokeSpawnAccum >= 1) {
@@ -622,9 +837,18 @@ export function SpeedRun3DGame({
           racer.grounded = false;
         }
 
+        // Checkpoints tracking
+        for (const cp of world.checkpoints) {
+          if (racer.z <= cp.z && cp.z < racer.lastCheckpointZ) {
+            racer.lastCheckpointZ = cp.z;
+            racer.lastCheckpointY = cp.y;
+            showCallout('🎯 ¡CHECKPOINT!', 900);
+          }
+        }
+
         // Cloud abyss respawn
         if (racer.y < -4.8) {
-          const safe = findSafeRespawnPoint(world, racer.z);
+          const safe = findSafeRespawnPoint(world, racer);
           racer.x = safe.x;
           racer.y = safe.y;
           racer.z = safe.z;
@@ -647,6 +871,7 @@ export function SpeedRun3DGame({
               racer.boostTimer = 1.6;
               soundFx.playBoostPad();
               spawnSmoke(racer.x, racer.y, racer.z, 4);
+              showCallout('⚡ ¡TURBO!', 900);
             }
           }
         }
@@ -666,6 +891,37 @@ export function SpeedRun3DGame({
           }
         }
 
+        // Track Hazards (jump hurdles, duck gates, harmful lane blockers)
+        if (racer.invulnTimer <= 0) {
+          for (const h of world.trackHazards) {
+            if (Math.abs(racer.z - h.z) < h.halfDepth) {
+              if (h.kind === 'jump-hurdle') {
+                if (racer.y < h.y + 0.62) {
+                  applyObstacleBonk(racer);
+                  break;
+                }
+              } else if (h.kind === 'duck-gate') {
+                if (racer.duckTimer <= 0 && racer.y < h.y + 2.15) {
+                  applyObstacleBonk(racer);
+                  break;
+                }
+              } else if (h.kind === 'lane-blocker') {
+                let hitLane = false;
+                for (const bLane of h.lanes) {
+                  if (Math.abs(racer.x - LANE_X[bLane]) < 1.0 && racer.y < h.y + 2.45) {
+                    hitLane = true;
+                    break;
+                  }
+                }
+                if (hitLane) {
+                  applyObstacleBonk(racer);
+                  break;
+                }
+              }
+            }
+          }
+        }
+
         // Sweeper Obstacles
         if (racer.invulnTimer <= 0) {
           for (const obs of world.obstacles) {
@@ -675,7 +931,6 @@ export function SpeedRun3DGame({
             const localZ = racer.z - obs.z;
             const distSq = localX * localX + localZ * localZ;
             if (distSq <= barHalf * barHalf) {
-              // Distance from point to rotating line segment of beam
               const dirX = Math.cos(angle);
               const dirZ = -Math.sin(angle);
               const perpDist = Math.abs(localX * dirZ - localZ * dirX);
@@ -684,13 +939,7 @@ export function SpeedRun3DGame({
                 const clearanceHigh = racer.duckTimer > 0 && racer.y < obs.y - 0.5;
                 const hit = obs.type === 'low-bar' ? !clearanceLow : !clearanceHigh;
                 if (hit) {
-                  racer.bonkTimer = 0.35;
-                  racer.invulnTimer = 1.15;
-                  racer.vy = 6.2;
-                  racer.grounded = false;
-                  racer.coins = Math.max(0, racer.coins - 1);
-                  soundFx.playObstacleBonk();
-                  spawnSmoke(racer.x, racer.y + 0.6, racer.z, 5);
+                  applyObstacleBonk(racer);
                   break;
                 }
               }
@@ -721,8 +970,7 @@ export function SpeedRun3DGame({
           soundFx.playRoundFinish();
           spawnSmoke(racer.x, racer.y + 0.8, racer.z, 8);
         }
-      } else if (phaseRef.current === 'READY') {
-        // Lively waiting idle bounce
+      } else if (phaseRef.current === 'READY' || phaseRef.current === 'COUNTDOWN') {
         racer.runCycle += dt * 4.5;
       } else if (phaseRef.current === 'FINISHED') {
         racer.runCycle += dt * 6;
@@ -731,7 +979,6 @@ export function SpeedRun3DGame({
       // Sync 3D Character Rig transform + expressive limbs
       rig.root.position.set(racer.x, racer.y, racer.z);
 
-      // Keep shadow glued to current platform below racer
       const groundNow = findGroundUnder(world, racer.x, racer.z, racer.y + 0.5);
       if (groundNow !== null) {
         const heightAbove = Math.max(0, racer.y - groundNow);
@@ -743,39 +990,38 @@ export function SpeedRun3DGame({
         rig.shadow.visible = false;
       }
 
-      // Squash & stretch + 3/4 expressive facing toward diagonal chase camera
       const targetScaleY =
         racer.duckTimer > 0
-          ? 0.54
+          ? 0.52
           : !racer.grounded
             ? 1.12
             : 1.0 + Math.abs(Math.sin(racer.runCycle)) * 0.05;
-      const targetScaleXZ = racer.duckTimer > 0 ? 1.24 : !racer.grounded ? 0.92 : 1.0;
+      const targetScaleXZ = racer.duckTimer > 0 ? 1.26 : !racer.grounded ? 0.92 : 1.0;
 
       rig.bodyGroup.scale.y = THREE.MathUtils.damp(rig.bodyGroup.scale.y, targetScaleY, 16, dt);
       rig.bodyGroup.scale.x = THREE.MathUtils.damp(rig.bodyGroup.scale.x, targetScaleXZ, 16, dt);
       rig.bodyGroup.scale.z = THREE.MathUtils.damp(rig.bodyGroup.scale.z, targetScaleXZ, 16, dt);
 
-      const jumpCelebrateSpin =
-        phaseRef.current === 'FINISHED'
-          ? 0.55 + Math.sin(elapsedSec * 4) * 0.25
-          : 1.78 + (racer.x - targetX) * 0.14;
+      // Straight-ahead orientation: face camera in READY/FINISHED, face down-track (-Z) while running
+      const desiredRotY =
+        phaseRef.current === 'READY' || phaseRef.current === 'FINISHED'
+          ? Math.sin(elapsedSec * 3.5) * 0.2
+          : Math.PI - (racer.x - targetX) * 0.18;
+
       rig.bodyGroup.rotation.y = THREE.MathUtils.damp(
         rig.bodyGroup.rotation.y,
-        jumpCelebrateSpin,
-        10,
+        desiredRotY,
+        11,
         dt,
       );
-      rig.bodyGroup.rotation.x = racer.bonkTimer > 0 ? -0.45 : phaseRef.current === 'PLAYING' ? 0.15 : 0;
+      rig.bodyGroup.rotation.x = racer.bonkTimer > 0 ? -0.45 : phaseRef.current === 'PLAYING' ? 0.14 : 0;
       rig.bodyGroup.position.y =
-        (racer.duckTimer > 0 ? 0.55 : 0.96) +
+        (racer.duckTimer > 0 ? 0.54 : 0.96) +
         (phaseRef.current === 'FINISHED' ? Math.abs(Math.sin(elapsedSec * 6)) * 0.55 : Math.abs(Math.sin(racer.runCycle)) * 0.09);
 
-      // Invulnerability blink after obstacle bonk
       rig.bodyGroup.visible =
         racer.invulnTimer <= 0 || Math.floor(racer.invulnTimer * 18) % 2 === 0;
 
-      // Arms & Legs swing
       const swing = phaseRef.current === 'PLAYING' && racer.grounded ? Math.sin(racer.runCycle) * 0.85 : 0;
       rig.leftLeg.rotation.x = swing;
       rig.rightLeg.rotation.x = -swing;
@@ -794,8 +1040,39 @@ export function SpeedRun3DGame({
       const elapsedSec = now / 1000;
 
       const [r1, r2] = racersRef.current;
-
       const isSolo = playerCountRef.current === 1;
+
+      if (externalPausedRef.current) {
+        raceStartPerfRef.current += frameMs;
+        countdownStartPerfRef.current += frameMs;
+        calloutUntilPerfRef.current += frameMs;
+        manualActionQueueRef.current = [];
+        renderer.render(scene, camera);
+        if (isSoftwareGl) {
+          afterDraw(tick);
+        } else {
+          rafId = requestAnimationFrame(tick);
+        }
+        return;
+      }
+
+      if (phaseRef.current === 'COUNTDOWN') {
+        const cdElapsed = now - countdownStartPerfRef.current;
+        const remaining = 3 - Math.floor(cdElapsed / 850);
+        if (remaining >= 1) {
+          if (remaining !== lastCountdownBeepRef.current) {
+            lastCountdownBeepRef.current = remaining;
+            setCountdownNum(remaining);
+            soundFx.playCountdownTick();
+          }
+        } else {
+          phaseRef.current = 'PLAYING';
+          raceStartPerfRef.current = now;
+          setPhase('PLAYING');
+          soundFx.playBoostPad();
+          showCallout('🚀 ¡A CORRER!', 900);
+        }
+      }
 
       if (phaseRef.current === 'PLAYING') {
         applyPlayerInputs(r1, r2, dt);
@@ -809,9 +1086,14 @@ export function SpeedRun3DGame({
         stepRacerPhysics(r2, redRig, dt, elapsedSec);
       }
 
-      // Animate world elements (sweepers, coins, spring rebound, finish star)
+      // Animate world elements (sweepers, hazard caps, coins, spring rebound, finish star)
       for (const obs of world.obstacles) {
         obs.pivot.rotation.y = elapsedSec * obs.speed + obs.phase;
+      }
+      for (const h of world.trackHazards) {
+        if (h.spinnerMesh) {
+          h.spinnerMesh.rotation.y = elapsedSec * 2.5;
+        }
       }
       for (const coin of world.coins) {
         if (coin.mesh.visible) {
@@ -849,6 +1131,8 @@ export function SpeedRun3DGame({
       if (phaseRef.current === 'PLAYING' && (r1.finished || (!isSolo && r2.finished))) {
         phaseRef.current = 'FINISHED';
         setPhase('FINISHED');
+        setCueP1(null);
+        setCueP2(null);
         if (isSolo) {
           setWinnerId(1);
         } else if (r1.finished && r2.finished) {
@@ -856,45 +1140,65 @@ export function SpeedRun3DGame({
         } else {
           setWinnerId(r1.finished ? 1 : 2);
         }
+
+        if (!recordedFinishRef.current) {
+          recordedFinishRef.current = true;
+          const totalScore = isSolo ? r1.coins + 10 : Math.max(r1.coins, r2.coins) + 10;
+          const res = recordMokoGameResult({
+            game: 'speed-run-3d',
+            score: totalScore,
+            playerCount: playerCountRef.current,
+          });
+          setUnlockedBadge(res.newlyUnlocked[0]?.title ?? null);
+        }
       }
 
-      // Smooth 3/4 diagonal chase camera following the leading mascot
+      // Straight-ahead frontal chase camera (no side offset!)
       const leadZ = isSolo ? r1.z : Math.min(r1.z, r2.z);
       const avgX = isSolo ? r1.x : (r1.x + r2.x) * 0.5;
       const leadY = Math.max(0, Math.min(4.5, isSolo ? r1.y : (r1.y + r2.y) * 0.5));
 
-      _camDesiredPos.set(avgX * 0.45 + 6.4, leadY + 4.3, leadZ + 7.6);
-      camera.position.lerp(_camDesiredPos, 1 - Math.exp(-5.5 * dt));
+      _camDesiredPos.set(avgX * 0.5, leadY + 4.2, leadZ + 8.0);
+      camera.position.lerp(_camDesiredPos, 1 - Math.exp(-6.0 * dt));
 
-      _camTarget.set(avgX * 0.3, leadY + 1.05, leadZ - 11.5);
-      _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-7 * dt));
+      _camTarget.set(avgX * 0.35, leadY + 1.35, leadZ - 14.0);
+      _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-7.5 * dt));
       camera.lookAt(_camLookSmooth);
 
-      // Subtle speed-boost FOV surge (wider in portrait mobile mode)
-      const baseFov = currentAspect < 1 ? 66 : 52;
+      const baseFov = currentAspect < 1 ? 66 : 54;
       const targetFov = r1.boostTimer > 0 || (!isSolo && r2.boostTimer > 0) ? baseFov + 7 : baseFov;
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
         camera.updateProjectionMatrix();
       }
 
-      // Keep sun shadow frustum centered around active racers (only when shadows enabled)
       if (cfg.shadows) {
-        sunLight.position.set(avgX + 16, leadY + 26, leadZ + 14);
+        sunLight.position.set(avgX + 14, leadY + 26, leadZ + 14);
         sunLight.target.position.set(avgX, leadY, leadZ - 10);
       }
 
-      // Throttled HUD React state sync (~10Hz only when playing or values changed)
-      if (now - lastHudPushPerf > 100) {
+      // Throttled HUD & upcoming cue React state sync (~12Hz)
+      if (now - lastHudPushPerf > 85) {
         lastHudPushPerf = now;
         setHudCoinsP1((prev) => (prev === r1.coins ? prev : r1.coins));
         setHudCoinsP2((prev) => (prev === r2.coins ? prev : r2.coins));
         const boosted = r1.boostTimer > 0 || r2.boostTimer > 0;
         setIsSpeedBoosted((prev) => (prev === boosted ? prev : boosted));
+
+        if (calloutMsgRef.current && now > calloutUntilPerfRef.current) {
+          calloutMsgRef.current = null;
+          setCalloutText(null);
+        }
+
         if (phaseRef.current === 'PLAYING') {
           setHudElapsedMs(now - raceStartPerfRef.current);
           const pct = Math.round(Math.max(0, Math.min(100, (-leadZ / Math.abs(world.finishZ)) * 100)));
           setHudProgressPct((prev) => (prev === pct ? prev : pct));
+
+          const nextCue1 = computeUpcomingCue(world, r1);
+          const nextCue2 = isSolo ? null : computeUpcomingCue(world, r2);
+          setCueP1((prev) => (prev === nextCue1 ? prev : nextCue1));
+          setCueP2((prev) => (prev === nextCue2 ? prev : nextCue2));
         }
       }
 
@@ -977,7 +1281,7 @@ export function SpeedRun3DGame({
       unregisterMemory();
       disposeAll();
     };
-  }, []);
+  }, [showCallout]);
 
   return (
     <div
@@ -990,8 +1294,12 @@ export function SpeedRun3DGame({
       {/* Dedicated Three.js Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Top HUD Overlay (Zero backdrop-blur over WebGL!) */}
-      <div className="pointer-events-none absolute top-3 inset-x-3 sm:top-4 sm:inset-x-5 z-10 flex items-start justify-between gap-2">
+      {/* Top HUD Overlay (Zero backdrop-blur over WebGL; right clearance for TV top-right buttons) */}
+      <div
+        className={`pointer-events-none absolute top-3 inset-x-3 sm:top-4 sm:inset-x-5 z-10 flex items-start justify-between gap-2 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* Top-Left: Blue & Red Coin Badges */}
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2 bg-[#0055FF] border-4 border-white rounded-2xl px-2.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
@@ -1015,7 +1323,7 @@ export function SpeedRun3DGame({
           )}
         </div>
 
-        {/* Top-Center: Stopwatch Pill */}
+        {/* Top-Center: Stopwatch */}
         <div className="flex items-center gap-2.5 bg-[#003399] border-4 border-white rounded-full px-4 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
           <svg viewBox="0 0 36 36" className="w-7 h-7 shrink-0" aria-hidden="true">
             <rect x="14" y="1" width="8" height="4" rx="1.5" fill="#FACC15" />
@@ -1030,7 +1338,7 @@ export function SpeedRun3DGame({
 
         {/* Top-Right: Course Progress Bar to Checkered Flag */}
         <div className="hidden sm:flex items-center gap-1.5 bg-[#003399] border-4 border-white rounded-full p-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
-          <div className="w-36 md:w-48 h-5 rounded-full bg-[#0f172a] overflow-hidden p-0.5">
+          <div className="w-32 md:w-44 h-5 rounded-full bg-[#0f172a] overflow-hidden p-0.5">
             <div
               className="h-full rounded-full bg-gradient-to-r from-amber-300 to-amber-500 transition-[width] duration-75"
               style={{ width: `${Math.max(4, Math.round(hudProgressPct))}%` }}
@@ -1042,31 +1350,82 @@ export function SpeedRun3DGame({
         </div>
       </div>
 
-      {/* Bottom-Left: ⚡ SPEED RUN Badge */}
-      <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-4 sm:left-5 z-10 flex items-center gap-2">
-        <div
-          className={`flex items-center gap-2 border-4 border-white rounded-2xl px-3.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)] transition-transform duration-150 ${
-            isSpeedBoosted
-              ? 'bg-[#0055FF] scale-110'
-              : 'bg-[#003399]/95 scale-100'
-          }`}
-        >
-          <span className="text-xl leading-none" aria-hidden="true">
-            ⚡
-          </span>
-          <div className="leading-tight">
-            <div className="font-display text-xs sm:text-sm font-black italic tracking-wider text-white">
-              SPEED RUN
+      {/* Big On-Screen Directional / Jump / Duck Obstacle Cue Icons */}
+      {phase === 'PLAYING' && !externalPaused && (cueP1 || cueP2) && (
+        <div className="pointer-events-none absolute top-20 sm:top-24 inset-x-4 z-15 flex justify-center">
+          {playerCount === 1 && cueP1 ? (
+            <div
+              className={`flex w-full max-w-2xl ${
+                cueP1 === 'LEFT'
+                  ? 'justify-start pl-4 sm:pl-12'
+                  : cueP1 === 'RIGHT'
+                    ? 'justify-end pr-4 sm:pr-12'
+                    : 'justify-center'
+              }`}
+            >
+              <CueCard cue={cueP1} />
             </div>
-            <div className="text-[10px] font-bold text-amber-300">
-              {isSpeedBoosted ? '¡TURBO ACTIVADO!' : 'Salta · Esquiva · Corre'}
+          ) : playerCount === 2 ? (
+            cueP1 && cueP2 && cueP1 === cueP2 ? (
+              <CueCard cue={cueP1} />
+            ) : (
+              <div className="flex items-center justify-center gap-6">
+                {cueP1 && <CueCard cue={cueP1} playerLabel="Azul" compact />}
+                {cueP2 && <CueCard cue={cueP2} playerLabel="Rojo" compact />}
+              </div>
+            )
+          ) : null}
+        </div>
+      )}
+
+      {/* Brief Boost / Checkpoint Callout */}
+      {phase === 'PLAYING' && calloutText && !cueP1 && !cueP2 && (
+        <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-15">
+          <div
+            className={`px-6 py-2.5 rounded-2xl border-4 border-white font-display text-xl sm:text-2xl font-black shadow-[0_6px_0_rgba(15,23,42,0.35)] ${
+              isSpeedBoosted ? 'bg-[#0055FF] text-white' : 'bg-emerald-500 text-slate-950'
+            }`}
+          >
+            {calloutText}
+          </div>
+        </div>
+      )}
+
+      {/* 3-2-1 Countdown Overlay */}
+      {phase === 'COUNTDOWN' && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+          <div className="px-10 py-6 rounded-[36px] bg-amber-400 border-[6px] border-white shadow-[0_12px_0_#92400e] text-slate-950 font-display text-7xl sm:text-8xl font-black">
+            {countdownNum}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom UI only in non-TV embedded mode (bottom zone stays completely clean in TV fullscreenLayout) */}
+      {!fullscreenLayout && (
+        <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-4 sm:left-5 z-10 flex items-center gap-2">
+          <div
+            className={`flex items-center gap-2 border-4 border-white rounded-2xl px-3.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)] transition-transform duration-150 ${
+              isSpeedBoosted
+                ? 'bg-[#0055FF] scale-110'
+                : 'bg-[#003399]/95 scale-100'
+            }`}
+          >
+            <span className="text-xl leading-none" aria-hidden="true">
+              ⚡
+            </span>
+            <div className="leading-tight">
+              <div className="font-display text-xs sm:text-sm font-black italic tracking-wider text-white">
+                SPEED RUN
+              </div>
+              <div className="text-[10px] font-bold text-amber-300">
+                {isSpeedBoosted ? '¡TURBO ACTIVADO!' : 'Salta · Esquiva · Corre'}
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Quick on-screen test / touch controls when playing */}
-      {phase === 'PLAYING' && (
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-28 z-10 flex items-center gap-1.5">
           <button
             type="button"
@@ -1104,14 +1463,14 @@ export function SpeedRun3DGame({
         <div className="absolute inset-0 z-20 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-5 sm:p-7 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.35)]">
             <div className="inline-block px-3 py-1 rounded-xl bg-[#0055FF] text-white text-xs font-extrabold tracking-wide">
-              EDICIÓN 3D · ESTILO FALL GUYS
+              VISTA FRONTAL · CARRERA DE OBSTÁCULOS
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
               ¡Speed Run 3D entre Nubes!
             </h2>
             <p className="text-xs sm:text-sm text-slate-700 font-medium leading-relaxed">
-              Muévete de carril (Izq/Der), salta las barras bajas, agáchate en las altas y
-              recoge todas las monedas estrella hasta la meta.
+              Sigue los iconos gigantes en pantalla: salta las vallas, agáchate en los arcos
+              morados y esquiva los muros rojos moviéndote de carril.
             </p>
 
             {/* 1 or 2 Players Switch */}
@@ -1166,6 +1525,12 @@ export function SpeedRun3DGame({
             <p className="font-mono tabular-nums text-sm font-bold text-slate-600">
               Tiempo total: {formatRaceTime(hudElapsedMs)}
             </p>
+
+            {unlockedBadge && (
+              <div className="bg-amber-400/25 border-2 border-amber-500 rounded-2xl px-3 py-2 text-xs font-extrabold text-amber-900">
+                🏅 ¡Nuevo logro desbloqueado: {unlockedBadge}!
+              </div>
+            )}
 
             {playerCount === 1 ? (
               <div className="bg-[#0055FF] text-white rounded-2xl p-4 border-2 border-white">

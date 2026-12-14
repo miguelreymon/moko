@@ -8,6 +8,7 @@ interface CartoonJumpGameProps {
   telemetry: TelemetryPacket | null;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
   showTestJumpButton?: boolean;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -44,6 +45,7 @@ export function CartoonJumpGame({
   telemetry,
   onGameStateChange,
   showTestJumpButton = true,
+  externalPaused = false,
   fullscreenLayout = false,
 }: CartoonJumpGameProps) {
   const [status, setStatus] = useState<RoundStatus>('READY');
@@ -64,6 +66,8 @@ export function CartoonJumpGame({
   const airborneRef = useRef(false);
   const remainingSecRef = useRef(30);
   const durationSecRef = useRef(30);
+  const externalPausedRef = useRef(externalPaused);
+  externalPausedRef.current = externalPaused;
 
   // Direct SVG & HUD DOM refs for 60 FPS animation without React reconciliation
   const piggyGroupRef = useRef<SVGGElement | null>(null);
@@ -92,6 +96,7 @@ export function CartoonJumpGame({
   const popIdRef = useRef(1);
 
   const triggerCharacterJump = useCallback((countInScore: boolean) => {
+    if (externalPausedRef.current) return;
     const now = performance.now();
     if (now - lastJumpTriggerRef.current < 320) return;
     lastJumpTriggerRef.current = now;
@@ -172,7 +177,8 @@ export function CartoonJumpGame({
     let lastHadSplash = false;
 
     const frame = (now: number) => {
-      const dt = Math.min((now - prevTime) / 1000, 0.05);
+      const frameMs = now - prevTime;
+      const dt = Math.min(frameMs / 1000, 0.05);
       prevTime = now;
 
       const p = physRef.current;
@@ -262,7 +268,11 @@ export function CartoonJumpGame({
       }
 
       // Countdown timer during PLAYING (imperative bar + 1Hz React state)
-      if (statusRef.current === 'PLAYING') {
+      if (statusRef.current === 'PLAYING' && externalPausedRef.current) {
+        roundEndTimeRef.current += frameMs;
+      }
+
+      if (statusRef.current === 'PLAYING' && !externalPausedRef.current) {
         const left = Math.max(0, roundEndTimeRef.current - Date.now());
         const pct = Math.max(0, Math.min(100, (left / (durationSecRef.current * 1000)) * 100));
         if (progressBarRef.current) {
@@ -606,7 +616,11 @@ export function CartoonJumpGame({
       </div>
 
       {/* Top Cartoon HUD: Jump Counter & Countdown Bar */}
-      <div className="relative z-10 p-3 sm:p-5 flex flex-wrap items-start justify-between gap-3">
+      <div
+        className={`relative z-10 p-3 sm:p-5 flex flex-wrap items-start justify-between gap-3 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* Jump Counter Card */}
         <div className="bg-white/95 text-slate-900 border-3 border-slate-900 rounded-2xl px-4 py-2.5 shadow-[0_4px_0_#0f172a] flex items-center gap-3">
           <div className="text-2xl sm:text-3xl leading-none" aria-hidden="true">
@@ -753,7 +767,7 @@ export function CartoonJumpGame({
       )}
 
       {/* Discreet test jump button (bottom-left) */}
-      {showTestJumpButton && status === 'PLAYING' && (
+      {!fullscreenLayout && showTestJumpButton && status === 'PLAYING' && (
         <button
           type="button"
           onClick={() => triggerCharacterJump(true)}

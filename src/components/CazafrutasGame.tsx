@@ -28,6 +28,7 @@ interface CazafrutasGameProps {
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
   onSwitchTo3D?: () => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -188,6 +189,7 @@ export function CazafrutasGame({
   onPlayerCountChange,
   onGameStateChange,
   onSwitchTo3D,
+  externalPaused = false,
   fullscreenLayout = false,
 }: CazafrutasGameProps) {
   const [phase, setPhase] = useState<Phase>('READY');
@@ -209,6 +211,8 @@ export function CazafrutasGame({
   const telP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef(externalPaused);
+  externalPausedRef.current = externalPaused;
 
   const itemsRef = useRef<FallingFruit[]>([]);
   const fruitElemMapRef = useRef<Map<number, SVGGElement>>(new Map());
@@ -334,7 +338,7 @@ export function CazafrutasGame({
 
   const triggerJump = useCallback(
     (slot: 1 | 2) => {
-      if (phaseRef.current !== 'PLAYING') return;
+      if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
       const p = playersRef.current[slot - 1];
       if (!p.airborne && p.yOffset <= 4) {
         p.vy = 760;
@@ -351,7 +355,7 @@ export function CazafrutasGame({
   );
 
   const moveLane = useCallback((slot: 1 | 2, delta: -1 | 1) => {
-    if (phaseRef.current !== 'PLAYING') return;
+    if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
     const p = playersRef.current[slot - 1];
     p.lane = Math.max(0, Math.min(2, p.lane + delta)) as 0 | 1 | 2;
   }, []);
@@ -517,7 +521,8 @@ export function CazafrutasGame({
     let hudSyncAccum = 0;
 
     const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const frameMs = now - lastTime;
+      const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       lastTime = now;
       const timeSec = now / 1000;
       const nextBlink = timeSec % 3.6 > 3.46;
@@ -547,7 +552,11 @@ export function CazafrutasGame({
         `translate(1040, ${(210 + Math.sin(timeSec * 2.8 + 1) * 10).toFixed(1)}) rotate(${(Math.sin(timeSec * 2) * 12).toFixed(1)}) scale(0.9)`,
       );
 
-      if (phaseRef.current === 'PLAYING') {
+      if (phaseRef.current === 'PLAYING' && externalPausedRef.current) {
+        startTimeRef.current += frameMs;
+      }
+
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         const elapsedMs = now - startTimeRef.current;
         const totalMs = durationSecRef.current * 1000;
         const remMs = Math.max(0, totalMs - elapsedMs);
@@ -1116,7 +1125,11 @@ export function CazafrutasGame({
       </div>
 
       {/* Top HUD Matching Concurso de Saltos 2D */}
-      <div className="relative z-10 p-3 sm:p-5 flex items-start justify-between gap-2 sm:gap-4">
+      <div
+        className={`relative z-10 p-3 sm:p-5 flex items-start justify-between gap-2 sm:gap-4 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         <div className="flex flex-col items-start gap-2">
           <PlayerScoreSticker player={1} jumps={scoreP1} label="FRUTAS" />
           {comboP1 >= 3 && (
@@ -1329,7 +1342,7 @@ export function CazafrutasGame({
       )}
 
       {/* Discreet on-screen lane/jump buttons for mouse/touch testing */}
-      {phase === 'PLAYING' && (
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2">
           <button
             type="button"

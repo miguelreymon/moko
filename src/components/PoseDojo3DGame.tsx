@@ -25,6 +25,7 @@ interface PoseDojo3DGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -150,6 +151,7 @@ export function PoseDojo3DGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: PoseDojo3DGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -174,11 +176,13 @@ export function PoseDojo3DGame({
     telemetryP2 ?? liveTelemetryBus.getLatest(2),
   );
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef(externalPaused);
 
   playerCountRef.current = playerCount;
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
+  externalPausedRef.current = externalPaused;
 
   const score1Ref = useRef(0);
   const score2Ref = useRef(0);
@@ -216,7 +220,7 @@ export function PoseDojo3DGame({
 
   const triggerMatchForPlayer = useCallback(
     (slot: 1 | 2, action: MotionAction) => {
-      if (phaseRef.current !== 'PLAYING') return;
+      if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
       const targetPose = DOJO_POSES[poseIdxRef.current];
       if (!targetPose || action !== targetPose.action) return;
 
@@ -601,7 +605,7 @@ export function PoseDojo3DGame({
       // Keeping (-2.95, 1.55) keeps P1 clearly beside the hologram just like the artwork!
 
       // 1) Advance gameplay countdown & pose progression
-      if (phaseRef.current === 'PLAYING') {
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         remainingRef.current = Math.max(0, remainingRef.current - dt);
         const ceilSec = Math.ceil(remainingRef.current);
         if (ceilSec !== lastSecUiPush) {
@@ -832,7 +836,11 @@ export function PoseDojo3DGame({
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top HUD Row (Exact Artwork Match · Zero backdrop-filter over WebGL) */}
-      <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-10 flex items-start justify-between gap-2">
+      <div
+        className={`pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-10 flex items-start justify-between gap-2 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* Top-Left: Blue Spiky Score Pill */}
         <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_rgba(0,34,128,0.65)]">
           <div className="scale-90 -my-2 -ml-1">
@@ -925,7 +933,11 @@ export function PoseDojo3DGame({
 
       {/* Center Live Hit / Combo Pop Cue */}
       {cueBanner && phase === 'PLAYING' && (
-        <div className="pointer-events-none absolute top-[132px] sm:top-[146px] left-1/2 -translate-x-1/2 z-20 animate-pop-in">
+        <div
+          className={`pointer-events-none ${
+            fullscreenLayout ? 'top-[206px] sm:top-[224px]' : 'top-[132px] sm:top-[146px]'
+          } absolute left-1/2 -translate-x-1/2 z-20 animate-pop-in`}
+        >
           <div
             className="px-5 py-1.5 rounded-full bg-[#22C55E] border-[3px] border-white text-white font-cartoon text-base sm:text-xl font-bold shadow-[0_4px_0_#15803D] whitespace-nowrap"
             style={{ textShadow: '0 2px 0 #14532D' }}
@@ -935,10 +947,10 @@ export function PoseDojo3DGame({
         </div>
       )}
 
-      {/* Bottom-Center Instruction Pill (Exact Artwork Match: White Pill + Blue Border + Blue Pose Silhouette) */}
+      {/* Pose Instruction Pill (Placed under title in fullscreen TV mode so bottom stays clean) */}
       <div
         className={`pointer-events-none ${
-          fullscreenLayout ? 'bottom-16' : 'bottom-4'
+          fullscreenLayout ? 'top-[132px] sm:top-[148px]' : 'bottom-4'
         } absolute left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 max-w-[92vw]`}
       >
         {/* Left Comic Rays */}
@@ -962,8 +974,8 @@ export function PoseDojo3DGame({
         </div>
       </div>
 
-      {/* Compact On-Screen Pose Buttons (bottom-left during play for keyboard/touch convenience) */}
-      {phase === 'PLAYING' && (
+      {/* Compact On-Screen Pose Buttons (bottom-left during play for non-TV embedded mode) */}
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="absolute bottom-2.5 left-2.5 sm:bottom-4 sm:left-4 z-20 flex flex-wrap gap-1 max-w-[230px]">
           {DOJO_POSES.slice(0, 6).map((p) => (
             <button

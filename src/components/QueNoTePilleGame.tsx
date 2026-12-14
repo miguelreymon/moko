@@ -13,6 +13,7 @@ interface QueNoTePilleGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -59,6 +60,7 @@ export function QueNoTePilleGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: QueNoTePilleGameProps) {
   const [phase, setPhase] = useState<Phase>('READY');
@@ -75,6 +77,8 @@ export function QueNoTePilleGame({
   const telP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef(externalPaused);
+  externalPausedRef.current = externalPaused;
 
   const obstaclesRef = useRef<TrackObstacle[]>([]);
   const nextIdRef = useRef(1);
@@ -129,7 +133,7 @@ export function QueNoTePilleGame({
   }, [onGameStateChange]);
 
   const triggerJump = useCallback((slot: 1 | 2) => {
-    if (phaseRef.current !== 'PLAYING') return;
+    if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
     const r = runnersRef.current[slot - 1];
     if (r.jumpOffset <= 4) {
       r.vy = 580;
@@ -139,7 +143,7 @@ export function QueNoTePilleGame({
   }, []);
 
   const moveLane = useCallback((slot: 1 | 2, delta: -1 | 1) => {
-    if (phaseRef.current !== 'PLAYING') return;
+    if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
     const r = runnersRef.current[slot - 1];
     r.lane = Math.max(0, Math.min(2, r.lane + delta)) as 0 | 1 | 2;
   }, []);
@@ -300,7 +304,8 @@ export function QueNoTePilleGame({
     const maxDpr = _tier === 'high' ? 2 : 2;
 
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      const frameMs = now - lastTime;
+      const dt = Math.min(0.05, frameMs / 1000);
       lastTime = now;
       runTime += dt;
 
@@ -325,7 +330,11 @@ export function QueNoTePilleGame({
             ctx.translate((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 10);
           }
 
-          if (phaseRef.current === 'PLAYING') {
+          if (phaseRef.current === 'PLAYING' && externalPausedRef.current) {
+            startTimeRef.current += frameMs;
+          }
+
+          if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
             const elapsedSec = (now - startTimeRef.current) / 1000;
             const rem = Math.max(0, Math.ceil(ROUND_SEC - elapsedSec));
             const allHumansOut =
@@ -690,7 +699,11 @@ export function QueNoTePilleGame({
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
 
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 flex-wrap">
+      <div
+        className={`pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 flex-wrap ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2 bg-red-600 border-2 border-white rounded-2xl px-3 py-1.5 shadow-lg">
             <RedHudHead className="w-7 h-7" />
@@ -715,7 +728,7 @@ export function QueNoTePilleGame({
         </div>
       </div>
 
-      {phase === 'PLAYING' && (
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="absolute bottom-14 left-4 z-20 flex items-center gap-2">
           <button
             type="button"

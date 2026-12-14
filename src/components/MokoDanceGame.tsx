@@ -17,6 +17,7 @@ interface MokoDanceGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -68,6 +69,7 @@ export function MokoDanceGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: MokoDanceGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -92,8 +94,10 @@ export function MokoDanceGame({
   const phaseRef = useRef<Phase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef(externalPaused);
   playerCountRef.current = playerCount;
   onGameStateRef.current = onGameStateChange;
+  externalPausedRef.current = externalPaused;
 
   const telP1Ref = useRef<TelemetryPacket | null>(
     telemetryP1 ?? liveTelemetryBus.getLatest(1),
@@ -377,7 +381,8 @@ export function MokoDanceGame({
     let lastSnapKey = '';
 
     const frame = (now: number) => {
-      const dtSec = Math.min(0.05, Math.max(0.004, (now - lastMs) / 1000));
+      const frameMs = now - lastMs;
+      const dtSec = Math.min(0.05, Math.max(0.004, frameMs / 1000));
       lastMs = now;
 
       const sk1 =
@@ -408,9 +413,19 @@ export function MokoDanceGame({
         (targetCrouch - fallbackStateRef.current.crouch) * Math.min(1, dtSec * 12);
 
       const curPhase = phaseRef.current;
+      const isActiveRound =
+        curPhase === 'DANCING' || curPhase === 'FROZEN' || curPhase === 'CAUGHT_MOVING';
+
+      if (isActiveRound && externalPausedRef.current) {
+        gameStartMsRef.current += frameMs;
+        subPhaseEndMsRef.current += frameMs;
+        freezeStartedMsRef.current += frameMs;
+        caughtUntilMsRef.current += frameMs;
+        nextBeatMsRef.current += frameMs;
+      }
 
       // Clock & Music & Freeze Dance rules when playing
-      if (curPhase === 'DANCING' || curPhase === 'FROZEN' || curPhase === 'CAUGHT_MOVING') {
+      if (isActiveRound && !externalPausedRef.current) {
         const elapsedTotalSec = (now - gameStartMsRef.current) / 1000;
         const rem = Math.max(0, Math.ceil(ROUND_SEC - elapsedTotalSec));
         if (rem !== lastUiRem) {
@@ -627,7 +642,11 @@ export function MokoDanceGame({
       )}
 
       {/* Top HUD */}
-      <div className="relative z-20 p-3 sm:p-4 flex items-center justify-between gap-2 flex-wrap pointer-events-none">
+      <div
+        className={`relative z-20 p-3 sm:p-4 flex items-center justify-between gap-2 flex-wrap pointer-events-none ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         <div className="flex items-center gap-2 pointer-events-auto">
           <div className="flex items-center gap-2 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-white rounded-2xl px-3.5 py-1.5 shadow-[0_4px_0_#002280]">
             <BlueHudHead className="w-8 h-8" />
@@ -743,7 +762,7 @@ export function MokoDanceGame({
       )}
 
       {/* Bottom Music Groove Footer Bar while dancing */}
-      {phase === 'DANCING' && (
+      {!fullscreenLayout && phase === 'DANCING' && (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
           <div className="inline-flex items-center gap-2 bg-slate-950/85 border-2 border-fuchsia-400 rounded-full px-4 py-1.5 text-xs font-extrabold text-fuchsia-200 shadow-lg">
             <Volume2 className="w-4 h-4 text-fuchsia-400 animate-pulse" />

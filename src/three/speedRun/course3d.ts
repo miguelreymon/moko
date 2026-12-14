@@ -38,6 +38,25 @@ export interface SweeperObstacle {
   type: 'low-bar' | 'high-bar';
 }
 
+export type TrackHazardKind = 'jump-hurdle' | 'duck-gate' | 'lane-blocker';
+
+export interface TrackHazard {
+  id: string;
+  kind: TrackHazardKind;
+  z: number;
+  y: number; // platform topY
+  lanes: number[]; // blocked lane indices 0, 1, 2
+  halfDepth: number;
+  mesh: THREE.Group;
+  spinnerMesh?: THREE.Mesh;
+}
+
+export interface CheckpointGate {
+  z: number;
+  y: number;
+  bannerMesh: THREE.Mesh;
+}
+
 export interface CollectibleCoin {
   mesh: THREE.Group;
   x: number;
@@ -53,6 +72,8 @@ export interface SkyCourseWorld {
   boostPads: BoostPadZone[];
   springPads: SpringPadZone[];
   obstacles: SweeperObstacle[];
+  trackHazards: TrackHazard[];
+  checkpoints: CheckpointGate[];
   coins: CollectibleCoin[];
   clouds: THREE.Group[];
   finishStar: THREE.Mesh;
@@ -86,8 +107,12 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
   const boostPads: BoostPadZone[] = [];
   const springPads: SpringPadZone[] = [];
   const obstacles: SweeperObstacle[] = [];
+  const trackHazards: TrackHazard[] = [];
+  const checkpoints: CheckpointGate[] = [];
   const coins: CollectibleCoin[] = [];
   const clouds: THREE.Group[] = [];
+
+  const laneDashGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.03, 1.35));
 
   const addPlatformBlock = (cx: number, cz: number, w: number, d: number, topY = 0) => {
     const cliffH = 3.2;
@@ -107,9 +132,20 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     grass.castShadow = true;
     group.add(grass);
 
+    // Clear white lane dashes between the 3 lanes (-1.25 and +1.25) for frontal camera clarity
+    const zStart = cz + d / 2;
+    const zEnd = cz - d / 2;
+    for (let dz = zStart - 1.4; dz >= zEnd + 1.4; dz -= 2.8) {
+      for (const lx of [-1.25, 1.25]) {
+        const dash = new THREE.Mesh(laneDashGeo, mats.laneLine);
+        dash.position.set(cx + lx, topY + 0.015, dz);
+        group.add(dash);
+      }
+    }
+
     platforms.push({
-      zStart: cz + d / 2,
-      zEnd: cz - d / 2,
+      zStart,
+      zEnd,
       xMin: cx - w / 2,
       xMax: cx + w / 2,
       topY,
@@ -121,12 +157,12 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
 
   // Stepping islands + obstacle segments
   const segmentCenters = [
-    { z: -31, w: 8.2, d: 12, y: 0 },
-    { z: -47, w: 8.2, d: 14, y: 0.35 },
+    { z: -31, w: 8.4, d: 13, y: 0 },
+    { z: -47, w: 8.4, d: 15, y: 0.35 },
     { z: -65, w: 8.4, d: 16, y: 0.35 },
-    { z: -85, w: 8.2, d: 18, y: 0.7 },
+    { z: -85, w: 8.4, d: 18, y: 0.7 },
     { z: -107, w: 8.4, d: 18, y: 0.7 },
-    { z: -129, w: 8.2, d: 20, y: 1.0 },
+    { z: -129, w: 8.4, d: 20, y: 1.0 },
     { z: -153, w: 8.4, d: 20, y: 1.0 },
     { z: -178, w: 8.4, d: 22, y: 1.2 },
     { z: -204, w: 8.4, d: 22, y: 1.2 },
@@ -165,8 +201,8 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
   };
 
   addBoostPad(0, -14, 0);
-  addBoostPad(-2.2, -62, 0.35);
-  addBoostPad(2.2, -104, 0.7);
+  addBoostPad(-2.5, -62, 0.35);
+  addBoostPad(2.5, -104, 0.7);
   addBoostPad(0, -150, 1.0);
   addBoostPad(0, -198, 1.2);
 
@@ -197,11 +233,155 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
   };
 
   addSpringPad(0, -35, 0);
-  addSpringPad(2.2, -71, 0.35);
-  addSpringPad(-2.2, -114, 0.7);
+  addSpringPad(2.5, -71, 0.35);
+  addSpringPad(-2.5, -114, 0.7);
   addSpringPad(0, -161, 1.0);
 
-  // Fall Guys Sweeper Bars / High Duck Bars
+  // Full-Width Jump Hurdles (yellow/orange low barriers -> JUMP)
+  const hurdlePostGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.05, 10));
+  const hurdleBarGeo = trackGeo(new THREE.BoxGeometry(7.6, 0.42, 0.38));
+  const hurdleStripeGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.44, 0.42));
+
+  const addJumpHurdle = (id: string, z: number, topY: number) => {
+    const g = new THREE.Group();
+    g.position.set(0, topY, z);
+
+    for (const sx of [-3.6, 3.6]) {
+      const post = new THREE.Mesh(hurdlePostGeo, mats.obstacleTrim);
+      post.position.set(sx, 0.52, 0);
+      post.castShadow = true;
+      g.add(post);
+    }
+
+    const bar = new THREE.Mesh(hurdleBarGeo, mats.jumpHurdle);
+    bar.position.set(0, 0.58, 0);
+    bar.castShadow = true;
+    g.add(bar);
+
+    for (const sx of [-2.5, 0, 2.5]) {
+      const stripe = new THREE.Mesh(hurdleStripeGeo, mats.cloudWhite);
+      stripe.position.set(sx, 0.58, 0);
+      g.add(stripe);
+    }
+
+    group.add(g);
+    trackHazards.push({
+      id,
+      kind: 'jump-hurdle',
+      z,
+      y: topY,
+      lanes: [0, 1, 2],
+      halfDepth: 0.65,
+      mesh: g,
+    });
+  };
+
+  // Full-Width Duck Gates (violet overhead beams -> DUCK)
+  const gatePostGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.25, 2.6, 12));
+  const gateBeamGeo = trackGeo(new THREE.BoxGeometry(7.8, 0.78, 0.55));
+  const gateArrowGeo = trackGeo(new THREE.ConeGeometry(0.32, 0.52, 4));
+
+  const addDuckGate = (id: string, z: number, topY: number) => {
+    const g = new THREE.Group();
+    g.position.set(0, topY, z);
+
+    for (const sx of [-3.7, 3.7]) {
+      const post = new THREE.Mesh(gatePostGeo, mats.duckGate);
+      post.position.set(sx, 1.3, 0);
+      post.castShadow = true;
+      g.add(post);
+    }
+
+    const beam = new THREE.Mesh(gateBeamGeo, mats.duckGate);
+    beam.position.set(0, 1.65, 0);
+    beam.castShadow = true;
+    g.add(beam);
+
+    // Downward pointing chevrons on the gate beam
+    for (const sx of [-2.5, 0, 2.5]) {
+      const arrow = new THREE.Mesh(gateArrowGeo, mats.obstacleTrim);
+      arrow.rotation.x = Math.PI;
+      arrow.position.set(sx, 1.65, 0.34);
+      g.add(arrow);
+    }
+
+    group.add(g);
+    trackHazards.push({
+      id,
+      kind: 'duck-gate',
+      z,
+      y: topY,
+      lanes: [0, 1, 2],
+      halfDepth: 0.7,
+      mesh: g,
+    });
+  };
+
+  // Harmful Tall Lane Blockers (red spiky bumper walls in specific lanes -> DODGE LEFT/RIGHT)
+  const blockerBodyGeo = trackGeo(new THREE.BoxGeometry(2.05, 2.35, 1.15));
+  const blockerCapGeo = trackGeo(new THREE.CylinderGeometry(1.15, 1.15, 0.35, 14));
+  const blockerSpikeGeo = trackGeo(new THREE.ConeGeometry(0.24, 0.55, 8));
+
+  const addLaneBlocker = (id: string, z: number, topY: number, lanes: number[]) => {
+    const g = new THREE.Group();
+    g.position.set(0, topY, z);
+    let spinnerMesh: THREE.Mesh | undefined;
+
+    for (const laneIdx of lanes) {
+      const lx = LANE_X[laneIdx];
+      const block = new THREE.Mesh(blockerBodyGeo, mats.laneHazard);
+      block.position.set(lx, 1.18, 0);
+      block.castShadow = true;
+      block.receiveShadow = true;
+      g.add(block);
+
+      const cap = new THREE.Mesh(blockerCapGeo, mats.obstacleTrim);
+      cap.position.set(lx, 2.45, 0);
+      cap.castShadow = true;
+      g.add(cap);
+      if (!spinnerMesh) spinnerMesh = cap;
+
+      // Warning spikes facing oncoming players (+Z)
+      for (const [sx, sy] of [
+        [-0.55, 1.55],
+        [0.55, 1.55],
+        [0, 0.95],
+      ]) {
+        const spike = new THREE.Mesh(blockerSpikeGeo, mats.cloudWhite);
+        spike.rotation.x = Math.PI / 2;
+        spike.position.set(lx + sx, sy, 0.78);
+        g.add(spike);
+      }
+    }
+
+    group.add(g);
+    trackHazards.push({
+      id,
+      kind: 'lane-blocker',
+      z,
+      y: topY,
+      lanes,
+      halfDepth: 0.9,
+      mesh: g,
+      spinnerMesh,
+    });
+  };
+
+  // Paced, varied obstacle layout across the 230m frontal course
+  addJumpHurdle('hurdle-1', -21, 0);
+  addLaneBlocker('blocker-1', -44, 0.35, [1]); // Center blocked -> Dodge Left or Right
+  addDuckGate('duck-1', -53, 0.35);
+  addLaneBlocker('blocker-2', -81, 0.7, [0, 1]); // Left & Center blocked -> Dodge Right!
+  addDuckGate('duck-2', -94, 0.7);
+  addLaneBlocker('blocker-3', -109, 0.7, [1, 2]); // Center & Right blocked -> Dodge Left!
+  addJumpHurdle('hurdle-2', -126, 1.0);
+  addLaneBlocker('blocker-4', -147, 1.0, [0, 2]); // Outer lanes blocked -> Center safe!
+  addDuckGate('duck-3', -173, 1.2);
+  addLaneBlocker('blocker-5', -187, 1.2, [0, 1]); // Dodge Right!
+  addJumpHurdle('hurdle-3', -202, 1.2);
+  addLaneBlocker('blocker-6', -212, 1.2, [1]); // Final center dodge!
+
+  // Fall Guys Rotating Sweepers (placed cleanly between lane hazards)
   const postGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 1.9, 12));
   const beamGeo = trackGeo(new THREE.CylinderGeometry(0.26, 0.26, 5.4, 14));
   const capRingGeo = trackGeo(new THREE.SphereGeometry(0.36, 12, 10));
@@ -246,13 +426,35 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     });
   };
 
-  addSweeper(0, -49, 0.35, 'low-bar', 1.6);
-  addSweeper(0, -86, 0.7, 'high-bar', -1.8);
-  addSweeper(0, -130, 1.0, 'low-bar', 2.1);
-  addSweeper(0, -179, 1.2, 'high-bar', -2.0);
-  addSweeper(0, -208, 1.2, 'low-bar', 2.3);
+  addSweeper(0, -64, 0.35, 'low-bar', 1.6);
+  addSweeper(0, -135, 1.0, 'high-bar', -1.85);
+  addSweeper(0, -180, 1.2, 'low-bar', 2.05);
 
-  // Collectible Spinning Golden Star Coins
+  // Emerald Checkpoint Gates
+  const cpPoleGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 3.8, 10));
+  const cpBannerGeo = trackGeo(new THREE.BoxGeometry(7.6, 0.55, 0.2));
+
+  const addCheckpoint = (z: number, topY: number) => {
+    const cg = new THREE.Group();
+    cg.position.set(0, topY, z);
+    for (const sx of [-3.8, 3.8]) {
+      const p = new THREE.Mesh(cpPoleGeo, mats.checkpointPole);
+      p.position.set(sx, 1.9, 0);
+      p.castShadow = true;
+      cg.add(p);
+    }
+    const banner = new THREE.Mesh(cpBannerGeo, mats.checkpointPole);
+    banner.position.set(0, 3.55, 0);
+    cg.add(banner);
+    group.add(cg);
+    checkpoints.push({ z, y: topY, bannerMesh: banner });
+  };
+
+  addCheckpoint(-60, 0.35);
+  addCheckpoint(-122, 1.0);
+  addCheckpoint(-170, 1.2);
+
+  // Collectible Spinning Golden Star Coins placed along safe lines & spring arcs
   const coinRimGeo = trackGeo(new THREE.CylinderGeometry(0.55, 0.55, 0.16, 20));
   coinRimGeo.rotateX(Math.PI / 2);
   const starShape = createStarShape(0.32, 0.14);
@@ -270,27 +472,26 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     [2.5, 1.1, -18],
     [0, 1.1, -30],
     [0, 3.0, -39], // High after spring
-    [-2.5, 1.45, -46],
-    [2.5, 1.45, -46],
-    [0, 1.45, -52],
-    [-2.2, 1.45, -66],
-    [2.2, 3.2, -75], // High after spring
-    [-2.5, 1.8, -83],
-    [2.5, 1.8, -83],
-    [0, 1.8, -90],
-    [2.2, 1.8, -108],
-    [-2.2, 3.4, -118], // High after spring
-    [0, 2.1, -126],
-    [-2.5, 2.1, -134],
-    [2.5, 2.1, -134],
+    [-2.5, 1.45, -44],
+    [2.5, 1.45, -44],
+    [0, 1.1, -53],
+    [-2.5, 1.45, -66],
+    [2.5, 3.2, -75], // High after spring
+    [2.5, 1.8, -81],
+    [-2.5, 1.8, -88],
+    [0, 1.4, -94],
+    [-2.5, 1.8, -109],
+    [-2.5, 3.4, -118], // High after spring
+    [0, 2.2, -126],
+    [0, 2.1, -147],
     [0, 2.1, -155],
     [0, 3.8, -166], // High after spring
-    [-2.5, 2.3, -175],
-    [2.5, 2.3, -175],
-    [0, 2.3, -184],
-    [-2.5, 2.3, -202],
-    [2.5, 2.3, -202],
-    [0, 2.3, -216],
+    [-2.5, 2.3, -176],
+    [2.5, 2.3, -187],
+    [0, 2.7, -202],
+    [-2.5, 2.3, -212],
+    [2.5, 2.3, -212],
+    [0, 2.3, -219],
   ];
 
   for (const [x, y, z] of coinPositions) {
@@ -436,6 +637,8 @@ export function buildSkyCourseWorld(mats: SpeedRunMaterials): SkyCourseWorld {
     boostPads,
     springPads,
     obstacles,
+    trackHazards,
+    checkpoints,
     coins,
     clouds,
     finishStar,

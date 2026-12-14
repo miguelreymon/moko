@@ -20,6 +20,7 @@ interface TopoLocoGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -200,6 +201,7 @@ export function TopoLocoGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: TopoLocoGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -223,8 +225,10 @@ export function TopoLocoGame({
   const phaseRef = useRef<Phase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef<boolean>(externalPaused);
   playerCountRef.current = playerCount;
   onGameStateRef.current = onGameStateChange;
+  externalPausedRef.current = externalPaused;
 
   const telP1Ref = useRef<TelemetryPacket | null>(
     telemetryP1 ?? liveTelemetryBus.getLatest(1),
@@ -692,7 +696,7 @@ export function TopoLocoGame({
 
       // 2. Gameplay Loop: Timer, Spawning, Mole Animation & Whack Collision
       const holes = holesRef.current;
-      if (phaseRef.current === 'PLAYING') {
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         remainingRef.current = Math.max(0, remainingRef.current - dt);
         if (remainingRef.current <= 0) {
           setRemainingSec(0);
@@ -880,7 +884,11 @@ export function TopoLocoGame({
       )}
 
       {/* TOP HUD (Exact match to Topo Loco artwork: Blue Moko PUNTOS + Wooden Logo + Stopwatch & Pause) */}
-      <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2">
+      <div
+        className={`pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* Top-Left: Blue Spiky Moko Points Capsule */}
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">
@@ -972,7 +980,7 @@ export function TopoLocoGame({
             </span>
           </div>
 
-          {(phase === 'PLAYING' || phase === 'PAUSED') && (
+          {!fullscreenLayout && (phase === 'PLAYING' || phase === 'PAUSED') && (
             <button
               type="button"
               onClick={(e) => {
@@ -1010,8 +1018,8 @@ export function TopoLocoGame({
         </div>
       )}
 
-      {/* Subtle bottom-left control status during play */}
-      {phase === 'PLAYING' && (
+      {/* Subtle bottom-left control status during play (hidden in TV fullscreenLayout) */}
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="pointer-events-none absolute bottom-16 sm:bottom-4 left-4 z-20 hidden sm:flex items-center gap-2 bg-[#0F2461]/85 border-2 border-[#93C5FD] text-white px-3.5 py-1.5 rounded-full text-xs font-bold shadow">
           {handsConnected ? (
             <>

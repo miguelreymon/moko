@@ -19,6 +19,7 @@ interface ArBlocksGameProps {
   playerCount?: 1 | 2;
   onPlayerCountChange?: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
   localVideoRef?: RefObject<HTMLVideoElement | null>;
 }
@@ -747,6 +748,7 @@ export function ArBlocksGame({
   playerCount = 1,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
   localVideoRef,
 }: ArBlocksGameProps) {
@@ -778,8 +780,10 @@ export function ArBlocksGame({
   const phaseRef = useRef<Phase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
   const visualStyleRef = useRef<BlockVisualStyle>(visualStyle);
+  const externalPausedRef = useRef(externalPaused);
   playerCountRef.current = playerCount;
   visualStyleRef.current = visualStyle;
+  externalPausedRef.current = externalPaused;
 
   const roundRef = useRef(0);
   const countdownLeftRef = useRef(COUNTDOWN_SEC);
@@ -1065,7 +1069,7 @@ export function ArBlocksGame({
 
       spawnPopRef.current = Math.min(1, spawnPopRef.current + dt * 6);
 
-      if (phaseRef.current === 'COUNTDOWN') {
+      if (phaseRef.current === 'COUNTDOWN' && !externalPausedRef.current) {
         countdownLeftRef.current = Math.max(0, countdownLeftRef.current - dt);
         touchedIdsRef.current = activeTouched;
         hitPointsRef.current = activeHits;
@@ -1118,7 +1122,7 @@ export function ArBlocksGame({
             }
           }
         }
-      } else if (phaseRef.current === 'JUDGING') {
+      } else if (phaseRef.current === 'JUDGING' && !externalPausedRef.current) {
         judgeLeftRef.current -= dt;
         if (judgeLeftRef.current <= 0) {
           if (judgeOutcomeRef.current === 'SAFE') {
@@ -1269,7 +1273,11 @@ export function ArBlocksGame({
 
         {/* MOKO BRAND TOP HUD */}
         {phase !== 'READY' && (
-          <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 flex items-start justify-between gap-2 z-20">
+          <div
+            className={`pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 flex items-start justify-between gap-2 z-20 ${
+              fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+            }`}
+          >
             {/* Top-Left: Blue Spiky Mascot Rounds Counter */}
             <div className="relative flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">
               {/* Comic yellow rays */}
@@ -1491,8 +1499,8 @@ export function ArBlocksGame({
           </div>
         )}
 
-        {/* Quick 3D / 2D Dibujo Switcher during play (bottom-left corner) */}
-        {phase !== 'READY' && !webglUnavailable && (
+        {/* Quick 3D / 2D Dibujo Switcher during play (hidden in fullscreen TV mode for clean bottom) */}
+        {!fullscreenLayout && phase !== 'READY' && !webglUnavailable && (
           <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1 p-1 rounded-2xl bg-[#0F2461]/90 border-2 border-[#93C5FD] shadow-[0_4px_0_#002280]">
             <button
               type="button"
@@ -1523,7 +1531,11 @@ export function ArBlocksGame({
 
         {/* Camera prompt if active without body in view */}
         {phase === 'COUNTDOWN' && hasLiveCamera && !hasBodyDetected && (
-          <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-20 bg-[#FFFDF8] border-[3px] border-[#0044CC] text-[#0044CC] px-5 py-1.5 rounded-full font-cartoon text-xs sm:text-sm font-bold shadow-[0_4px_0_#002280] whitespace-nowrap">
+          <div
+            className={`pointer-events-none ${
+              fullscreenLayout ? 'top-24 sm:top-28' : 'bottom-16'
+            } absolute left-1/2 -translate-x-1/2 z-20 bg-[#FFFDF8] border-[3px] border-[#0044CC] text-[#0044CC] px-5 py-1.5 rounded-full font-cartoon text-xs sm:text-sm font-bold shadow-[0_4px_0_#002280] whitespace-nowrap`}
+          >
             ¡Colócate delante de la cámara para ver tu cuerpo!
           </div>
         )}

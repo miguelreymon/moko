@@ -75,20 +75,13 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
   connected,
   telemetry = null,
   previewFrame = null,
-  label = 'Móvil',
 }: MiniSkeletonViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const statusSpanRef = useRef<HTMLSpanElement | null>(null);
-  const actionSpanRef = useRef<HTMLSpanElement | null>(null);
-  const lastStatusTextRef = useRef<string>('');
-  const lastActionTextRef = useRef<string>('');
   const connectedRef = useRef<boolean>(connected);
-  const labelRef = useRef<string>(label);
 
   connectedRef.current = connected;
-  labelRef.current = label;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -111,34 +104,6 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
       if (dirtyTelemetry) {
         dirtyTelemetry = false;
         const pkt = pendingPkt;
-        const activePrimary =
-          pkt && pkt.primaryAction !== 'IDLE'
-            ? pkt.primaryAction
-            : pkt?.p2 && pkt.p2.primaryAction !== 'IDLE'
-              ? pkt.p2.primaryAction
-              : null;
-        const actionMeta = activePrimary ? ACTION_META[activePrimary] : null;
-        const isAnyCalibrated = Boolean(pkt?.calibrated || pkt?.p2?.calibrated);
-        const progressPct = Math.round(
-          Math.max(pkt?.calibrationProgress ?? 0, pkt?.p2?.calibrationProgress ?? 0) * 100,
-        );
-
-        const statusText = !connectedRef.current
-          ? `Sin ${labelRef.current.toLowerCase()}`
-          : !isAnyCalibrated
-            ? `Calibrando ${progressPct}%`
-            : 'En directo ✅';
-        const actionText = actionMeta ? `${actionMeta.emoji} ${actionMeta.shortLabel}` : 'Listo';
-
-        if (statusSpanRef.current && statusText !== lastStatusTextRef.current) {
-          lastStatusTextRef.current = statusText;
-          statusSpanRef.current.textContent = statusText;
-        }
-        if (actionSpanRef.current && actionText !== lastActionTextRef.current) {
-          lastActionTextRef.current = actionText;
-          actionSpanRef.current.textContent = actionText;
-        }
-
         const c = canvasRef.current;
         const ctx = ctxRef.current;
         if (c && ctx) {
@@ -217,38 +182,22 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
       unsubTel();
       unsubPrev();
     };
-  }, [connected, telemetry, previewFrame, label]);
+  }, [connected, telemetry, previewFrame]);
 
   return (
-    <div className="bg-slate-950/92 border border-slate-700/90 rounded-2xl p-2 shadow-2xl w-48 sm:w-56 select-none">
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <span ref={statusSpanRef} className="text-[11px] font-bold text-slate-100 truncate">
-          {connected ? 'En directo ✅' : `Sin ${label.toLowerCase()}`}
-        </span>
-        <span ref={actionSpanRef} className="text-[11px] font-bold text-amber-300 truncate max-w-[92px]">
-          Listo
-        </span>
-      </div>
-
-      <div className="relative w-full aspect-video rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
-        <img
-          ref={imgRef}
-          alt="Vista en directo de la cámara"
-          style={{ display: 'none' }}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
-        <canvas
-          ref={canvasRef}
-          width={192}
-          height={108}
-          className="relative z-10 w-full h-full block"
-        />
-        {!connected && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center text-[11px] text-slate-400 text-center px-2">
-            Esperando cámara del móvil
-          </div>
-        )}
-      </div>
+    <div className="relative w-44 sm:w-52 aspect-video overflow-hidden select-none">
+      <img
+        ref={imgRef}
+        alt="Vista en directo de la cámara"
+        style={{ display: 'none' }}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+      <canvas
+        ref={canvasRef}
+        width={192}
+        height={108}
+        className="relative z-10 w-full h-full block"
+      />
     </div>
   );
 });

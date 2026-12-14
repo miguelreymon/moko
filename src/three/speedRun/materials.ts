@@ -17,6 +17,11 @@ export interface SpeedRunMaterials {
   springRedCap: THREE.MeshStandardMaterial;
   obstacleBeam: THREE.MeshStandardMaterial;
   obstacleTrim: THREE.MeshStandardMaterial;
+  jumpHurdle: THREE.MeshStandardMaterial;
+  duckGate: THREE.MeshStandardMaterial;
+  laneHazard: THREE.MeshStandardMaterial;
+  checkpointPole: THREE.MeshStandardMaterial;
+  laneLine: THREE.MeshStandardMaterial;
   goldCoin: THREE.MeshStandardMaterial;
   cloudWhite: THREE.MeshStandardMaterial;
   castleWall: THREE.MeshStandardMaterial;
@@ -156,6 +161,31 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     roughness: 0.32,
     metalness: 0.15,
   });
+  const jumpHurdle = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.36,
+    metalness: 0.08,
+  });
+  const duckGate = new THREE.MeshStandardMaterial({
+    color: 0x9333ea,
+    roughness: 0.36,
+    metalness: 0.08,
+  });
+  const laneHazard = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    roughness: 0.38,
+    metalness: 0.08,
+  });
+  const checkpointPole = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    roughness: 0.38,
+    metalness: 0.1,
+  });
+  const laneLine = new THREE.MeshStandardMaterial({
+    color: 0xfefce8,
+    roughness: 0.72,
+    metalness: 0,
+  });
   const goldCoin = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xd97706,
@@ -221,6 +251,11 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     springRedCap,
     obstacleBeam,
     obstacleTrim,
+    jumpHurdle,
+    duckGate,
+    laneHazard,
+    checkpointPole,
+    laneLine,
     goldCoin,
     cloudWhite,
     castleWall,
@@ -250,6 +285,11 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     springRedCap,
     obstacleBeam,
     obstacleTrim,
+    jumpHurdle,
+    duckGate,
+    laneHazard,
+    checkpointPole,
+    laneLine,
     goldCoin,
     cloudWhite,
     castleWall,

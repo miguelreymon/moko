@@ -2,16 +2,22 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
+  CheckCircle2,
   Home,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   QrCode,
   RefreshCw,
   RotateCcw,
+  Settings,
   SlidersHorizontal,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import { PRESET_VIDEOS } from '../data/presets';
@@ -152,6 +158,10 @@ export function TvScreenMode({
   const [muted, setMuted] = useState(() => initialMuted ?? getStoredMuted());
   const [showEditor, setShowEditor] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
+  const [showStartupQr, setShowStartupQr] = useState(() => startInMenu);
+  const [showGameSettings, setShowGameSettings] = useState(false);
+  const [gamePaused, setGamePaused] = useState(false);
+  const [gameInstanceKey, setGameInstanceKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [roomCode, setRoomCode] = useState<string>(
@@ -216,6 +226,7 @@ export function TvScreenMode({
         setPresence(pres);
         if (pres.mobileConnected) {
           setShowPairingModal(false);
+          setShowStartupQr(false);
           const snap: GameStateSnapshot = lastSnapshotRef.current ?? {
             game: activeGameRef.current,
             status: 'READY',
@@ -242,14 +253,17 @@ export function TvScreenMode({
           };
           client.sendGameState(snap);
           setShowPairingModal(false);
+          setShowStartupQr(false);
           return { ...prev, tvConnected: true, mobileConnected: true };
         });
         liveTelemetryBus.publishTelemetry(packet);
       },
       onPreviewFrame: (dataUrl) => {
-        setPresence((prev) =>
-          prev.mobileConnected ? prev : { ...prev, tvConnected: true, mobileConnected: true },
-        );
+        setPresence((prev) => {
+          if (prev.mobileConnected) return prev;
+          setShowStartupQr(false);
+          return { ...prev, tvConnected: true, mobileConnected: true };
+        });
         liveTelemetryBus.publishPreviewFrame(dataUrl);
       },
     });
@@ -599,6 +613,33 @@ export function TvScreenMode({
             onBackHome={onBack}
           />
         </Suspense>
+
+        {/* Startup distraction-free QR popup (only QR code) */}
+        {showStartupQr && !presence.mobileConnected && (
+          <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
+            <div className="relative bg-white rounded-[32px] p-5 sm:p-6 border-4 border-[#93C5FD] shadow-2xl flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setShowStartupQr(false)}
+                aria-label="Cerrar QR"
+                className="absolute -top-3.5 -right-3.5 w-10 h-10 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 cursor-pointer"
+              >
+                <X className="w-5 h-5 stroke-[3]" />
+              </button>
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="Código QR"
+                  className="w-64 h-64 sm:w-72 sm:h-72 block rounded-xl"
+                />
+              ) : (
+                <div className="w-64 h-64 sm:w-72 sm:h-72 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400">
+                  <QrCode className="w-12 h-12" />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -611,7 +652,7 @@ export function TvScreenMode({
         ref={stageRef}
         className="relative w-screen h-dvh min-h-screen bg-slate-950 text-slate-50 overflow-hidden"
       >
-        <div className="absolute inset-0 w-full h-full">
+        <div key={gameInstanceKey} className="absolute inset-0 w-full h-full">
           <Suspense
             fallback={
               <div className="w-full h-full bg-[#061529] flex items-center justify-center text-lg font-extrabold text-white">
@@ -626,6 +667,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'pose-dojo-3d' ? (
@@ -635,6 +677,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'ar-blocks' ? (
@@ -644,6 +687,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'fruit-catcher' ? (
@@ -654,6 +698,7 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo3D={() => handleLaunchGame('fruit-catcher-3d')}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'fruit-catcher-3d' ? (
@@ -664,6 +709,7 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo2D={() => handleLaunchGame('fruit-catcher')}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'super-goalkeeper' ? (
@@ -673,6 +719,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'topo-loco' ? (
@@ -682,6 +729,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'dont-get-caught' ? (
@@ -691,6 +739,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'moko-dance' ? (
@@ -700,6 +749,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'tournaments' ? (
@@ -715,6 +765,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'monky-jump' ? (
@@ -724,6 +775,7 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : activeGame === 'jump-contest' ? (
@@ -733,12 +785,14 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             ) : (
               <CartoonJumpGame
                 telemetry={null}
                 onGameStateChange={handleGameStateChange}
+                externalPaused={gamePaused || showGameSettings || showPairingModal}
                 fullscreenLayout
               />
             )}
@@ -798,72 +852,218 @@ export function TvScreenMode({
           </div>
         )}
 
-        {/* Bottom-Center Compact Floating TV Control Dock */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-slate-950/90 border border-slate-700/80 shadow-2xl max-w-[calc(100vw-24px)] overflow-x-auto">
-          <button
-            type="button"
-            onClick={navigateCleanMenu}
-            className="h-8 px-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <Home className="w-3.5 h-3.5" />
-            Menú Moko
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowPairingModal((v) => !v)}
-            className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-              presence.mobileConnected
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-purple-600 text-white border-purple-400'
-            }`}
-          >
-            <QrCode className="w-3.5 h-3.5" />
-            Código <span className="font-mono tabular-nums">{roomCode}</span>
-          </button>
-
-          {presence.mobileConnected && (
-            <button
-              type="button"
-              onClick={() => wsClientRef.current?.sendRecalibrate()}
-              title="Recalibrar móvil"
-              className="h-8 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Calibrar
-            </button>
-          )}
-
+        {/* Fixed Top-Right 3 Controls (Portero style): [Sound] [Pause] [Settings] */}
+        <div className="fixed top-2.5 right-3 sm:top-4 sm:right-5 z-40 flex items-center gap-2 sm:gap-2.5">
           <button
             type="button"
             onClick={toggleMute}
-            aria-label={muted ? 'Activar sonido' : 'Silenciar efectos'}
-            className="h-8 w-8 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center justify-center shrink-0 cursor-pointer"
+            aria-label={muted ? 'Activar sonido' : 'Silenciar sonido'}
+            title={muted ? 'Activar sonido' : 'Silenciar sonido'}
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            {muted ? (
+              <VolumeX className="w-5 h-5 stroke-[2.6]" />
+            ) : (
+              <Volume2 className="w-5 h-5 stroke-[2.6]" />
+            )}
           </button>
 
           <button
             type="button"
-            onClick={toggleFullscreen}
-            aria-label="Pantalla completa"
-            className="h-8 w-8 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center justify-center shrink-0 cursor-pointer"
+            onClick={() => setGamePaused((p) => !p)}
+            aria-label={gamePaused ? 'Reanudar partida' : 'Pausar partida'}
+            title={gamePaused ? 'Reanudar partida' : 'Pausar partida'}
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
           >
-            {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
+            {gamePaused ? (
+              <Play className="w-5 h-5 fill-[#0033AA] ml-0.5" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Pause className="w-5 h-5 fill-[#0033AA]" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGameSettings(true)}
+            aria-label="Ajustes"
+            title="Ajustes"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+          >
+            <Settings className="w-5 h-5 stroke-[2.6]" />
           </button>
         </div>
 
-        {/* Bottom-Right Live Camera + Moving Skeleton Widget */}
-        {activeGame !== 'tournaments' && activeGame !== 'ar-blocks' && (
-          <div className="pointer-events-none absolute bottom-3 right-3 z-30">
-            <MiniSkeletonView
-              connected={presence.mobileConnected}
-              label="Móvil"
-            />
+        {/* Universal Pause Overlay */}
+        {gamePaused && !showGameSettings && !showPairingModal && (
+          <div className="fixed inset-0 z-40 bg-[#061529]/65 flex items-center justify-center p-4">
+            <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-sm w-full text-center shadow-[0_12px_0_#002280] space-y-5">
+              <h2 className="font-cartoon text-3xl font-bold text-[#0044CC]">
+                Juego en Pausa
+              </h2>
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={() => setGamePaused(false)}
+                  className="w-full h-12 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-cartoon text-xl font-bold border-2 border-white shadow-[0_5px_0_#15803D] cursor-pointer"
+                >
+                  Continuar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGamePaused(false);
+                    setGameInstanceKey((k) => k + 1);
+                  }}
+                  className="w-full h-11 rounded-2xl bg-sky-100 hover:bg-sky-200 text-[#0044CC] font-cartoon text-base font-bold border-2 border-[#93C5FD] cursor-pointer"
+                >
+                  Reiniciar partida
+                </button>
+                <button
+                  type="button"
+                  onClick={navigateCleanMenu}
+                  className="w-full h-11 rounded-2xl bg-amber-100 hover:bg-amber-200 text-[#92400E] font-cartoon text-base font-bold border-2 border-[#F59E0B] cursor-pointer"
+                >
+                  Volver al Menú Moko
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Large Game Settings Popup */}
+        {showGameSettings && (
+          <div className="fixed inset-0 z-50 bg-[#061529]/75 flex items-center justify-center p-4">
+            <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002280] space-y-5 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA]">
+                    <Settings className="w-6 h-6 stroke-[2.5]" />
+                  </div>
+                  <div>
+                    <h2 className="font-cartoon text-2xl sm:text-3xl font-bold text-[#0044CC]">
+                      Ajustes del Juego
+                    </h2>
+                    <p className="text-xs font-bold text-slate-500">
+                      Sala {roomCode} · {presence.mobileConnected ? 'Móvil conectado' : 'Sin móvil'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGameSettings(false)}
+                  aria-label="Cerrar ajustes"
+                  className="w-10 h-10 rounded-full bg-sky-100 hover:bg-sky-200 text-[#0044CC] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-5 h-5 stroke-[2.5]" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGameSettings(false);
+                    setGamePaused(false);
+                  }}
+                  className="h-14 px-5 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-lg font-bold border-[3px] border-white shadow-[0_5px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Play className="w-5 h-5 fill-white" />
+                  Continuar jugando
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGameSettings(false);
+                    setGamePaused(false);
+                    setGameInstanceKey((k) => k + 1);
+                  }}
+                  className="h-14 px-5 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-105 text-white font-cartoon text-lg font-bold border-[3px] border-white shadow-[0_5px_0_#002280] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-5 h-5" />
+                  Reiniciar juego
+                </button>
+
+                <button
+                  type="button"
+                  onClick={navigateCleanMenu}
+                  className="sm:col-span-2 h-14 px-5 rounded-2xl bg-gradient-to-b from-[#FF5232] to-[#DC2626] hover:brightness-105 text-white font-cartoon text-lg font-bold border-[3px] border-white shadow-[0_5px_0_#7F1D1D] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Home className="w-5 h-5" />
+                  Finalizar juego y volver al menú
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className="h-12 px-3 rounded-2xl bg-sky-50 hover:bg-sky-100 border-2 border-[#93C5FD] text-[#0044CC] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {muted ? <VolumeX className="w-4 h-4 text-red-500" /> : <Volume2 className="w-4 h-4 text-emerald-600" />}
+                  {muted ? 'Sonido: No' : 'Sonido: Sí'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlayerCount(playerCount === 1 ? 2 : 1)}
+                  className="h-12 px-3 rounded-2xl bg-sky-50 hover:bg-sky-100 border-2 border-[#93C5FD] text-[#0044CC] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Users className="w-4 h-4" />
+                  {playerCount === 1 ? '1 Jugador' : '2 Jugadores'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="h-12 px-3 rounded-2xl bg-sky-50 hover:bg-sky-100 border-2 border-[#93C5FD] text-[#0044CC] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  {isFullscreen ? 'Salir TV' : 'Pantalla completa'}
+                </button>
+              </div>
+
+              <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#0044CC]">
+                  {presence.mobileConnected ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Cámara móvil conectada (Sala {roomCode})</span>
+                    </>
+                  ) : (
+                    <>
+                      <QrCode className="w-4 h-4" />
+                      <span>Conectar cámara móvil (Sala {roomCode})</span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowGameSettings(false);
+                      setShowPairingModal(true);
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-[#0055FF] hover:bg-[#0044CC] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    Ver QR
+                  </button>
+
+                  {presence.mobileConnected && (
+                    <button
+                      type="button"
+                      onClick={() => wsClientRef.current?.sendRecalibrate()}
+                      className="h-9 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Calibrar
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 

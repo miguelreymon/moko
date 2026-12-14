@@ -33,6 +33,7 @@ interface Cazafrutas3DGameProps {
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
   onSwitchTo2D?: () => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -123,6 +124,7 @@ export function Cazafrutas3DGame({
   onPlayerCountChange,
   onGameStateChange,
   onSwitchTo2D,
+  externalPaused = false,
   fullscreenLayout = false,
 }: Cazafrutas3DGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -148,11 +150,13 @@ export function Cazafrutas3DGame({
     telemetryP2 ?? liveTelemetryBus.getLatest(2),
   );
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef(externalPaused);
 
   playerCountRef.current = playerCount;
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
+  externalPausedRef.current = externalPaused;
 
   const playersRef = useRef<[PlayerRuntime3D, PlayerRuntime3D]>([
     createInitialPlayer(1, playerCount),
@@ -544,15 +548,22 @@ export function Cazafrutas3DGame({
       const [p1, p2] = playersRef.current;
 
       // Consume queued manual/keyboard actions
-      while (manualActionQueueRef.current.length > 0) {
-        const evt = manualActionQueueRef.current.shift()!;
-        const target = evt.player === 1 ? p1 : p2;
-        if (evt.action === 'LEFT') target.lane = Math.max(0, target.lane - 1) as 0 | 1 | 2;
-        else if (evt.action === 'RIGHT') target.lane = Math.min(2, target.lane + 1) as 0 | 1 | 2;
-        else if (evt.action === 'JUMP') triggerJump3D(target);
+      if (externalPausedRef.current) {
+        manualActionQueueRef.current.length = 0;
+        if (phaseRef.current === 'PLAYING') {
+          roundStartPerfRef.current += frameMs;
+        }
+      } else {
+        while (manualActionQueueRef.current.length > 0) {
+          const evt = manualActionQueueRef.current.shift()!;
+          const target = evt.player === 1 ? p1 : p2;
+          if (evt.action === 'LEFT') target.lane = Math.max(0, target.lane - 1) as 0 | 1 | 2;
+          else if (evt.action === 'RIGHT') target.lane = Math.min(2, target.lane + 1) as 0 | 1 | 2;
+          else if (evt.action === 'JUMP') triggerJump3D(target);
+        }
       }
 
-      if (phaseRef.current === 'PLAYING') {
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         const roundElapsedSec = (now - roundStartPerfRef.current) / 1000;
         const remSec = Math.max(0, durationSecRef.current - roundElapsedSec);
 
@@ -925,7 +936,11 @@ export function Cazafrutas3DGame({
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top HUD Matching Speed Run 3D */}
-      <div className="pointer-events-none absolute top-3 inset-x-3 sm:top-4 sm:inset-x-5 z-10 flex items-start justify-between gap-2">
+      <div
+        className={`pointer-events-none absolute top-3 inset-x-3 sm:top-4 sm:inset-x-5 z-10 flex items-start justify-between gap-2 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* Top-Left: Blue & Red Fruit Score Badges */}
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2 bg-[#0055FF] border-4 border-white rounded-2xl px-2.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)]">
@@ -986,28 +1001,30 @@ export function Cazafrutas3DGame({
       )}
 
       {/* Bottom-Left: CAZAFRUTAS 3D Badge */}
-      <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-4 sm:left-5 z-10 flex items-center gap-2">
-        <div
-          className={`flex items-center gap-2 border-4 border-white rounded-2xl px-3.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)] transition-transform duration-150 ${
-            comboP1 >= 5 ? 'bg-[#EF4444] scale-105' : 'bg-[#003399]/95 scale-100'
-          }`}
-        >
-          <span className="text-xl leading-none" aria-hidden="true">
-            🍎
-          </span>
-          <div className="leading-tight">
-            <div className="font-display text-xs sm:text-sm font-black italic tracking-wider text-white">
-              CAZAFRUTAS 3D
-            </div>
-            <div className="text-[10px] font-bold text-amber-300">
-              {comboP1 >= 3 ? `¡RACHA x${comboP1}!` : 'Muévete · Salta · Atrapa'}
+      {!fullscreenLayout && (
+        <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-4 sm:left-5 z-10 flex items-center gap-2">
+          <div
+            className={`flex items-center gap-2 border-4 border-white rounded-2xl px-3.5 py-1.5 shadow-[0_5px_0_rgba(15,23,42,0.35)] transition-transform duration-150 ${
+              comboP1 >= 5 ? 'bg-[#EF4444] scale-105' : 'bg-[#003399]/95 scale-100'
+            }`}
+          >
+            <span className="text-xl leading-none" aria-hidden="true">
+              🍎
+            </span>
+            <div className="leading-tight">
+              <div className="font-display text-xs sm:text-sm font-black italic tracking-wider text-white">
+                CAZAFRUTAS 3D
+              </div>
+              <div className="text-[10px] font-bold text-amber-300">
+                {comboP1 >= 3 ? `¡RACHA x${comboP1}!` : 'Muévete · Salta · Atrapa'}
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* On-screen test / touch controls when playing */}
-      {phase === 'PLAYING' && (
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-28 z-10 flex items-center gap-1.5">
           <button
             type="button"

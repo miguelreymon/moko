@@ -144,7 +144,7 @@ export function TorneosHubGame({
     <div className="w-full h-full overflow-y-auto bg-gradient-to-b from-sky-400 via-sky-200 to-lime-200 text-slate-900 p-4 sm:p-8">
       <div className="max-w-5xl mx-auto space-y-6 pb-20">
         {/* Header */}
-        <div className="bg-white/95 border-4 border-amber-400 rounded-3xl p-5 sm:p-6 shadow-xl flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white/95 border-4 border-amber-400 rounded-3xl p-5 sm:p-6 pr-40 sm:pr-44 shadow-xl flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 flex items-center justify-center text-white shadow">
               <Trophy className="w-8 h-8" />

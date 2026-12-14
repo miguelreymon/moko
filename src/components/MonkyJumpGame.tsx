@@ -26,6 +26,7 @@ interface MonkyJumpGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange?: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -84,6 +85,7 @@ export function MonkyJumpGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: MonkyJumpGameProps) {
   const [status, setStatus] = useState<RoundStatus>('READY');
@@ -118,6 +120,8 @@ export function MonkyJumpGame({
   const remainingSecRef = useRef(30);
   const p1FlagsRef = useRef({ airborne: false, laughing: false });
   const p2FlagsRef = useRef({ airborne: false, laughing: false });
+  const externalPausedRef = useRef(externalPaused);
+  externalPausedRef.current = externalPaused;
 
   // Imperative SVG DOM refs
   const blob1Ref = useRef<SVGCircleElement | null>(null);
@@ -228,6 +232,7 @@ export function MonkyJumpGame({
 
   const triggerJump = useCallback(
     (slot: 1 | 2) => {
+      if (externalPausedRef.current) return;
       const now = performance.now();
       const lastRef = slot === 1 ? lastJumpMsP1Ref : lastJumpMsP2Ref;
       if (now - lastRef.current < 260) return;
@@ -455,7 +460,8 @@ export function MonkyJumpGame({
     };
 
     const tick = (now: number) => {
-      const dt = Math.min((now - prevTime) / 1000, 0.05);
+      const frameMs = now - prevTime;
+      const dt = Math.min(frameMs / 1000, 0.05);
       prevTime = now;
       const tSec = now / 1000;
 
@@ -611,7 +617,11 @@ export function MonkyJumpGame({
         }
       }
 
-      if (statusRef.current === 'PLAYING') {
+      if (statusRef.current === 'PLAYING' && externalPausedRef.current) {
+        roundEndTimeRef.current += frameMs;
+      }
+
+      if (statusRef.current === 'PLAYING' && !externalPausedRef.current) {
         const left = Math.max(0, roundEndTimeRef.current - Date.now());
         const secCeil = Math.ceil(left / 1000);
         if (secCeil !== remainingSecRef.current) {
@@ -819,7 +829,11 @@ export function MonkyJumpGame({
       </div>
 
       {/* Top HUD: P1 Sticker + Monkyplay Stopwatch + P2 Sticker/Record */}
-      <div className="relative z-10 p-3 sm:p-5 flex items-start justify-between gap-2 sm:gap-4">
+      <div
+        className={`relative z-10 p-3 sm:p-5 flex items-start justify-between gap-2 sm:gap-4 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         <MonkyScoreSticker player={1} variant={monkeyP1} jumps={jumpsP1} />
 
         <div className="pt-0.5 flex flex-col items-center gap-1">
@@ -1052,7 +1066,7 @@ export function MonkyJumpGame({
       )}
 
       {/* Discreet test jump buttons while playing */}
-      {status === 'PLAYING' && (
+      {!fullscreenLayout && status === 'PLAYING' && (
         <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2">
           <button
             type="button"

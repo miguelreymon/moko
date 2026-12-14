@@ -21,6 +21,7 @@ interface FloorIsLava3DGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
@@ -90,6 +91,7 @@ export function FloorIsLava3DGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  externalPaused = false,
   fullscreenLayout = false,
 }: FloorIsLava3DGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -114,11 +116,13 @@ export function FloorIsLava3DGame({
     telemetryP2 ?? liveTelemetryBus.getLatest(2),
   );
   const onGameStateRef = useRef(onGameStateChange);
+  const externalPausedRef = useRef(externalPaused);
 
   playerCountRef.current = playerCount;
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
+  externalPausedRef.current = externalPaused;
 
   const playersRef = useRef<[LavaPlayerRuntime, LavaPlayerRuntime]>([
     createInitialPlayer(1, playerCount),
@@ -583,7 +587,7 @@ export function FloorIsLava3DGame({
       const targetX = LAVA_LANE_X[p.laneIdx];
       p.x = THREE.MathUtils.damp(p.x, targetX, 11, dt);
 
-      if (phaseRef.current === 'PLAYING') {
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         p.idleCycle += dt * 7;
         p.vy -= 28 * dt;
         p.y += p.vy * dt;
@@ -767,7 +771,14 @@ export function FloorIsLava3DGame({
       const isSolo = playerCountRef.current === 1;
 
       // 3. Hazards & Countdown during PLAYING
-      if (phaseRef.current === 'PLAYING') {
+      if (externalPausedRef.current) {
+        manualActionQueueRef.current.length = 0;
+        if (phaseRef.current === 'PLAYING') {
+          roundStartPerfRef.current += frameMs;
+        }
+      }
+
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
         const roundElapsed = (now - roundStartPerfRef.current) / 1000;
         const leftSec = Math.max(0, Math.ceil(ROUND_DURATION_SEC - roundElapsed));
 
@@ -1048,7 +1059,11 @@ export function FloorIsLava3DGame({
       )}
 
       {/* Top HUD (No backdrop-blur over WebGL!) */}
-      <div className="pointer-events-none absolute top-3 inset-x-3 sm:top-4 sm:inset-x-5 z-10 flex items-start justify-between gap-2">
+      <div
+        className={`pointer-events-none absolute top-3 inset-x-3 sm:top-4 sm:inset-x-5 z-10 flex items-start justify-between gap-2 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* P1 Chispa Azul */}
         <div className="bg-slate-950/88 border-2 border-[#0055FF] rounded-2xl px-3 py-1.5 flex items-center gap-2.5 shadow-xl">
           <BlueHudHead />
@@ -1206,7 +1221,7 @@ export function FloorIsLava3DGame({
       )}
 
       {/* Discreet Touch/Keyboard Test Controls while Playing */}
-      {phase === 'PLAYING' && (
+      {!fullscreenLayout && phase === 'PLAYING' && (
         <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5">
           <button
             type="button"

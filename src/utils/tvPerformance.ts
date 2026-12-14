@@ -5,7 +5,7 @@ export type PerformanceTier = 'tv-low' | 'balanced' | 'high';
 let cachedIsSoftwareGl: boolean | null = null;
 
 const SMART_TV_UA_RE =
-  /SmartTV|SMART-TV|Tizen|Web0S|webOS|NetCast|BRAVIA|Android TV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Shield|FireTV/i;
+  /SmartTV|SMART-TV|Tizen|Web0S|webOS|WebOS|NetCast|BRAVIA|Android TV|AndroidTV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Google TV|Shield|FireTV|Vizio|LG Browser|NetTV|TCL|Skyworth/i;
 
 export function isSmartTvBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -13,13 +13,13 @@ export function isSmartTvBrowser(): boolean {
 }
 
 /**
- * Restored full-quality mode: ensures no Smart TV CSS or DPR downgrade is applied.
+ * Keeps full native crispness (no blur / no DPR < 1 downgrade).
  */
 export function applySmartTvOptimizations(): boolean {
   if (typeof document !== 'undefined') {
     document.body.classList.remove('is-smart-tv');
   }
-  return false;
+  return isSmartTvBrowser();
 }
 
 export function detectSoftwareWebGL(): boolean {
@@ -52,7 +52,7 @@ export function detectSoftwareWebGL(): boolean {
 }
 
 export function getPerformanceTier(): PerformanceTier {
-  return 'high';
+  return isSmartTvBrowser() || detectSoftwareWebGL() ? 'tv-low' : 'high';
 }
 
 export interface ThreeRenderConfig {
@@ -70,19 +70,22 @@ export interface ThreeRenderConfig {
 
 export function getThreeRenderConfig(): ThreeRenderConfig {
   const isSoftwareGl = detectSoftwareWebGL();
+  const isTv = isSmartTvBrowser();
+  const useLightGpuProfile = isTv || isSoftwareGl;
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
   return {
-    tier: 'high',
+    tier: useLightGpuProfile ? 'tv-low' : 'high',
     isSoftwareGl,
-    isTv: false,
-    antialias: true,
-    pixelRatio: Math.min(rawDpr, 2),
-    shadows: true,
-    useEnvMap: true,
+    isTv,
+    antialias: !useLightGpuProfile,
+    // Keep 1:1 native pixel sharpness on Smart TV (never < 1, zero blur)
+    pixelRatio: useLightGpuProfile ? 1 : Math.min(rawDpr, 2),
+    shadows: !useLightGpuProfile,
+    useEnvMap: !useLightGpuProfile,
     useACES: true,
-    maxInternalWidth: 3840,
-    maxInternalHeight: 2160,
+    maxInternalWidth: useLightGpuProfile ? 1920 : 3840,
+    maxInternalHeight: useLightGpuProfile ? 1080 : 2160,
   };
 }
 
