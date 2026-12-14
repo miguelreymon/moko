@@ -22,11 +22,11 @@ import type {
   GameStateSnapshot,
   MotionAction,
   RoomPresence,
-  TelemetryPacket,
   VideoCue,
 } from '../types/game';
 import { ACTION_META } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { CartoonJumpGame } from './CartoonJumpGame';
@@ -101,9 +101,6 @@ export function TvScreenMode({
     tvConnected: false,
     mobileConnected: false,
   });
-  const [telemetryP1, setTelemetryP1] = useState<TelemetryPacket | null>(null);
-  const [telemetryP2, setTelemetryP2] = useState<TelemetryPacket | null>(null);
-  const [previewFrame, setPreviewFrame] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [mobileJoinUrl, setMobileJoinUrl] = useState<string>('');
 
@@ -115,7 +112,7 @@ export function TvScreenMode({
   const sync = useCueSyncEngine({
     playerRef,
     cues,
-    telemetry: telemetryP1,
+    telemetry: null,
     isPlaying: tvView === 'playing' && activeGame === 'youtube-runner' && isPlaying,
   });
 
@@ -134,18 +131,14 @@ export function TvScreenMode({
         if (pres.mobileConnected) {
           setShowPairingModal(false);
         } else {
-          setPreviewFrame(null);
+          liveTelemetryBus.clear();
         }
       },
       onTelemetry: (packet) => {
-        if (packet.playerSlot === 2) {
-          setTelemetryP2(packet);
-        } else {
-          setTelemetryP1(packet);
-        }
+        liveTelemetryBus.publishTelemetry(packet);
       },
       onPreviewFrame: (dataUrl) => {
-        setPreviewFrame(dataUrl);
+        liveTelemetryBus.publishPreviewFrame(dataUrl);
       },
     });
     wsClientRef.current = client;
@@ -153,6 +146,7 @@ export function TvScreenMode({
     return () => {
       client.disconnect();
       wsClientRef.current = null;
+      liveTelemetryBus.clear();
     };
   }, []);
 
@@ -459,8 +453,8 @@ export function TvScreenMode({
               }
             >
               <SpeedRun3DGame
-                telemetryP1={telemetryP1}
-                telemetryP2={telemetryP2}
+                telemetryP1={null}
+                telemetryP2={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
@@ -469,8 +463,8 @@ export function TvScreenMode({
             </Suspense>
           ) : activeGame === 'fruit-catcher' ? (
             <CazafrutasGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
+              telemetryP1={null}
+              telemetryP2={null}
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
@@ -486,8 +480,8 @@ export function TvScreenMode({
               }
             >
               <Cazafrutas3DGame
-                telemetryP1={telemetryP1}
-                telemetryP2={telemetryP2}
+                telemetryP1={null}
+                telemetryP2={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
@@ -497,8 +491,8 @@ export function TvScreenMode({
             </Suspense>
           ) : activeGame === 'super-goalkeeper' ? (
             <SuperPorteroGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
+              telemetryP1={null}
+              telemetryP2={null}
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
@@ -506,8 +500,8 @@ export function TvScreenMode({
             />
           ) : activeGame === 'dont-get-caught' ? (
             <QueNoTePilleGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
+              telemetryP1={null}
+              telemetryP2={null}
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
@@ -515,8 +509,8 @@ export function TvScreenMode({
             />
           ) : activeGame === 'moko-dance' ? (
             <MokoDanceGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
+              telemetryP1={null}
+              telemetryP2={null}
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
@@ -537,8 +531,8 @@ export function TvScreenMode({
               }
             >
               <FloorIsLava3DGame
-                telemetryP1={telemetryP1}
-                telemetryP2={telemetryP2}
+                telemetryP1={null}
+                telemetryP2={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
@@ -547,8 +541,8 @@ export function TvScreenMode({
             </Suspense>
           ) : activeGame === 'monky-jump' ? (
             <MonkyJumpGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
+              telemetryP1={null}
+              telemetryP2={null}
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
@@ -556,8 +550,8 @@ export function TvScreenMode({
             />
           ) : activeGame === 'jump-contest' ? (
             <JumpContestGame
-              telemetryP1={telemetryP1}
-              telemetryP2={telemetryP2}
+              telemetryP1={null}
+              telemetryP2={null}
               playerCount={playerCount}
               onPlayerCountChange={setPlayerCount}
               onGameStateChange={handleGameStateChange}
@@ -565,7 +559,7 @@ export function TvScreenMode({
             />
           ) : (
             <CartoonJumpGame
-              telemetry={telemetryP1}
+              telemetry={null}
               onGameStateChange={handleGameStateChange}
               fullscreenLayout
             />
@@ -695,8 +689,6 @@ export function TvScreenMode({
           <div className="pointer-events-none absolute bottom-3 right-3 z-30">
             <MiniSkeletonView
               connected={presence.mobileConnected}
-              telemetry={telemetryP1}
-              previewFrame={previewFrame}
               label="Móvil"
             />
           </div>
@@ -844,8 +836,6 @@ export function TvScreenMode({
           <div className="pointer-events-none absolute bottom-3 right-3 z-20">
             <MiniSkeletonView
               connected={presence.mobileConnected}
-              telemetry={telemetryP1}
-              previewFrame={previewFrame}
               label="Móvil"
             />
           </div>

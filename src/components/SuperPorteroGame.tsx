@@ -4,6 +4,8 @@ import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { liveTelemetryBus } from '../utils/telemetryBus';
+import { getPerformanceTier } from '../utils/tvPerformance';
 
 interface SuperPorteroGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -150,6 +152,75 @@ export function SuperPorteroGame({
     k.diveTimer = 0.22;
   }, []);
 
+  const applyTelemetryImmediate = useCallback(
+    (packet: TelemetryPacket) => {
+      if (packet.playerSlot === 2) {
+        telP2Ref.current = packet;
+        const k2 = keepersRef.current[1];
+        if (phaseRef.current === 'PLAYING' && !k2.isCpu) {
+          if (packet.activeActions.includes('MOVE_LEFT')) k2.lane = 0;
+          else if (packet.activeActions.includes('MOVE_RIGHT')) k2.lane = 2;
+          if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== k2.lastJumpSeq) {
+            k2.lastJumpSeq = packet.jumpSeq;
+            triggerJump(2);
+          } else if (
+            (packet.activeActions.includes('JUMP') || packet.activeActions.includes('HANDS_UP')) &&
+            k2.jumpOffset <= 2 &&
+            k2.vy === 0
+          ) {
+            triggerJump(2);
+          }
+        }
+        return;
+      }
+
+      telP1Ref.current = packet;
+      const k1 = keepersRef.current[0];
+      if (phaseRef.current === 'PLAYING') {
+        if (packet.lane !== k1.lastLane) {
+          k1.lane = laneToIdx(packet.lane);
+          k1.lastLane = packet.lane;
+        }
+        if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== k1.lastJumpSeq) {
+          k1.lastJumpSeq = packet.jumpSeq;
+          triggerJump(1);
+        } else if (
+          (packet.activeActions.includes('JUMP') || packet.activeActions.includes('HANDS_UP')) &&
+          k1.jumpOffset <= 2 &&
+          k1.vy === 0
+        ) {
+          triggerJump(1);
+        }
+
+        const k2 = keepersRef.current[1];
+        if (!k2.isCpu && !telP2Ref.current && packet.p2) {
+          if (packet.p2.activeActions.includes('MOVE_LEFT')) k2.lane = 0;
+          else if (packet.p2.activeActions.includes('MOVE_RIGHT')) k2.lane = 2;
+          if (typeof packet.p2.jumpSeq === 'number' && packet.p2.jumpSeq !== k2.lastJumpSeq) {
+            k2.lastJumpSeq = packet.p2.jumpSeq;
+            triggerJump(2);
+          } else if (
+            (packet.p2.activeActions.includes('JUMP') ||
+              packet.p2.activeActions.includes('HANDS_UP')) &&
+            k2.jumpOffset <= 2 &&
+            k2.vy === 0
+          ) {
+            triggerJump(2);
+          }
+        }
+      }
+    },
+    [triggerJump],
+  );
+
+  useEffect(() => {
+    const t1 = liveTelemetryBus.getLatest(1);
+    const t2 = liveTelemetryBus.getLatest(2);
+    if (t1) applyTelemetryImmediate(t1);
+    if (t2) applyTelemetryImmediate(t2);
+    return liveTelemetryBus.subscribeTelemetry(applyTelemetryImmediate);
+  }, [applyTelemetryImmediate]);
+
   const startGame = useCallback(() => {
     ballsRef.current = [];
     popupsRef.current = [];
@@ -231,6 +302,13 @@ export function SuperPorteroGame({
     let rafId = 0;
     let lastTime = performance.now();
     let hudSyncAccum = 0;
+    let cachedSkyH = -1;
+    let cachedSkyGrad: CanvasGradient | null = null;
+    let lastHudRem = ROUND_SEC;
+    let lastHudP1 = 0;
+    let lastHudP2 = 0;
+    const tier = getPerformanceTier();
+    const maxDpr = tier === 'tv-low' ? 1 : 1.5;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -239,7 +317,7 @@ export function SuperPorteroGame({
       const canvas = canvasRef.current;
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
         const w = Math.max(320, Math.round(rect.width));
         const h = Math.max(240, Math.round(rect.height));
         if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
@@ -431,27 +509,37 @@ export function SuperPorteroGame({
               hudSyncAccum += dt;
               if (hudSyncAccum >= 0.08) {
                 hudSyncAccum = 0;
-                setRemainingSec(rem);
-                setSavesP1(keepersRef.current[0].saves);
-                setSavesP2(keepersRef.current[1].saves);
-                onGameStateRef.current?.({
-                  game: 'super-goalkeeper',
-                  status: 'PLAYING',
-                  jumps: keepersRef.current[0].saves,
-                  jumpsP2: keepersRef.current[1].saves,
-                  remainingSec: rem,
-                  durationSec: ROUND_SEC,
-                  playerCount: playerCountRef.current,
-                });
+                const s1 = keepersRef.current[0].saves;
+                const s2 = keepersRef.current[1].saves;
+                if (rem !== lastHudRem || s1 !== lastHudP1 || s2 !== lastHudP2) {
+                  if (rem !== lastHudRem) setRemainingSec(rem);
+                  if (s1 !== lastHudP1) setSavesP1(s1);
+                  if (s2 !== lastHudP2) setSavesP2(s2);
+                  lastHudRem = rem;
+                  lastHudP1 = s1;
+                  lastHudP2 = s2;
+                  onGameStateRef.current?.({
+                    game: 'super-goalkeeper',
+                    status: 'PLAYING',
+                    jumps: s1,
+                    jumpsP2: s2,
+                    remainingSec: rem,
+                    durationSec: ROUND_SEC,
+                    playerCount: playerCountRef.current,
+                  });
+                }
               }
             }
           }
 
           // --- DRAW STADIUM & GOAL ---
-          const sky = ctx.createLinearGradient(0, 0, 0, h * 0.56);
-          sky.addColorStop(0, '#0EA5E9');
-          sky.addColorStop(1, '#BAE6FD');
-          ctx.fillStyle = sky;
+          if (!cachedSkyGrad || cachedSkyH !== h) {
+            cachedSkyH = h;
+            cachedSkyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.56);
+            cachedSkyGrad.addColorStop(0, '#0EA5E9');
+            cachedSkyGrad.addColorStop(1, '#BAE6FD');
+          }
+          ctx.fillStyle = cachedSkyGrad;
           ctx.fillRect(0, 0, w, h);
 
           // Stadium stands
@@ -588,14 +676,15 @@ export function SuperPorteroGame({
             ctx.save();
             ctx.translate(bx, by);
             if (ball.isGolden) {
-              ctx.shadowColor = '#FACC15';
-              ctx.shadowBlur = 16;
+              ctx.fillStyle = 'rgba(250, 204, 21, 0.38)';
+              ctx.beginPath();
+              ctx.arc(0, 0, radius * 1.42, 0, Math.PI * 2);
+              ctx.fill();
             }
             ctx.fillStyle = ball.isGolden ? '#FDE047' : '#FFFFFF';
             ctx.beginPath();
             ctx.arc(0, 0, radius, 0, Math.PI * 2);
             ctx.fill();
-            ctx.shadowBlur = 0;
 
             // Classic soccer pentagon patches
             ctx.fillStyle = ball.isGolden ? '#CA8A04' : '#0F172A';

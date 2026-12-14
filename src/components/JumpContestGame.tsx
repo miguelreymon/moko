@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RotateCcw, Sparkles, Trophy, Users, User } from 'lucide-react';
 import {
   BlueSpikyCharacter,
@@ -11,7 +11,6 @@ import {
   PlayerScoreSticker,
   RedCloudCharacter,
   SkyBackdrop,
-  SmokePuffLayer,
   StopwatchCountdownBar,
   TakeoffStreaks,
   type CharacterAnimPose,
@@ -19,6 +18,7 @@ import {
 } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 interface JumpContestGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -52,6 +52,7 @@ interface PlayerPhys {
 const BEST_SOLO_KEY = 'saltaplay_jump_contest_best_v1';
 const DURATION_OPTIONS = [20, 30, 45, 60];
 const FUNNY_WORDS = ['¡BOING!', '¡JIJI!', '¡UPAAA!', '¡COHETE!', '¡JAJA!', '¡TURBO!'];
+const SMOKE_POOL_SIZE = 24;
 
 function loadBestSolo(): number {
   try {
@@ -80,37 +81,17 @@ export function JumpContestGame({
 }: JumpContestGameProps) {
   const [status, setStatus] = useState<RoundStatus>('READY');
   const [durationSec, setDurationSec] = useState<number>(30);
-  const [remainingMs, setRemainingMs] = useState<number>(30_000);
+  const [remainingSecCeil, setRemainingSecCeil] = useState<number>(30);
   const [jumpsP1, setJumpsP1] = useState(0);
   const [jumpsP2, setJumpsP2] = useState(0);
   const [bestSolo, setBestSolo] = useState<number>(() => loadBestSolo());
   const [isNewRecord, setIsNewRecord] = useState(false);
 
-  // 60 FPS rendered animation state
-  const [timeSec, setTimeSec] = useState(0);
+  // Discrete expression state (only flips on airborne/laugh/blink edges)
   const [blink, setBlink] = useState(false);
-  const [smokeParticles, setSmokeParticles] = useState<SmokeParticle[]>([]);
   const [words, setWords] = useState<FloatingWord[]>([]);
-  const [pose1, setPose1] = useState<CharacterAnimPose>({
-    yOffset: 0,
-    scaleX: 1,
-    scaleY: 1,
-    airborne: false,
-    tiltDeg: 0,
-    laughing: false,
-    blink: false,
-  });
-  const [pose2, setPose2] = useState<CharacterAnimPose>({
-    yOffset: 0,
-    scaleX: 1,
-    scaleY: 1,
-    airborne: false,
-    tiltDeg: 0,
-    laughing: false,
-    blink: false,
-  });
-  const [streakP1, setStreakP1] = useState(0);
-  const [streakP2, setStreakP2] = useState(0);
+  const [p1Flags, setP1Flags] = useState({ airborne: false, laughing: false });
+  const [p2Flags, setP2Flags] = useState({ airborne: false, laughing: false });
 
   const statusRef = useRef<RoundStatus>(status);
   statusRef.current = status;
@@ -122,6 +103,25 @@ export function JumpContestGame({
   jumpsP2Ref.current = jumpsP2;
   const bestSoloRef = useRef(bestSolo);
   bestSoloRef.current = bestSolo;
+  const remainingSecRef = useRef(30);
+  const p1FlagsRef = useRef({ airborne: false, laughing: false });
+  const p2FlagsRef = useRef({ airborne: false, laughing: false });
+
+  // Imperative SVG DOM refs (0 React reconciliation at 60 FPS)
+  const cloud1Ref = useRef<SVGGElement | null>(null);
+  const cloud2Ref = useRef<SVGGElement | null>(null);
+  const cloud3Ref = useRef<SVGGElement | null>(null);
+  const star1Ref = useRef<SVGGElement | null>(null);
+  const star2Ref = useRef<SVGGElement | null>(null);
+  const star3Ref = useRef<SVGGElement | null>(null);
+  const streak1GroupRef = useRef<SVGGElement | null>(null);
+  const streak2GroupRef = useRef<SVGGElement | null>(null);
+  const p1GroupRef = useRef<SVGGElement | null>(null);
+  const p2GroupRef = useRef<SVGGElement | null>(null);
+  const smokeGroupRefs = useRef<(SVGGElement | null)[]>([]);
+  const smokeCircleMainRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const smokeCircleLeftRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const smokeCircleRightRefs = useRef<(SVGCircleElement | null)[]>([]);
 
   const phys1Ref = useRef<PlayerPhys>({
     y: 0,
@@ -239,62 +239,95 @@ export function JumpContestGame({
     [spawnSmokeBurst, spawnWord],
   );
 
-  // Detect Player 1 jumps from camera telemetry (event jumpSeq + activeActions fallback)
-  useEffect(() => {
-    if (!telemetryP1) return;
+  const handleTelemetryPacket = useCallback(
+    (packet: TelemetryPacket | null) => {
+      if (!packet) return;
 
-    const p1Active = telemetryP1.calibrated && telemetryP1.activeActions.includes('JUMP');
-    // If playing 1-player and mobile happens to be in dual split mode, also accept p2 side so single player never misses a jump
-    const p2Fallback = playerCount === 1 ? telemetryP1.p2 : undefined;
-    const fallbackActive = Boolean(
-      p2Fallback && p2Fallback.calibrated && p2Fallback.activeActions.includes('JUMP'),
-    );
-
-    const seqP1 = typeof telemetryP1.jumpSeq === 'number' ? telemetryP1.jumpSeq : 0;
-    const seqFallback =
-      p2Fallback && typeof p2Fallback.jumpSeq === 'number' ? p2Fallback.jumpSeq : 0;
-    const hasSeq =
-      typeof telemetryP1.jumpSeq === 'number' || typeof p2Fallback?.jumpSeq === 'number';
-    const seq = hasSeq ? seqP1 + seqFallback : undefined;
-    let seqTriggered = false;
-    if (typeof seq === 'number') {
-      if (lastJumpSeqP1Ref.current !== null && seq > lastJumpSeqP1Ref.current) {
-        seqTriggered = true;
+      if (packet.playerSlot === 2) {
+        const seq = packet.jumpSeq;
+        let seqTriggered = false;
+        if (typeof seq === 'number') {
+          if (lastJumpSeqP2Ref.current !== null && seq > lastJumpSeqP2Ref.current) {
+            seqTriggered = true;
+          }
+          lastJumpSeqP2Ref.current = seq;
+        }
+        const isJumpingP2 = Boolean(packet.calibrated && packet.activeActions.includes('JUMP'));
+        if (
+          playerCountRef.current === 2 &&
+          (seqTriggered || (isJumpingP2 && !wasJumpingP2Ref.current))
+        ) {
+          triggerJump(2);
+        }
+        wasJumpingP2Ref.current = isJumpingP2;
+        return;
       }
-      lastJumpSeqP1Ref.current = seq;
-    }
 
-    const isJumping = Boolean(p1Active || fallbackActive);
-    if (seqTriggered || (isJumping && !wasJumpingP1Ref.current)) {
-      triggerJump(1);
-    }
-    wasJumpingP1Ref.current = isJumping;
-  }, [playerCount, telemetryP1, triggerJump]);
+      // Slot 1 (also checks split-camera p2!)
+      const p1Active = packet.calibrated && packet.activeActions.includes('JUMP');
+      const p2Fallback = playerCountRef.current === 1 ? packet.p2 : undefined;
+      const fallbackActive = Boolean(
+        p2Fallback && p2Fallback.calibrated && p2Fallback.activeActions.includes('JUMP'),
+      );
 
-  // Detect Player 2 jumps from either 2nd mobile OR split-zone p2 on 1 camera
-  useEffect(() => {
-    const p2FromSplit = telemetryP1?.p2;
-    const p2Source = telemetryP2?.calibrated ? telemetryP2 : p2FromSplit;
-    if (!p2Source) {
-      wasJumpingP2Ref.current = false;
-      return;
-    }
-
-    const seq = p2Source.jumpSeq;
-    let seqTriggered = false;
-    if (typeof seq === 'number') {
-      if (lastJumpSeqP2Ref.current !== null && seq > lastJumpSeqP2Ref.current) {
-        seqTriggered = true;
+      const seqP1 = typeof packet.jumpSeq === 'number' ? packet.jumpSeq : 0;
+      const seqFallback =
+        p2Fallback && typeof p2Fallback.jumpSeq === 'number' ? p2Fallback.jumpSeq : 0;
+      const hasSeq =
+        typeof packet.jumpSeq === 'number' || typeof p2Fallback?.jumpSeq === 'number';
+      const seq = hasSeq ? seqP1 + seqFallback : undefined;
+      let seqTriggered = false;
+      if (typeof seq === 'number') {
+        if (lastJumpSeqP1Ref.current !== null && seq > lastJumpSeqP1Ref.current) {
+          seqTriggered = true;
+        }
+        lastJumpSeqP1Ref.current = seq;
       }
-      lastJumpSeqP2Ref.current = seq;
-    }
 
-    const isJumpingP2 = Boolean(p2Source.calibrated && p2Source.activeActions.includes('JUMP'));
-    if (playerCount === 2 && (seqTriggered || (isJumpingP2 && !wasJumpingP2Ref.current))) {
-      triggerJump(2);
-    }
-    wasJumpingP2Ref.current = isJumpingP2;
-  }, [playerCount, telemetryP1, telemetryP2, triggerJump]);
+      const isJumping = Boolean(p1Active || fallbackActive);
+      if (seqTriggered || (isJumping && !wasJumpingP1Ref.current)) {
+        triggerJump(1);
+      }
+      wasJumpingP1Ref.current = isJumping;
+
+      if (playerCountRef.current === 2 && packet.p2) {
+        const p2Source = packet.p2;
+        const seq2 = p2Source.jumpSeq;
+        let seq2Triggered = false;
+        if (typeof seq2 === 'number') {
+          if (lastJumpSeqP2Ref.current !== null && seq2 > lastJumpSeqP2Ref.current) {
+            seq2Triggered = true;
+          }
+          lastJumpSeqP2Ref.current = seq2;
+        }
+        const isJumpingP2 = Boolean(
+          p2Source.calibrated && p2Source.activeActions.includes('JUMP'),
+        );
+        if (seq2Triggered || (isJumpingP2 && !wasJumpingP2Ref.current)) {
+          triggerJump(2);
+        }
+        wasJumpingP2Ref.current = isJumpingP2;
+      }
+    },
+    [triggerJump],
+  );
+
+  // Instant zero-React telemetry subscription
+  useEffect(() => {
+    const t1 = liveTelemetryBus.getLatest(1);
+    const t2 = liveTelemetryBus.getLatest(2);
+    if (t1) handleTelemetryPacket(t1);
+    if (t2) handleTelemetryPacket(t2);
+    return liveTelemetryBus.subscribeTelemetry(handleTelemetryPacket);
+  }, [handleTelemetryPacket]);
+
+  // Fallback for direct props
+  useEffect(() => {
+    if (telemetryP1) handleTelemetryPacket(telemetryP1);
+  }, [telemetryP1, handleTelemetryPacket]);
+  useEffect(() => {
+    if (telemetryP2) handleTelemetryPacket(telemetryP2);
+  }, [telemetryP2, handleTelemetryPacket]);
 
   // Keyboard shortcuts for testing (Space/W for P1, ArrowUp/Enter for P2)
   useEffect(() => {
@@ -326,7 +359,7 @@ export function JumpContestGame({
     return () => window.clearInterval(id);
   }, []);
 
-  // 60 FPS Animation, Smoke & Countdown Loop
+  // 60 FPS Imperative SVG Animation, Smoke Pool & 1Hz Countdown Loop
   useEffect(() => {
     let rafId = 0;
     let prevTime = performance.now();
@@ -337,7 +370,7 @@ export function JumpContestGame({
       xPos: number,
       tint: 'blue' | 'red',
       idleBounce: number,
-    ): CharacterAnimPose => {
+    ) => {
       if (phys.airborne || phys.y > 0) {
         phys.y += phys.vy * dt;
         phys.vy -= 1900 * dt;
@@ -355,10 +388,8 @@ export function JumpContestGame({
       if (phys.streakTimer > 0) phys.streakTimer = Math.max(0, phys.streakTimer - dt);
       if (phys.laughTimer > 0) phys.laughTimer = Math.max(0, phys.laughTimer - dt);
 
-      const scaleX =
-        phys.squashTimer > 0 ? (phys.airborne ? 0.90 : 1.15) : 1;
-      const scaleY =
-        phys.squashTimer > 0 ? (phys.airborne ? 1.12 : 0.85) : 1;
+      const scaleX = phys.squashTimer > 0 ? (phys.airborne ? 0.9 : 1.15) : 1;
+      const scaleY = phys.squashTimer > 0 ? (phys.airborne ? 1.12 : 0.85) : 1;
 
       return {
         yOffset: phys.airborne ? phys.y : idleBounce,
@@ -367,7 +398,6 @@ export function JumpContestGame({
         airborne: phys.airborne,
         tiltDeg: phys.airborne ? phys.tiltSign * 5 : 0,
         laughing: phys.laughTimer > 0,
-        blink: false,
       };
     };
 
@@ -375,47 +405,144 @@ export function JumpContestGame({
       const dt = Math.min((now - prevTime) / 1000, 0.05);
       prevTime = now;
       const tSec = now / 1000;
-      setTimeSec(tSec);
+
+      // Drifting clouds & floating stars via direct SVG transforms
+      const c1X = ((180 + tSec * 12) % 1360) - 80;
+      const c2X = ((660 + tSec * 8) % 1360) - 80;
+      const c3X = ((1100 + tSec * 15) % 1360) - 80;
+      cloud1Ref.current?.setAttribute('transform', `translate(${c1X.toFixed(1)}, 195) scale(1.05)`);
+      cloud2Ref.current?.setAttribute('transform', `translate(${c2X.toFixed(1)}, 175) scale(0.95)`);
+      cloud3Ref.current?.setAttribute('transform', `translate(${c3X.toFixed(1)}, 245) scale(1.1)`);
+
+      star1Ref.current?.setAttribute(
+        'transform',
+        `translate(210, ${(395 + Math.sin(tSec * 2.5) * 10).toFixed(1)}) rotate(${(Math.sin(tSec * 1.8) * 12).toFixed(1)}) scale(0.95)`,
+      );
+      star2Ref.current?.setAttribute(
+        'transform',
+        `translate(555, ${(195 + Math.cos(tSec * 2.2) * 10).toFixed(1)}) rotate(${(Math.cos(tSec * 1.5) * 14).toFixed(1)}) scale(1.05)`,
+      );
+      star3Ref.current?.setAttribute(
+        'transform',
+        `translate(1040, ${(220 + Math.sin(tSec * 2.8 + 1) * 10).toFixed(1)}) rotate(${(Math.sin(tSec * 2) * 12).toFixed(1)}) scale(0.95)`,
+      );
 
       const idle1 = Math.abs(Math.sin(tSec * 3.4)) * 7;
       const idle2 = Math.abs(Math.sin(tSec * 3.4 + 1.1)) * 7;
+      const curP1X = playerCountRef.current === 1 ? 600 : 385;
 
-      const nextP1 = stepPlayer(
-        phys1Ref.current,
-        dt,
-        playerCountRef.current === 1 ? 600 : 385,
-        'blue',
-        idle1,
+      const nextP1 = stepPlayer(phys1Ref.current, dt, curP1X, 'blue', idle1);
+      p1GroupRef.current?.setAttribute(
+        'transform',
+        `translate(${curP1X}, ${(groundY - nextP1.yOffset).toFixed(1)}) rotate(${nextP1.tiltDeg}) scale(${nextP1.scaleX}, ${nextP1.scaleY})`,
       );
-      const nextP2 = stepPlayer(phys2Ref.current, dt, 815, 'red', idle2);
-
-      setPose1(nextP1);
-      setPose2(nextP2);
-      setStreakP1(phys1Ref.current.streakTimer / 0.28);
-      setStreakP2(phys2Ref.current.streakTimer / 0.28);
-
-      // Update smoke particles
-      if (smokeRef.current.length > 0) {
-        smokeRef.current = smokeRef.current
-          .map((p) => ({
-            ...p,
-            x: p.x + p.vx * dt,
-            y: p.y + p.vy * dt,
-            vx: p.vx * 0.95,
-            vy: p.vy * 0.95,
-            life: p.life - dt * 1.9,
-          }))
-          .filter((p) => p.life > 0);
-        setSmokeParticles(smokeRef.current);
-      } else {
-        setSmokeParticles((prev) => (prev.length === 0 ? prev : []));
+      if (
+        nextP1.airborne !== p1FlagsRef.current.airborne ||
+        nextP1.laughing !== p1FlagsRef.current.laughing
+      ) {
+        p1FlagsRef.current = { airborne: nextP1.airborne, laughing: nextP1.laughing };
+        setP1Flags(p1FlagsRef.current);
       }
 
-      // Update countdown timer
+      const s1 = phys1Ref.current.streakTimer / 0.28;
+      if (streak1GroupRef.current) {
+        if (s1 > 0.05) {
+          streak1GroupRef.current.style.display = 'inline';
+          streak1GroupRef.current.setAttribute('opacity', s1.toFixed(2));
+        } else {
+          streak1GroupRef.current.style.display = 'none';
+        }
+      }
+
+      if (playerCountRef.current === 2) {
+        const nextP2 = stepPlayer(phys2Ref.current, dt, 815, 'red', idle2);
+        p2GroupRef.current?.setAttribute(
+          'transform',
+          `translate(815, ${(groundY - nextP2.yOffset).toFixed(1)}) rotate(${nextP2.tiltDeg}) scale(${nextP2.scaleX}, ${nextP2.scaleY})`,
+        );
+        if (
+          nextP2.airborne !== p2FlagsRef.current.airborne ||
+          nextP2.laughing !== p2FlagsRef.current.laughing
+        ) {
+          p2FlagsRef.current = { airborne: nextP2.airborne, laughing: nextP2.laughing };
+          setP2Flags(p2FlagsRef.current);
+        }
+        const s2 = phys2Ref.current.streakTimer / 0.28;
+        if (streak2GroupRef.current) {
+          if (s2 > 0.05) {
+            streak2GroupRef.current.style.display = 'inline';
+            streak2GroupRef.current.setAttribute('opacity', s2.toFixed(2));
+          } else {
+            streak2GroupRef.current.style.display = 'none';
+          }
+        }
+      }
+
+      // Step smoke pool imperatively
+      if (smokeRef.current.length > 0) {
+        const nextSmoke: SmokeParticle[] = [];
+        for (const p of smokeRef.current) {
+          const life = p.life - dt * 1.9;
+          if (life > 0) {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vx *= 0.95;
+            p.vy *= 0.95;
+            p.life = life;
+            nextSmoke.push(p);
+          }
+        }
+        smokeRef.current = nextSmoke;
+      }
+
+      const activeSmoke = smokeRef.current;
+      for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+        const g = smokeGroupRefs.current[i];
+        if (!g) continue;
+        const p = activeSmoke[i];
+        if (!p) {
+          if (g.style.display !== 'none') g.style.display = 'none';
+          continue;
+        }
+        if (g.style.display === 'none') g.style.display = 'inline';
+        const scale = 0.65 + (1 - p.life) * 0.75;
+        g.setAttribute(
+          'transform',
+          `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) scale(${scale.toFixed(2)})`,
+        );
+        g.setAttribute('opacity', Math.max(0, Math.min(1, p.life * 1.15)).toFixed(2));
+        const fill = p.tint === 'blue' ? '#DBEAFE' : p.tint === 'red' ? '#FFE4E6' : '#FFFFFF';
+        const stroke = p.tint === 'blue' ? '#93C5FD' : p.tint === 'red' ? '#FDA4AF' : '#E2E8F0';
+        const c1 = smokeCircleMainRefs.current[i];
+        const c2 = smokeCircleLeftRefs.current[i];
+        const c3 = smokeCircleRightRefs.current[i];
+        if (c1) {
+          c1.setAttribute('r', p.radius.toFixed(1));
+          c1.setAttribute('fill', fill);
+          c1.setAttribute('stroke', stroke);
+        }
+        if (c2) {
+          c2.setAttribute('cx', (-p.radius * 0.55).toFixed(1));
+          c2.setAttribute('cy', (p.radius * 0.2).toFixed(1));
+          c2.setAttribute('r', (p.radius * 0.65).toFixed(1));
+          c2.setAttribute('fill', fill);
+        }
+        if (c3) {
+          c3.setAttribute('cx', (p.radius * 0.55).toFixed(1));
+          c3.setAttribute('cy', (p.radius * 0.2).toFixed(1));
+          c3.setAttribute('r', (p.radius * 0.6).toFixed(1));
+          c3.setAttribute('fill', fill);
+        }
+      }
+
+      // Update countdown timer at 1Hz
       if (statusRef.current === 'PLAYING') {
         const left = Math.max(0, roundEndTimeRef.current - Date.now());
-        setRemainingMs(left);
         const secCeil = Math.ceil(left / 1000);
+        if (secCeil !== remainingSecRef.current) {
+          remainingSecRef.current = secCeil;
+          setRemainingSecCeil(secCeil);
+        }
         if (secCeil <= 5 && secCeil >= 1 && secCeil !== lastTickSecondRef.current) {
           lastTickSecondRef.current = secCeil;
           soundFx.playCountdownTick();
@@ -439,8 +566,6 @@ export function JumpContestGame({
     return () => cancelAnimationFrame(rafId);
   }, [spawnSmokeBurst]);
 
-  const remainingSecCeil = Math.ceil(remainingMs / 1000);
-
   useEffect(() => {
     onGameStateChange?.({
       game: 'jump-contest',
@@ -462,7 +587,8 @@ export function JumpContestGame({
     jumpsP2Ref.current = 0;
     setIsNewRecord(false);
     lastTickSecondRef.current = -1;
-    setRemainingMs(secs * 1000);
+    remainingSecRef.current = secs;
+    setRemainingSecCeil(secs);
     roundEndTimeRef.current = Date.now() + secs * 1000;
     statusRef.current = 'PLAYING';
     setStatus('PLAYING');
@@ -470,13 +596,34 @@ export function JumpContestGame({
 
   const progressPct = Math.max(
     0,
-    Math.min(100, (remainingMs / (durationSec * 1000)) * 100),
+    Math.min(100, (remainingSecCeil / Math.max(1, durationSec)) * 100),
   );
 
-  // Drifting clouds & gently bobbing stars
-  const cloud1X = ((180 + timeSec * 12) % 1360) - 80;
-  const cloud2X = ((660 + timeSec * 8) % 1360) - 80;
-  const cloud3X = ((1100 + timeSec * 15) % 1360) - 80;
+  const pose1Discrete = useMemo<CharacterAnimPose>(
+    () => ({
+      yOffset: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiltDeg: 0,
+      airborne: p1Flags.airborne,
+      laughing: p1Flags.laughing,
+      blink,
+    }),
+    [p1Flags.airborne, p1Flags.laughing, blink],
+  );
+
+  const pose2Discrete = useMemo<CharacterAnimPose>(
+    () => ({
+      yOffset: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiltDeg: 0,
+      airborne: p2Flags.airborne,
+      laughing: p2Flags.laughing,
+      blink,
+    }),
+    [p2Flags.airborne, p2Flags.laughing, blink],
+  );
 
   const winnerTitle =
     playerCount === 1
@@ -504,54 +651,93 @@ export function JumpContestGame({
       >
         <SkyBackdrop />
 
-        <CartoonCloud x={cloud1X} y={195} scale={1.05} />
-        <CartoonCloud x={cloud2X} y={175} scale={0.95} />
-        <CartoonCloud x={cloud3X} y={245} scale={1.1} />
+        <g ref={cloud1Ref} transform="translate(180, 195) scale(1.05)">
+          <CartoonCloud x={0} y={0} scale={1} />
+        </g>
+        <g ref={cloud2Ref} transform="translate(660, 175) scale(0.95)">
+          <CartoonCloud x={0} y={0} scale={1} />
+        </g>
+        <g ref={cloud3Ref} transform="translate(1100, 245) scale(1.1)">
+          <CartoonCloud x={0} y={0} scale={1} />
+        </g>
 
         <FairytaleCastle />
         <CartoonTree />
         <MeadowGround playerCount={playerCount} />
 
         {/* Floating Golden Stars */}
-        <CartoonStar
-          x={210}
-          y={395 + Math.sin(timeSec * 2.5) * 10}
-          scale={0.95}
-          rotation={Math.sin(timeSec * 1.8) * 12}
-        />
-        <CartoonStar
-          x={555}
-          y={195 + Math.cos(timeSec * 2.2) * 10}
-          scale={1.05}
-          rotation={Math.cos(timeSec * 1.5) * 14}
-        />
-        <CartoonStar
-          x={1040}
-          y={220 + Math.sin(timeSec * 2.8 + 1) * 10}
-          scale={0.95}
-          rotation={Math.sin(timeSec * 2) * 12}
-        />
+        <g ref={star1Ref} transform="translate(210, 395) scale(0.95)">
+          <CartoonStar x={0} y={0} scale={1} rotation={0} />
+        </g>
+        <g ref={star2Ref} transform="translate(555, 195) scale(1.05)">
+          <CartoonStar x={0} y={0} scale={1} rotation={0} />
+        </g>
+        <g ref={star3Ref} transform="translate(1040, 220) scale(0.95)">
+          <CartoonStar x={0} y={0} scale={1} rotation={0} />
+        </g>
 
         {/* Takeoff Vertical Speed Streaks */}
-        <TakeoffStreaks x={p1X} y={536} intensity={streakP1} />
-        {playerCount === 2 && <TakeoffStreaks x={p2X} y={536} intensity={streakP2} />}
+        <g ref={streak1GroupRef} style={{ display: 'none' }}>
+          <TakeoffStreaks x={p1X} y={536} intensity={1} />
+        </g>
+        {playerCount === 2 && (
+          <g ref={streak2GroupRef} style={{ display: 'none' }}>
+            <TakeoffStreaks x={p2X} y={536} intensity={1} />
+          </g>
+        )}
 
-        {/* Comic Smoke Puffs */}
-        <SmokePuffLayer particles={smokeParticles} />
+        {/* Pre-allocated Comic Smoke Puffs Pool */}
+        <g id="asset-smoke-puffs" pointerEvents="none">
+          {Array.from({ length: SMOKE_POOL_SIZE }, (_, idx) => (
+            <g
+              key={idx}
+              ref={(el) => {
+                smokeGroupRefs.current[idx] = el;
+              }}
+              style={{ display: 'none' }}
+            >
+              <circle
+                ref={(el) => {
+                  smokeCircleMainRefs.current[idx] = el;
+                }}
+                cx="0"
+                cy="0"
+                r="14"
+                fill="#FFFFFF"
+                stroke="#E2E8F0"
+                strokeWidth="2.5"
+              />
+              <circle
+                ref={(el) => {
+                  smokeCircleLeftRefs.current[idx] = el;
+                }}
+                cx="-8"
+                cy="3"
+                r="9"
+                fill="#FFFFFF"
+              />
+              <circle
+                ref={(el) => {
+                  smokeCircleRightRefs.current[idx] = el;
+                }}
+                cx="8"
+                cy="3"
+                r="8"
+                fill="#FFFFFF"
+              />
+            </g>
+          ))}
+        </g>
 
         {/* Characters */}
-        <BlueSpikyCharacter
-          x={p1X}
-          baseY={groundY}
-          pose={{ ...pose1, blink }}
-        />
+        <g ref={p1GroupRef} transform={`translate(${p1X}, ${groundY})`}>
+          <BlueSpikyCharacter x={0} baseY={0} pose={pose1Discrete} />
+        </g>
 
         {playerCount === 2 && (
-          <RedCloudCharacter
-            x={p2X}
-            baseY={groundY}
-            pose={{ ...pose2, blink }}
-          />
+          <g ref={p2GroupRef} transform={`translate(${p2X}, ${groundY})`}>
+            <RedCloudCharacter x={0} baseY={0} pose={pose2Discrete} />
+          </g>
         )}
 
         <CornerFoliage />
@@ -602,7 +788,7 @@ export function JumpContestGame({
 
       {/* Start / Player Count Overlay */}
       {status === 'READY' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/25 backdrop-blur-[2px]">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/35">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-5 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div>
               <p className="text-xs font-extrabold text-[#0055FF]">
@@ -656,7 +842,8 @@ export function JumpContestGame({
                   type="button"
                   onClick={() => {
                     setDurationSec(sec);
-                    setRemainingMs(sec * 1000);
+                    remainingSecRef.current = sec;
+                    setRemainingSecCeil(sec);
                   }}
                   className={`h-10 rounded-xl border-2 border-[#0044CC] font-mono tabular-nums text-sm font-extrabold transition-colors cursor-pointer ${
                     durationSec === sec
@@ -683,7 +870,7 @@ export function JumpContestGame({
 
       {/* Finished Celebration Modal */}
       {status === 'FINISHED' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-6 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">
               <Trophy className="w-8 h-8" />

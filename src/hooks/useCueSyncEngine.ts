@@ -6,6 +6,7 @@ import type {
   TelemetryPacket,
   VideoCue,
 } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 export interface FeedbackBanner {
   text: string;
@@ -50,8 +51,20 @@ export function useCueSyncEngine(options: {
   const [waitingCue, setWaitingCue] = useState<VideoCue | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<FeedbackBanner | null>(null);
 
-  const telemetryRef = useRef<TelemetryPacket | null>(telemetry);
-  telemetryRef.current = telemetry;
+  const telemetryRef = useRef<TelemetryPacket | null>(
+    telemetry ?? liveTelemetryBus.getLatest(1),
+  );
+  if (telemetry) {
+    telemetryRef.current = telemetry;
+  }
+
+  useEffect(() => {
+    return liveTelemetryBus.subscribeTelemetry((pkt) => {
+      if (pkt.playerSlot !== 2) {
+        telemetryRef.current = pkt;
+      }
+    });
+  }, []);
 
   const cuesRef = useRef<VideoCue[]>(cues);
   cuesRef.current = cues;

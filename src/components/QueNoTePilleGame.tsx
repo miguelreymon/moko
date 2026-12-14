@@ -4,6 +4,8 @@ import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { liveTelemetryBus } from '../utils/telemetryBus';
+import { getPerformanceTier } from '../utils/tvPerformance';
 
 interface QueNoTePilleGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -142,6 +144,66 @@ export function QueNoTePilleGame({
     r.lane = Math.max(0, Math.min(2, r.lane + delta)) as 0 | 1 | 2;
   }, []);
 
+  const applyTelemetryImmediate = useCallback(
+    (packet: TelemetryPacket) => {
+      if (packet.playerSlot === 2) {
+        telP2Ref.current = packet;
+        const r2 = runnersRef.current[1];
+        if (phaseRef.current === 'PLAYING' && !r2.isCpu && r2.hearts > 0) {
+          if (packet.activeActions.includes('MOVE_LEFT')) r2.lane = 0;
+          else if (packet.activeActions.includes('MOVE_RIGHT')) r2.lane = 2;
+          if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== r2.lastJumpSeq) {
+            r2.lastJumpSeq = packet.jumpSeq;
+            triggerJump(2);
+          } else if (packet.activeActions.includes('JUMP') && r2.jumpOffset <= 2 && r2.vy === 0) {
+            triggerJump(2);
+          }
+        }
+        return;
+      }
+
+      telP1Ref.current = packet;
+      const r1 = runnersRef.current[0];
+      if (phaseRef.current === 'PLAYING' && r1.hearts > 0) {
+        if (packet.lane !== r1.lastLane) {
+          r1.lane = laneToIdx(packet.lane);
+          r1.lastLane = packet.lane;
+        }
+        if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== r1.lastJumpSeq) {
+          r1.lastJumpSeq = packet.jumpSeq;
+          triggerJump(1);
+        } else if (packet.activeActions.includes('JUMP') && r1.jumpOffset <= 2 && r1.vy === 0) {
+          triggerJump(1);
+        }
+
+        const r2 = runnersRef.current[1];
+        if (!r2.isCpu && r2.hearts > 0 && !telP2Ref.current && packet.p2) {
+          if (packet.p2.activeActions.includes('MOVE_LEFT')) r2.lane = 0;
+          else if (packet.p2.activeActions.includes('MOVE_RIGHT')) r2.lane = 2;
+          if (typeof packet.p2.jumpSeq === 'number' && packet.p2.jumpSeq !== r2.lastJumpSeq) {
+            r2.lastJumpSeq = packet.p2.jumpSeq;
+            triggerJump(2);
+          } else if (
+            packet.p2.activeActions.includes('JUMP') &&
+            r2.jumpOffset <= 2 &&
+            r2.vy === 0
+          ) {
+            triggerJump(2);
+          }
+        }
+      }
+    },
+    [triggerJump],
+  );
+
+  useEffect(() => {
+    const t1 = liveTelemetryBus.getLatest(1);
+    const t2 = liveTelemetryBus.getLatest(2);
+    if (t1) applyTelemetryImmediate(t1);
+    if (t2) applyTelemetryImmediate(t2);
+    return liveTelemetryBus.subscribeTelemetry(applyTelemetryImmediate);
+  }, [applyTelemetryImmediate]);
+
   const startGame = useCallback(() => {
     obstaclesRef.current = [];
     spawnTimerRef.current = 0.4;
@@ -227,6 +289,15 @@ export function QueNoTePilleGame({
     let hudSyncAccum = 0;
     let surviveScoreAccum = 0;
     let runTime = 0;
+    let cachedSkyH = -1;
+    let cachedSkyGrad: CanvasGradient | null = null;
+    let lastHudRem = ROUND_SEC;
+    let lastHudS1 = 0;
+    let lastHudS2 = 0;
+    let lastHudH1 = 3;
+    let lastHudH2 = 3;
+    const tier = getPerformanceTier();
+    const maxDpr = tier === 'tv-low' ? 1 : 1.5;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -236,7 +307,7 @@ export function QueNoTePilleGame({
       const canvas = canvasRef.current;
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
         const w = Math.max(320, Math.round(rect.width));
         const h = Math.max(240, Math.round(rect.height));
         if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
@@ -423,29 +494,49 @@ export function QueNoTePilleGame({
               hudSyncAccum += dt;
               if (hudSyncAccum >= 0.08) {
                 hudSyncAccum = 0;
-                setRemainingSec(rem);
-                setScoreP1(runnersRef.current[0].score);
-                setScoreP2(runnersRef.current[1].score);
-                setHeartsP1(runnersRef.current[0].hearts);
-                setHeartsP2(runnersRef.current[1].hearts);
-                onGameStateRef.current?.({
-                  game: 'dont-get-caught',
-                  status: 'PLAYING',
-                  jumps: runnersRef.current[0].score,
-                  jumpsP2: runnersRef.current[1].score,
-                  remainingSec: rem,
-                  durationSec: ROUND_SEC,
-                  playerCount: playerCountRef.current,
-                });
+                const s1 = runnersRef.current[0].score;
+                const s2 = runnersRef.current[1].score;
+                const h1 = runnersRef.current[0].hearts;
+                const h2 = runnersRef.current[1].hearts;
+                if (
+                  rem !== lastHudRem ||
+                  s1 !== lastHudS1 ||
+                  s2 !== lastHudS2 ||
+                  h1 !== lastHudH1 ||
+                  h2 !== lastHudH2
+                ) {
+                  if (rem !== lastHudRem) setRemainingSec(rem);
+                  if (s1 !== lastHudS1) setScoreP1(s1);
+                  if (s2 !== lastHudS2) setScoreP2(s2);
+                  if (h1 !== lastHudH1) setHeartsP1(h1);
+                  if (h2 !== lastHudH2) setHeartsP2(h2);
+                  lastHudRem = rem;
+                  lastHudS1 = s1;
+                  lastHudS2 = s2;
+                  lastHudH1 = h1;
+                  lastHudH2 = h2;
+                  onGameStateRef.current?.({
+                    game: 'dont-get-caught',
+                    status: 'PLAYING',
+                    jumps: s1,
+                    jumpsP2: s2,
+                    remainingSec: rem,
+                    durationSec: ROUND_SEC,
+                    playerCount: playerCountRef.current,
+                  });
+                }
               }
             }
           }
 
           // --- DRAW SCENE ---
-          const sky = ctx.createLinearGradient(0, 0, 0, h * 0.48);
-          sky.addColorStop(0, '#0284C7');
-          sky.addColorStop(1, '#BAE6FD');
-          ctx.fillStyle = sky;
+          if (!cachedSkyGrad || cachedSkyH !== h) {
+            cachedSkyH = h;
+            cachedSkyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.48);
+            cachedSkyGrad.addColorStop(0, '#0284C7');
+            cachedSkyGrad.addColorStop(1, '#BAE6FD');
+          }
+          ctx.fillStyle = cachedSkyGrad;
           ctx.fillRect(0, 0, w, h);
 
           // Perspective grass & stone road

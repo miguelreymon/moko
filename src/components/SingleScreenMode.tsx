@@ -27,6 +27,7 @@ import {
   type TelemetryPacket,
   type VideoCue,
 } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { CartoonJumpGame } from './CartoonJumpGame';
@@ -94,11 +95,13 @@ export function SingleScreenMode({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const poseCtrlRef = useRef<PoseSessionController | null>(null);
   const wasCalibratedRef = useRef(false);
+  const lastUiPushMsRef = useRef(0);
+  const lastUiActionRef = useRef<string>('IDLE');
 
   const sync = useCueSyncEngine({
     playerRef,
     cues,
-    telemetry,
+    telemetry: null,
     isPlaying: activeGame === 'youtube-runner' && isPlaying,
   });
 
@@ -138,13 +141,27 @@ export function SingleScreenMode({
       },
       onTelemetry: (packet) => {
         if (cancelled) return;
+        liveTelemetryBus.publishTelemetry(packet);
+
+        const calChanged = packet.calibrated !== wasCalibratedRef.current;
         if (packet.calibrated && !wasCalibratedRef.current) {
           wasCalibratedRef.current = true;
           soundFx.playResumeSuccess();
         } else if (!packet.calibrated) {
           wasCalibratedRef.current = false;
         }
-        setTelemetry(packet);
+
+        const now = performance.now();
+        const actionChanged = packet.primaryAction !== lastUiActionRef.current;
+        if (
+          calChanged ||
+          (!packet.calibrated && now - lastUiPushMsRef.current >= 160) ||
+          (packet.calibrated && actionChanged)
+        ) {
+          lastUiPushMsRef.current = now;
+          lastUiActionRef.current = packet.primaryAction;
+          setTelemetry(packet);
+        }
       },
     }).then((ctrl) => {
       if (cancelled) {
@@ -158,6 +175,7 @@ export function SingleScreenMode({
       cancelled = true;
       poseCtrlRef.current?.stop();
       poseCtrlRef.current = null;
+      liveTelemetryBus.clear();
     };
   }, [maxPoses]);
 
@@ -543,7 +561,7 @@ export function SingleScreenMode({
           <div className={isFullscreenPlay ? 'w-full h-full' : 'w-full'}>
             {activeGame === 'fruit-catcher' ? (
               <CazafrutasGame
-                telemetryP1={telemetry}
+                telemetryP1={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onSwitchTo3D={() => setActiveGame('fruit-catcher-3d')}
@@ -558,7 +576,7 @@ export function SingleScreenMode({
                 }
               >
                 <Cazafrutas3DGame
-                  telemetryP1={telemetry}
+                  telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   onSwitchTo2D={() => setActiveGame('fruit-catcher')}
@@ -567,28 +585,28 @@ export function SingleScreenMode({
               </Suspense>
             ) : activeGame === 'super-goalkeeper' ? (
               <SuperPorteroGame
-                telemetryP1={telemetry}
+                telemetryP1={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 fullscreenLayout={isFullscreenPlay}
               />
             ) : activeGame === 'dont-get-caught' ? (
               <QueNoTePilleGame
-                telemetryP1={telemetry}
+                telemetryP1={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 fullscreenLayout={isFullscreenPlay}
               />
             ) : activeGame === 'moko-dance' ? (
               <MokoDanceGame
-                telemetryP1={telemetry}
+                telemetryP1={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 fullscreenLayout={isFullscreenPlay}
               />
             ) : activeGame === 'monky-jump' ? (
               <MonkyJumpGame
-                telemetryP1={telemetry}
+                telemetryP1={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 fullscreenLayout={isFullscreenPlay}
@@ -602,7 +620,7 @@ export function SingleScreenMode({
                 }
               >
                 <FloorIsLava3DGame
-                  telemetryP1={telemetry}
+                  telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   fullscreenLayout={isFullscreenPlay}
@@ -617,7 +635,7 @@ export function SingleScreenMode({
                 }
               >
                 <SpeedRun3DGame
-                  telemetryP1={telemetry}
+                  telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   fullscreenLayout={isFullscreenPlay}
@@ -625,14 +643,14 @@ export function SingleScreenMode({
               </Suspense>
             ) : activeGame === 'jump-contest' ? (
               <JumpContestGame
-                telemetryP1={telemetry}
+                telemetryP1={null}
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 fullscreenLayout={isFullscreenPlay}
               />
             ) : activeGame === 'cartoon-jump' ? (
               <CartoonJumpGame
-                telemetry={telemetry}
+                telemetry={null}
                 fullscreenLayout={isFullscreenPlay}
               />
             ) : (

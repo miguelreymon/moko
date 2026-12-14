@@ -7,6 +7,8 @@ import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../thr
 import { buildSkyCourseWorld, LANE_X, type SkyCourseWorld } from '../three/speedRun/course3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
+import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
 
 interface SpeedRun3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -52,24 +54,6 @@ interface SmokePuffParticle {
   vx: number;
   vy: number;
   vz: number;
-}
-
-function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const probe = document.createElement('canvas');
-    const gl = (probe.getContext('webgl2') ||
-      probe.getContext('webgl')) as WebGLRenderingContext | null;
-    if (!gl) return false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      const rendererName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererName);
-    }
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 function formatRaceTime(ms: number): string {
@@ -170,12 +154,18 @@ export function SpeedRun3DGame({
 
   const phaseRef = useRef<RacePhase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
-  const telemetryP1Ref = useRef<TelemetryPacket | null>(telemetryP1);
-  const telemetryP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
+  const telemetryP1Ref = useRef<TelemetryPacket | null>(
+    telemetryP1 ?? liveTelemetryBus.getLatest(1),
+  );
+  const telemetryP2Ref = useRef<TelemetryPacket | null>(
+    telemetryP2 ?? liveTelemetryBus.getLatest(2),
+  );
+  const onGameStateRef = useRef(onGameStateChange);
 
   playerCountRef.current = playerCount;
-  telemetryP1Ref.current = telemetryP1;
-  telemetryP2Ref.current = telemetryP2;
+  if (telemetryP1) telemetryP1Ref.current = telemetryP1;
+  if (telemetryP2) telemetryP2Ref.current = telemetryP2;
+  onGameStateRef.current = onGameStateChange;
 
   const racersRef = useRef<[RacerRuntime, RacerRuntime]>([
     createInitialRacer(1, playerCount),
@@ -187,6 +177,36 @@ export function SpeedRun3DGame({
     Array<{ player: 1 | 2; action: 'LEFT' | 'RIGHT' | 'JUMP' | 'DUCK' }>
   >([]);
   const keyStateRef = useRef<Record<string, boolean>>({});
+  const lastJumpSeqP1Ref = useRef<number | null>(null);
+  const lastJumpSeqP2Ref = useRef<number | null>(null);
+
+  useEffect(() => {
+    return liveTelemetryBus.subscribeTelemetry((pkt) => {
+      if (pkt.playerSlot === 2) {
+        telemetryP2Ref.current = pkt;
+        if (typeof pkt.jumpSeq === 'number') {
+          if (lastJumpSeqP2Ref.current !== null && pkt.jumpSeq > lastJumpSeqP2Ref.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
+          }
+          lastJumpSeqP2Ref.current = pkt.jumpSeq;
+        }
+      } else {
+        telemetryP1Ref.current = pkt;
+        if (typeof pkt.jumpSeq === 'number') {
+          if (lastJumpSeqP1Ref.current !== null && pkt.jumpSeq > lastJumpSeqP1Ref.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 1, action: 'JUMP' });
+          }
+          lastJumpSeqP1Ref.current = pkt.jumpSeq;
+        }
+        if (pkt.p2 && typeof pkt.p2.jumpSeq === 'number' && playerCountRef.current === 2) {
+          if (lastJumpSeqP2Ref.current !== null && pkt.p2.jumpSeq > lastJumpSeqP2Ref.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
+          }
+          lastJumpSeqP2Ref.current = pkt.p2.jumpSeq;
+        }
+      }
+    });
+  }, []);
 
   const resetRaceState = useCallback((targetPhase: RacePhase) => {
     const count = playerCountRef.current;
@@ -229,17 +249,18 @@ export function SpeedRun3DGame({
     }
   }, [playerCount, resetRaceState]);
 
-  // Report live scoreboard snapshot back to Mobile controller via TV WebSocket
+  // Report live scoreboard snapshot back to Mobile controller via TV WebSocket (deduped by integer seconds)
+  const hudElapsedSec = Math.floor(hudElapsedMs / 1000);
   useEffect(() => {
-    onGameStateChange?.({
+    onGameStateRef.current?.({
       game: 'speed-run-3d',
       status: phase,
       jumps: hudCoinsP1,
       jumpsP2: hudCoinsP2,
-      remainingSec: Math.floor(hudElapsedMs / 1000),
+      remainingSec: hudElapsedSec,
       durationSec: 60,
     });
-  }, [phase, hudCoinsP1, hudCoinsP2, hudElapsedMs, onGameStateChange]);
+  }, [phase, hudCoinsP1, hudCoinsP2, hudElapsedSec]);
 
   // Keyboard support for testing or couch play without camera
   useEffect(() => {
@@ -278,11 +299,12 @@ export function SpeedRun3DGame({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const cfg = getThreeRenderConfig();
+    const isSoftwareGl = cfg.isSoftwareGl;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: cfg.antialias,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -290,14 +312,18 @@ export function SpeedRun3DGame({
       return;
     }
 
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(cfg.pixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    if (!isSoftwareGl) {
+    renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    if (cfg.useACES) {
+      renderer.toneMappingExposure = 1.06;
+    }
+    renderer.shadowMap.enabled = cfg.shadows;
+    if (cfg.shadows) {
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
+
+    const resScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.72);
 
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
@@ -323,27 +349,33 @@ export function SpeedRun3DGame({
 
     let pmremGenerator: THREE.PMREMGenerator | null = null;
     let envTarget: THREE.WebGLRenderTarget | null = null;
-    try {
-      pmremGenerator = new THREE.PMREMGenerator(renderer);
-      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-      scene.environment = envTarget.texture;
-      scene.environmentIntensity = 0.65;
-    } catch {
-      // Fallback safely on older WebGL implementations without PMREM
+    if (cfg.useEnvMap) {
+      try {
+        pmremGenerator = new THREE.PMREMGenerator(renderer);
+        envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+        scene.environment = envTarget.texture;
+        scene.environmentIntensity = 0.65;
+      } catch {
+        // Fallback safely on older WebGL implementations without PMREM
+      }
     }
 
     let currentAspect = width / height;
     const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 52, currentAspect, 0.3, 300);
     camera.position.set(6.5, 4.8, 7.2);
 
-    // Warm sunlight + vibrant sky hemisphere lighting
-    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x65a30d, 1.05);
+    // Warm sunlight + vibrant sky hemisphere lighting (compensated when PMREM is skipped on TV)
+    const hemiLight = new THREE.HemisphereLight(
+      0xe0f2fe,
+      0x65a30d,
+      cfg.useEnvMap ? 1.05 : 1.38,
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
+    const sunLight = new THREE.DirectionalLight(0xfffbeb, cfg.useEnvMap ? 1.85 : 2.1);
     sunLight.position.set(16, 26, 14);
-    sunLight.castShadow = !isSoftwareGl;
-    if (!isSoftwareGl) {
+    sunLight.castShadow = cfg.shadows;
+    if (cfg.shadows) {
       sunLight.shadow.mapSize.set(1024, 1024);
       sunLight.shadow.camera.near = 2;
       sunLight.shadow.camera.far = 90;
@@ -775,8 +807,10 @@ export function SpeedRun3DGame({
       if (disposed) return;
 
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - prevPerf) / 1000));
+      const frameMs = now - prevPerf;
+      const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
+      resScaler.recordFrame(frameMs);
       const elapsedSec = now / 1000;
 
       const [r1, r2] = racersRef.current;
@@ -789,7 +823,7 @@ export function SpeedRun3DGame({
       stepRacerPhysics(r1, blueRig, dt, elapsedSec);
       stepRacerPhysics(r2, redRig, dt, elapsedSec);
 
-      // Animate world elements (sweepers, coins, spring rebound, clouds, finish star)
+      // Animate world elements (sweepers, coins, spring rebound, finish star)
       for (const obs of world.obstacles) {
         obs.pivot.rotation.y = elapsedSec * obs.speed + obs.phase;
       }
@@ -827,8 +861,6 @@ export function SpeedRun3DGame({
 
       // Check race completion
       if (phaseRef.current === 'PLAYING' && (r1.finished || r2.finished)) {
-        // Let both reach or decide winner once lead finishes + second finishes or 1st crosses!
-        // Instant podium finish when first crosses (kids get immediate celebration!)
         phaseRef.current = 'FINISHED';
         setPhase('FINISHED');
         if (r1.finished && r2.finished) {
@@ -858,21 +890,24 @@ export function SpeedRun3DGame({
         camera.updateProjectionMatrix();
       }
 
-      // Keep sun shadow frustum centered around active racers
-      sunLight.position.set(avgX + 16, leadY + 26, leadZ + 14);
-      sunLight.target.position.set(avgX, leadY, leadZ - 10);
+      // Keep sun shadow frustum centered around active racers (only when shadows enabled)
+      if (cfg.shadows) {
+        sunLight.position.set(avgX + 16, leadY + 26, leadZ + 14);
+        sunLight.target.position.set(avgX, leadY, leadZ - 10);
+      }
 
-      // Throttled HUD React state sync (~15Hz so React never stalls 60fps WebGL)
-      if (now - lastHudPushPerf > 65) {
+      // Throttled HUD React state sync (~10Hz only when playing or values changed)
+      if (now - lastHudPushPerf > 100) {
         lastHudPushPerf = now;
-        setHudCoinsP1(r1.coins);
-        setHudCoinsP2(r2.coins);
-        setIsSpeedBoosted(r1.boostTimer > 0 || r2.boostTimer > 0);
+        setHudCoinsP1((prev) => (prev === r1.coins ? prev : r1.coins));
+        setHudCoinsP2((prev) => (prev === r2.coins ? prev : r2.coins));
+        const boosted = r1.boostTimer > 0 || r2.boostTimer > 0;
+        setIsSpeedBoosted((prev) => (prev === boosted ? prev : boosted));
         if (phaseRef.current === 'PLAYING') {
           setHudElapsedMs(now - raceStartPerfRef.current);
+          const pct = Math.round(Math.max(0, Math.min(100, (-leadZ / Math.abs(world.finishZ)) * 100)));
+          setHudProgressPct((prev) => (prev === pct ? prev : pct));
         }
-        const pct = Math.max(0, Math.min(100, (-leadZ / Math.abs(world.finishZ)) * 100));
-        setHudProgressPct(pct);
       }
 
       renderer.render(scene, camera);

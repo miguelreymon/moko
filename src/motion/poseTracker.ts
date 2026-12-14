@@ -197,9 +197,10 @@ export async function startPoseTrackingSession(options: {
     let fpsWindowStart = performance.now();
 
     const previewCanvas = document.createElement('canvas');
-    previewCanvas.width = 160;
-    previewCanvas.height = 90;
+    previewCanvas.width = 128;
+    previewCanvas.height = 72;
     const previewCtx = previewCanvas.getContext('2d');
+    const skeletonCtx = canvasEl ? canvasEl.getContext('2d') : null;
 
     const tick = () => {
       if (stopped) return;
@@ -250,7 +251,7 @@ export async function startPoseTrackingSession(options: {
           };
         }
 
-        if (canvasEl) {
+        if (canvasEl && skeletonCtx) {
           if (
             canvasEl.width !== videoEl.videoWidth ||
             canvasEl.height !== videoEl.videoHeight
@@ -258,48 +259,45 @@ export async function startPoseTrackingSession(options: {
             canvasEl.width = videoEl.videoWidth;
             canvasEl.height = videoEl.videoHeight;
           }
-          const ctx = canvasEl.getContext('2d');
-          if (ctx) {
-            ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
-            if (maxPoses === 2) {
-              // Subtle center split guide
-              ctx.save();
-              ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-              ctx.lineWidth = 2;
-              ctx.setLineDash([8, 8]);
-              ctx.beginPath();
-              ctx.moveTo(canvasEl.width / 2, 0);
-              ctx.lineTo(canvasEl.width / 2, canvasEl.height);
-              ctx.stroke();
-              ctx.restore();
+          skeletonCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+          if (maxPoses === 2) {
+            // Subtle center split guide
+            skeletonCtx.save();
+            skeletonCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            skeletonCtx.lineWidth = 2;
+            skeletonCtx.setLineDash([8, 8]);
+            skeletonCtx.beginPath();
+            skeletonCtx.moveTo(canvasEl.width / 2, 0);
+            skeletonCtx.lineTo(canvasEl.width / 2, canvasEl.height);
+            skeletonCtx.stroke();
+            skeletonCtx.restore();
 
-              drawSkeletonOnCtx(ctx, canvasEl.width, canvasEl.height, p1Landmarks, '#38bdf8', '#60a5fa');
-              drawSkeletonOnCtx(ctx, canvasEl.width, canvasEl.height, p2Landmarks, '#fb7185', '#f87171');
-            } else {
-              const color =
-                playerSlot === 2
-                  ? '#fb7185'
-                  : p1Packet.primaryAction === 'IDLE'
-                    ? '#34d399'
-                    : p1Packet.primaryAction === 'JUMP'
-                      ? '#fbbf24'
-                      : '#38bdf8';
-              drawSkeletonOnCtx(ctx, canvasEl.width, canvasEl.height, p1Landmarks, color, '#fbbf24');
-            }
+            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p1Landmarks, '#38bdf8', '#60a5fa');
+            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p2Landmarks, '#fb7185', '#f87171');
+          } else {
+            const color =
+              playerSlot === 2
+                ? '#fb7185'
+                : p1Packet.primaryAction === 'IDLE'
+                  ? '#34d399'
+                  : p1Packet.primaryAction === 'JUMP'
+                    ? '#fbbf24'
+                    : '#38bdf8';
+            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p1Landmarks, color, '#fbbf24');
           }
         }
 
         onTelemetry(p1Packet);
 
-        // Throttled ~8 FPS mirrored thumbnail for live TV picture-in-picture preview
-        if (onPreviewFrame && previewCtx && now - lastPreviewMs >= 120) {
+        // Throttled ~4.5 FPS low-overhead mirrored thumbnail for TV picture-in-picture preview
+        if (onPreviewFrame && previewCtx && now - lastPreviewMs >= 220) {
           lastPreviewMs = now;
           previewCtx.save();
           previewCtx.translate(previewCanvas.width, 0);
           previewCtx.scale(-1, 1);
           previewCtx.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height);
           previewCtx.restore();
-          onPreviewFrame(previewCanvas.toDataURL('image/jpeg', 0.42));
+          onPreviewFrame(previewCanvas.toDataURL('image/jpeg', 0.34));
         }
 
         frameCount++;

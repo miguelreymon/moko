@@ -5,7 +5,7 @@ export interface SpeedRunMaterials {
   blueShoes: THREE.MeshStandardMaterial;
   redBody: THREE.MeshStandardMaterial;
   redShoes: THREE.MeshStandardMaterial;
-  eyeWhite: THREE.MeshPhysicalMaterial;
+  eyeWhite: THREE.MeshStandardMaterial;
   eyePupil: THREE.MeshStandardMaterial;
   tongueRed: THREE.MeshStandardMaterial;
   mouthDark: THREE.MeshStandardMaterial;
@@ -94,11 +94,12 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     roughness: 0.7,
     metalness: 0.05,
   });
-  const eyeWhite = new THREE.MeshPhysicalMaterial({
+  const eyeWhite = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.12,
+    roughness: 0.14,
     metalness: 0,
-    clearcoat: 0.8,
+    emissive: 0x1e293b,
+    emissiveIntensity: 0.12,
   });
   const eyePupil = new THREE.MeshStandardMaterial({
     color: 0x0b132b,
@@ -158,9 +159,9 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
   const goldCoin = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xd97706,
-    emissiveIntensity: 0.2,
-    metalness: 0.82,
-    roughness: 0.22,
+    emissiveIntensity: 0.34,
+    metalness: 0.65,
+    roughness: 0.24,
   });
   const cloudWhite = new THREE.MeshStandardMaterial({
     color: 0xffffff,

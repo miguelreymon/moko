@@ -37,7 +37,7 @@ interface EnergySample {
   energy: number;
 }
 
-const CALIBRATION_TARGET_FRAMES = 22;
+const CALIBRATION_TARGET_FRAMES = 16;
 const SKELETON_INDICES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26] as const;
 
 function clamp(val: number, min: number, max: number): number {
@@ -249,33 +249,33 @@ export class FullBodyMotionDetector {
     if (deltaX < -laneThreshold) lane = 'MOVE_LEFT';
     else if (deltaX > laneThreshold) lane = 'MOVE_RIGHT';
 
-    // 2. Jump (JUMP) with responsive event counter (jumpSeq) + 260ms latch
+    // 2. Jump (JUMP) with responsive event counter (jumpSeq) + 220ms latch
     const upwardVelocity =
       this.prevShoulderY !== null ? (this.prevShoulderY - shoulderY) / dtSec : 0;
-    const jumpLiftThreshold = clamp(ref.scale * 0.11, 0.022, 0.075);
+    const jumpLiftThreshold = clamp(ref.scale * 0.1, 0.02, 0.07);
     const shoulderLift = ref.shoulderY - shoulderY;
     const noseLift = ref.noseY - nose.y;
 
     const jumpTrigger =
       (shoulderLift > jumpLiftThreshold ||
-        (vis(nose) > 0.35 && noseLift > jumpLiftThreshold * 1.05)) &&
-      (upwardVelocity > 0.11 || shoulderLift > jumpLiftThreshold * 1.2);
+        (vis(nose) > 0.35 && noseLift > jumpLiftThreshold * 1.02)) &&
+      (upwardVelocity > 0.088 || shoulderLift > jumpLiftThreshold * 1.15);
 
     // Release latch quickly once child lands back down so consecutive hops count every time
     if (
-      nowMs - this.lastJumpTriggerMs > 140 &&
-      shoulderLift < jumpLiftThreshold * 0.4 &&
-      noseLift < jumpLiftThreshold * 0.45
+      nowMs - this.lastJumpTriggerMs > 120 &&
+      shoulderLift < jumpLiftThreshold * 0.48 &&
+      noseLift < jumpLiftThreshold * 0.5
     ) {
       this.jumpLatchUntilMs = 0;
     }
 
     if (jumpTrigger) {
-      if (nowMs > this.jumpLatchUntilMs && nowMs - this.lastJumpTriggerMs >= 240) {
+      if (nowMs > this.jumpLatchUntilMs && nowMs - this.lastJumpTriggerMs >= 200) {
         this.jumpCount += 1;
         this.lastJumpTriggerMs = nowMs;
       }
-      this.jumpLatchUntilMs = nowMs + 260;
+      this.jumpLatchUntilMs = nowMs + 220;
     }
     const isJumping = nowMs <= this.jumpLatchUntilMs;
 

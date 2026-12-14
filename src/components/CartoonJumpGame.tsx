@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 interface CartoonJumpGameProps {
   telemetry: TelemetryPacket | null;
@@ -47,15 +48,11 @@ export function CartoonJumpGame({
 }: CartoonJumpGameProps) {
   const [status, setStatus] = useState<RoundStatus>('READY');
   const [durationSec, setDurationSec] = useState<number>(30);
-  const [remainingMs, setRemainingMs] = useState<number>(30_000);
+  const [remainingSecCeil, setRemainingSecCeil] = useState<number>(30);
   const [jumps, setJumps] = useState<number>(0);
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
   const [isNewRecord, setIsNewRecord] = useState(false);
-
-  // Visual animation state driven at 60fps
-  const [jumpY, setJumpY] = useState(0);
-  const [squash, setSquash] = useState<{ sx: number; sy: number }>({ sx: 1, sy: 1 });
-  const [puddleSplash, setPuddleSplash] = useState(0); // 0..1
+  const [isAirborne, setIsAirborne] = useState(false);
   const [popWords, setPopWords] = useState<PopWord[]>([]);
 
   const statusRef = useRef<RoundStatus>(status);
@@ -64,6 +61,20 @@ export function CartoonJumpGame({
   jumpsRef.current = jumps;
   const bestScoreRef = useRef(bestScore);
   bestScoreRef.current = bestScore;
+  const airborneRef = useRef(false);
+  const remainingSecRef = useRef(30);
+  const durationSecRef = useRef(30);
+
+  // Direct SVG & HUD DOM refs for 60 FPS animation without React reconciliation
+  const piggyGroupRef = useRef<SVGGElement | null>(null);
+  const shadowEllipseRef = useRef<SVGEllipseElement | null>(null);
+  const puddleEllipseRef = useRef<SVGEllipseElement | null>(null);
+  const splashGroupRef = useRef<SVGGElement | null>(null);
+  const splashC1Ref = useRef<SVGCircleElement | null>(null);
+  const splashC2Ref = useRef<SVGCircleElement | null>(null);
+  const splashC3Ref = useRef<SVGCircleElement | null>(null);
+  const splashC4Ref = useRef<SVGCircleElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
 
   // Physics refs
   const physRef = useRef({
@@ -75,6 +86,7 @@ export function CartoonJumpGame({
   });
 
   const wasJumpingRef = useRef(false);
+  const lastJumpSeqRef = useRef<number | null>(null);
   const lastJumpTriggerRef = useRef(0);
   const roundEndTimeRef = useRef(0);
   const popIdRef = useRef(1);
@@ -105,16 +117,40 @@ export function CartoonJumpGame({
     }
   }, []);
 
-  // Watch real-time MediaPipe telemetry for JUMP rising edge
+  const handleIncomingTelemetry = useCallback(
+    (packet: TelemetryPacket | null) => {
+      if (!packet || packet.playerSlot === 2) return;
+      const seq = packet.jumpSeq;
+      let seqTriggered = false;
+      if (typeof seq === 'number') {
+        if (lastJumpSeqRef.current !== null && seq > lastJumpSeqRef.current) {
+          seqTriggered = true;
+        }
+        lastJumpSeqRef.current = seq;
+      }
+      const isJumpingNow = Boolean(packet.calibrated && packet.activeActions.includes('JUMP'));
+      if (seqTriggered || (isJumpingNow && !wasJumpingRef.current)) {
+        triggerCharacterJump(statusRef.current === 'PLAYING');
+      }
+      wasJumpingRef.current = isJumpingNow;
+    },
+    [triggerCharacterJump],
+  );
+
   useEffect(() => {
-    const isJumpingNow = Boolean(
-      telemetry && telemetry.calibrated && telemetry.activeActions.includes('JUMP'),
-    );
-    if (isJumpingNow && !wasJumpingRef.current) {
-      triggerCharacterJump(statusRef.current === 'PLAYING');
-    }
-    wasJumpingRef.current = isJumpingNow;
-  }, [telemetry, triggerCharacterJump]);
+    const latest = liveTelemetryBus.getLatest(1);
+    if (latest) handleIncomingTelemetry(latest);
+    return liveTelemetryBus.subscribeTelemetry((packet) => {
+      if (packet.playerSlot !== 2) {
+        handleIncomingTelemetry(packet);
+      }
+    });
+  }, [handleIncomingTelemetry]);
+
+  // Fallback for direct telemetry prop updates
+  useEffect(() => {
+    if (telemetry) handleIncomingTelemetry(telemetry);
+  }, [telemetry, handleIncomingTelemetry]);
 
   // Keyboard Space shortcut for quick testing
   useEffect(() => {
@@ -128,16 +164,19 @@ export function CartoonJumpGame({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [triggerCharacterJump]);
 
-  // 60 FPS animation + countdown loop
+  // 60 FPS imperative SVG animation + countdown loop
   useEffect(() => {
     let rafId = 0;
     let prevTime = performance.now();
+    let lastSquashStr = '1,1';
+    let lastHadSplash = false;
 
     const frame = (now: number) => {
       const dt = Math.min((now - prevTime) / 1000, 0.05);
       prevTime = now;
 
       const p = physRef.current;
+      let yChanged = false;
       if (p.airborne || p.y > 0) {
         p.y += p.vy * dt;
         p.vy -= 1850 * dt; // Gravity
@@ -148,31 +187,92 @@ export function CartoonJumpGame({
           p.squashTimer = 0.14;
           p.splashTimer = 0.35;
         }
-        setJumpY(p.y);
+        yChanged = true;
       }
 
+      let sx = 1;
+      let sy = 1;
       if (p.squashTimer > 0) {
         p.squashTimer = Math.max(0, p.squashTimer - dt);
         if (p.airborne) {
-          setSquash({ sx: 0.91, sy: 1.11 });
+          sx = 0.91;
+          sy = 1.11;
         } else {
-          setSquash({ sx: 1.14, sy: 0.87 });
+          sx = 1.14;
+          sy = 0.87;
         }
-      } else {
-        setSquash((prev) => (prev.sx === 1 && prev.sy === 1 ? prev : { sx: 1, sy: 1 }));
+      }
+      const squashStr = `${sx},${sy}`;
+
+      if (yChanged || squashStr !== lastSquashStr) {
+        lastSquashStr = squashStr;
+        if (piggyGroupRef.current) {
+          piggyGroupRef.current.setAttribute(
+            'transform',
+            `translate(600, ${(545 - p.y).toFixed(2)}) scale(${sx}, ${sy})`,
+          );
+        }
+        if (shadowEllipseRef.current) {
+          const shadowScale = Math.max(0.45, 1 - p.y / 260);
+          shadowEllipseRef.current.setAttribute('rx', (48 * shadowScale).toFixed(1));
+          shadowEllipseRef.current.setAttribute('ry', (13 * shadowScale).toFixed(1));
+          shadowEllipseRef.current.setAttribute('opacity', (0.32 * shadowScale).toFixed(3));
+        }
+      }
+
+      const nextAirborne = p.y > 6;
+      if (nextAirborne !== airborneRef.current) {
+        airborneRef.current = nextAirborne;
+        setIsAirborne(nextAirborne);
       }
 
       if (p.splashTimer > 0) {
         p.splashTimer = Math.max(0, p.splashTimer - dt);
-        setPuddleSplash(p.splashTimer / 0.35);
-      } else {
-        setPuddleSplash((prev) => (prev === 0 ? 0 : 0));
+        const splash = p.splashTimer / 0.35;
+        lastHadSplash = true;
+        if (puddleEllipseRef.current) {
+          puddleEllipseRef.current.setAttribute('rx', (118 + splash * 14).toFixed(1));
+          puddleEllipseRef.current.setAttribute('ry', (32 + splash * 5).toFixed(1));
+        }
+        if (splashGroupRef.current) {
+          if (splash > 0.05) {
+            splashGroupRef.current.style.display = 'inline';
+            splashGroupRef.current.setAttribute('opacity', splash.toFixed(3));
+            const spread = (1 - splash) * 35;
+            const spreadSm = (1 - splash) * 20;
+            splashC1Ref.current?.setAttribute('cx', (-85 - spread).toFixed(1));
+            splashC1Ref.current?.setAttribute('cy', (-25 - splash * 45).toFixed(1));
+            splashC2Ref.current?.setAttribute('cx', (85 + spread).toFixed(1));
+            splashC2Ref.current?.setAttribute('cy', (-22 - splash * 42).toFixed(1));
+            splashC3Ref.current?.setAttribute('cx', (-42 - spreadSm).toFixed(1));
+            splashC3Ref.current?.setAttribute('cy', (-38 - splash * 58).toFixed(1));
+            splashC4Ref.current?.setAttribute('cx', (46 + spreadSm).toFixed(1));
+            splashC4Ref.current?.setAttribute('cy', (-34 - splash * 54).toFixed(1));
+          } else {
+            splashGroupRef.current.style.display = 'none';
+          }
+        }
+      } else if (lastHadSplash) {
+        lastHadSplash = false;
+        puddleEllipseRef.current?.setAttribute('rx', '118');
+        puddleEllipseRef.current?.setAttribute('ry', '32');
+        if (splashGroupRef.current) {
+          splashGroupRef.current.style.display = 'none';
+        }
       }
 
-      // Countdown timer during PLAYING
+      // Countdown timer during PLAYING (imperative bar + 1Hz React state)
       if (statusRef.current === 'PLAYING') {
         const left = Math.max(0, roundEndTimeRef.current - Date.now());
-        setRemainingMs(left);
+        const pct = Math.max(0, Math.min(100, (left / (durationSecRef.current * 1000)) * 100));
+        if (progressBarRef.current) {
+          progressBarRef.current.style.width = `${pct.toFixed(2)}%`;
+        }
+        const nextSecCeil = Math.ceil(left / 1000);
+        if (nextSecCeil !== remainingSecRef.current) {
+          remainingSecRef.current = nextSecCeil;
+          setRemainingSecCeil(nextSecCeil);
+        }
         if (left <= 0) {
           statusRef.current = 'FINISHED';
           setStatus('FINISHED');
@@ -193,7 +293,6 @@ export function CartoonJumpGame({
   }, []);
 
   // Broadcast live snapshot to TV/Mobile sync callback
-  const remainingSecCeil = Math.ceil(remainingMs / 1000);
   useEffect(() => {
     onGameStateChange?.({
       game: 'cartoon-jump',
@@ -206,11 +305,16 @@ export function CartoonJumpGame({
 
   const startRound = (customDuration?: number) => {
     const secs = customDuration ?? durationSec;
+    durationSecRef.current = secs;
     setDurationSec(secs);
     setJumps(0);
     jumpsRef.current = 0;
     setIsNewRecord(false);
-    setRemainingMs(secs * 1000);
+    remainingSecRef.current = secs;
+    setRemainingSecCeil(secs);
+    if (progressBarRef.current) {
+      progressBarRef.current.style.width = '100%';
+    }
     roundEndTimeRef.current = Date.now() + secs * 1000;
     statusRef.current = 'PLAYING';
     setStatus('PLAYING');
@@ -218,10 +322,8 @@ export function CartoonJumpGame({
 
   const timeProgressPct = Math.max(
     0,
-    Math.min(100, (remainingMs / (durationSec * 1000)) * 100),
+    Math.min(100, (remainingSecCeil / Math.max(1, durationSec)) * 100),
   );
-  const shadowScale = Math.max(0.45, 1 - jumpY / 260);
-  const isAirborne = jumpY > 6;
 
   const barColorClass =
     timeProgressPct > 45
@@ -358,10 +460,11 @@ export function CartoonJumpGame({
         {/* Muddy Puddle beneath the Character */}
         <g transform="translate(600, 565)">
           <ellipse
+            ref={puddleEllipseRef}
             cx="0"
             cy="0"
-            rx={118 + puddleSplash * 14}
-            ry={32 + puddleSplash * 5}
+            rx="118"
+            ry="32"
             fill="#B45309"
             stroke="#78350F"
             strokeWidth="5"
@@ -369,29 +472,35 @@ export function CartoonJumpGame({
           <ellipse cx="-24" cy="-6" rx="54" ry="12" fill="#D97706" opacity="0.55" />
 
           {/* Splash droplets on landing */}
-          {puddleSplash > 0.05 && (
-            <g fill="#B45309" stroke="#78350F" strokeWidth="3" opacity={puddleSplash}>
-              <circle cx={-85 - (1 - puddleSplash) * 35} cy={-25 - puddleSplash * 45} r="9" />
-              <circle cx={85 + (1 - puddleSplash) * 35} cy={-22 - puddleSplash * 42} r="9" />
-              <circle cx={-42 - (1 - puddleSplash) * 20} cy={-38 - puddleSplash * 58} r="7" />
-              <circle cx={46 + (1 - puddleSplash) * 20} cy={-34 - puddleSplash * 54} r="7" />
-            </g>
-          )}
+          <g
+            ref={splashGroupRef}
+            fill="#B45309"
+            stroke="#78350F"
+            strokeWidth="3"
+            style={{ display: 'none' }}
+          >
+            <circle ref={splashC1Ref} cx="-85" cy="-25" r="9" />
+            <circle ref={splashC2Ref} cx="85" cy="-22" r="9" />
+            <circle ref={splashC3Ref} cx="-42" cy="-38" r="7" />
+            <circle ref={splashC4Ref} cx="46" cy="-34" r="7" />
+          </g>
 
           {/* Dynamic ground shadow */}
           <ellipse
+            ref={shadowEllipseRef}
             cx="0"
             cy="-2"
-            rx={48 * shadowScale}
-            ry={13 * shadowScale}
+            rx="48"
+            ry="13"
             fill="#451A03"
-            opacity={0.32 * shadowScale}
+            opacity="0.32"
           />
         </g>
 
         {/* Bouncy Cartoon Piggy-Style Character */}
         <g
-          transform={`translate(600, ${545 - jumpY}) scale(${squash.sx}, ${squash.sy})`}
+          ref={piggyGroupRef}
+          transform="translate(600, 545) scale(1, 1)"
           strokeLinejoin="round"
           strokeLinecap="round"
         >
@@ -526,7 +635,8 @@ export function CartoonJumpGame({
           </div>
           <div className="h-4 w-full bg-slate-200 border-2 border-slate-900 rounded-full overflow-hidden">
             <div
-              className={`h-full transition-[width] duration-75 ${barColorClass}`}
+              ref={progressBarRef}
+              className={`h-full ${barColorClass}`}
               style={{ width: `${timeProgressPct}%` }}
             />
           </div>
@@ -535,7 +645,7 @@ export function CartoonJumpGame({
 
       {/* Center Start / Finish Overlay */}
       {status === 'READY' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/30 backdrop-blur-[2px]">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/35">
           <div className="bg-white text-slate-900 border-4 border-slate-900 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-[0_8px_0_#0f172a] space-y-5">
             <div>
               <p className="text-xs font-extrabold text-rose-500">
@@ -558,8 +668,11 @@ export function CartoonJumpGame({
                     key={sec}
                     type="button"
                     onClick={() => {
+                      durationSecRef.current = sec;
                       setDurationSec(sec);
-                      setRemainingMs(sec * 1000);
+                      remainingSecRef.current = sec;
+                      setRemainingSecCeil(sec);
+                      if (progressBarRef.current) progressBarRef.current.style.width = '100%';
                     }}
                     className={`h-10 rounded-xl border-2 border-slate-900 font-mono tabular-nums text-sm font-extrabold transition-colors cursor-pointer ${
                       durationSec === sec
@@ -586,7 +699,7 @@ export function CartoonJumpGame({
       )}
 
       {status === 'FINISHED' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-xs">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-white text-slate-900 border-4 border-slate-900 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-[0_8px_0_#0f172a] space-y-5">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">
               <Trophy className="w-8 h-8" />

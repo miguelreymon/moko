@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { ACTION_META, type MiniSkeletonPoint, type TelemetryPacket } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 interface MiniSkeletonViewProps {
   connected: boolean;
-  telemetry: TelemetryPacket | null;
+  telemetry?: TelemetryPacket | null;
   previewFrame?: string | null;
   label?: string;
 }
@@ -70,86 +71,138 @@ function drawCompactSkeleton(
   }
 }
 
-export function MiniSkeletonView({
+export const MiniSkeletonView = memo(function MiniSkeletonView({
   connected,
-  telemetry,
-  previewFrame,
+  telemetry = null,
+  previewFrame = null,
   label = 'Móvil',
 }: MiniSkeletonViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const statusSpanRef = useRef<HTMLSpanElement | null>(null);
+  const actionSpanRef = useRef<HTMLSpanElement | null>(null);
+  const lastStatusTextRef = useRef<string>('');
+  const lastActionTextRef = useRef<string>('');
+  const connectedRef = useRef<boolean>(connected);
+  const labelRef = useRef<string>(label);
+
+  connectedRef.current = connected;
+  labelRef.current = label;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    if (!connected || !telemetry) return;
-
-    // Subtle split divider when dual mode sends p2 skeleton
-    if (telemetry.p2) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.5, 4);
-      ctx.lineTo(w * 0.5, h - 4);
-      ctx.stroke();
+    if (canvas && !ctxRef.current) {
+      ctxRef.current = canvas.getContext('2d');
     }
 
-    const p1Color =
-      telemetry.primaryAction === 'IDLE'
-        ? '#38bdf8'
-        : ACTION_META[telemetry.primaryAction].accentHex;
-    drawCompactSkeleton(ctx, w, h, telemetry.skeleton, p1Color, '#fbbf24');
+    const renderTelemetry = (pkt: TelemetryPacket | null) => {
+      const activePrimary =
+        pkt && pkt.primaryAction !== 'IDLE'
+          ? pkt.primaryAction
+          : pkt?.p2 && pkt.p2.primaryAction !== 'IDLE'
+            ? pkt.p2.primaryAction
+            : null;
+      const actionMeta = activePrimary ? ACTION_META[activePrimary] : null;
+      const isAnyCalibrated = Boolean(pkt?.calibrated || pkt?.p2?.calibrated);
+      const progressPct = Math.round(
+        Math.max(pkt?.calibrationProgress ?? 0, pkt?.p2?.calibrationProgress ?? 0) * 100,
+      );
 
-    if (telemetry.p2?.skeleton) {
-      const p2Color = telemetry.p2.primaryAction === 'JUMP' ? '#fbbf24' : '#fb7185';
-      drawCompactSkeleton(ctx, w, h, telemetry.p2.skeleton, p2Color, '#fda4af');
-    }
-  }, [connected, telemetry]);
+      const statusText = !connectedRef.current
+        ? `Sin ${labelRef.current.toLowerCase()}`
+        : !isAnyCalibrated
+          ? `Calibrando ${progressPct}%`
+          : 'En directo ✅';
+      const actionText = actionMeta ? `${actionMeta.emoji} ${actionMeta.shortLabel}` : 'Listo';
 
-  const activePrimary =
-    telemetry && telemetry.primaryAction !== 'IDLE'
-      ? telemetry.primaryAction
-      : telemetry?.p2 && telemetry.p2.primaryAction !== 'IDLE'
-        ? telemetry.p2.primaryAction
-        : null;
+      if (statusSpanRef.current && statusText !== lastStatusTextRef.current) {
+        lastStatusTextRef.current = statusText;
+        statusSpanRef.current.textContent = statusText;
+      }
+      if (actionSpanRef.current && actionText !== lastActionTextRef.current) {
+        lastActionTextRef.current = actionText;
+        actionSpanRef.current.textContent = actionText;
+      }
 
-  const actionMeta = activePrimary ? ACTION_META[activePrimary] : null;
-  const isAnyCalibrated = Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated);
-  const progressPct = Math.round(
-    Math.max(telemetry?.calibrationProgress ?? 0, telemetry?.p2?.calibrationProgress ?? 0) * 100,
-  );
+      const c = canvasRef.current;
+      const ctx = ctxRef.current;
+      if (!c || !ctx) return;
 
-  const statusText = !connected
-    ? `Sin ${label.toLowerCase()}`
-    : !isAnyCalibrated
-      ? `Calibrando ${progressPct}%`
-      : 'En directo ✅';
+      const w = c.width;
+      const h = c.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (!connectedRef.current || !pkt) return;
+
+      if (pkt.p2) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5, 4);
+        ctx.lineTo(w * 0.5, h - 4);
+        ctx.stroke();
+      }
+
+      const p1Color =
+        pkt.primaryAction === 'IDLE'
+          ? '#38bdf8'
+          : ACTION_META[pkt.primaryAction].accentHex;
+      drawCompactSkeleton(ctx, w, h, pkt.skeleton, p1Color, '#fbbf24');
+
+      if (pkt.p2?.skeleton) {
+        const p2Color = pkt.p2.primaryAction === 'JUMP' ? '#fbbf24' : '#fb7185';
+        drawCompactSkeleton(ctx, w, h, pkt.p2.skeleton, p2Color, '#fda4af');
+      }
+    };
+
+    const renderPreview = (url: string | null) => {
+      const img = imgRef.current;
+      if (!img) return;
+      if (connectedRef.current && url) {
+        img.src = url;
+        img.style.display = 'block';
+      } else {
+        img.style.display = 'none';
+      }
+    };
+
+    renderTelemetry(telemetry ?? liveTelemetryBus.getLatest(1));
+    renderPreview(previewFrame ?? liveTelemetryBus.getLatestPreviewFrame());
+
+    const unsubTel = liveTelemetryBus.subscribeTelemetry((pkt) => {
+      if (pkt.playerSlot !== 2) {
+        renderTelemetry(pkt);
+      }
+    });
+    const unsubPrev = liveTelemetryBus.subscribePreviewFrame((url) => {
+      renderPreview(url);
+    });
+
+    return () => {
+      unsubTel();
+      unsubPrev();
+    };
+  }, [connected, telemetry, previewFrame, label]);
 
   return (
     <div className="bg-slate-950/92 border border-slate-700/90 rounded-2xl p-2 shadow-2xl w-48 sm:w-56 select-none">
       <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-[11px] font-bold text-slate-100 truncate">
-          {statusText}
+        <span ref={statusSpanRef} className="text-[11px] font-bold text-slate-100 truncate">
+          {connected ? 'En directo ✅' : `Sin ${label.toLowerCase()}`}
         </span>
-        <span className="text-[11px] font-bold text-amber-300 truncate max-w-[92px]">
-          {actionMeta ? `${actionMeta.emoji} ${actionMeta.shortLabel}` : 'Listo'}
+        <span ref={actionSpanRef} className="text-[11px] font-bold text-amber-300 truncate max-w-[92px]">
+          Listo
         </span>
       </div>
 
       <div className="relative w-full aspect-video rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
-        {connected && previewFrame && (
-          <img
-            src={previewFrame}
-            alt="Vista en directo de la cámara"
-            className="absolute inset-0 w-full h-full object-cover block"
-          />
-        )}
+        <img
+          ref={imgRef}
+          alt="Vista en directo de la cámara"
+          style={{ display: 'none' }}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
         <canvas
           ref={canvasRef}
           width={192}
@@ -164,4 +217,4 @@ export function MiniSkeletonView({
       </div>
     </div>
   );
-}
+});

@@ -4,6 +4,7 @@ import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, MotionAction, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 interface MokoDanceGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -49,7 +50,6 @@ export function MokoDanceGame({
   const [scoreP2, setScoreP2] = useState(0);
   const [combo, setCombo] = useState(0);
   const [currentPrompt, setCurrentPrompt] = useState<DancePrompt>(DANCE_PROMPTS[0]);
-  const [stepProgress, setStepProgress] = useState(0);
   const [feedback, setFeedback] = useState<string>('');
   const [beatPulse, setBeatPulse] = useState(0);
   const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
@@ -59,6 +59,7 @@ export function MokoDanceGame({
   const telP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
+  const stepBarRef = useRef<HTMLDivElement | null>(null);
 
   const score1Ref = useRef(0);
   const score2Ref = useRef(0);
@@ -101,6 +102,66 @@ export function MokoDanceGame({
     }
   }, []);
 
+  const checkTelemetryDanceHit = useCallback(
+    (packet: TelemetryPacket) => {
+      if (phaseRef.current !== 'PLAYING') return;
+      const prompt = DANCE_PROMPTS[promptIdxRef.current];
+
+      if (packet.playerSlot === 2) {
+        telP2Ref.current = packet;
+        if (playerCountRef.current === 2 && !p2HitStepRef.current) {
+          const jump2 =
+            typeof packet.jumpSeq === 'number' && packet.jumpSeq !== lastJumpSeq2Ref.current;
+          if (typeof packet.jumpSeq === 'number') lastJumpSeq2Ref.current = packet.jumpSeq;
+          if (
+            (prompt.action === 'JUMP' && (jump2 || packet.activeActions.includes('JUMP'))) ||
+            packet.activeActions.includes(prompt.action)
+          ) {
+            registerDanceHit(2);
+          }
+        }
+        return;
+      }
+
+      telP1Ref.current = packet;
+      if (!p1HitStepRef.current) {
+        const jumpTriggered =
+          typeof packet.jumpSeq === 'number' && packet.jumpSeq !== lastJumpSeq1Ref.current;
+        if (typeof packet.jumpSeq === 'number') lastJumpSeq1Ref.current = packet.jumpSeq;
+        const hit =
+          (prompt.action === 'JUMP' &&
+            (jumpTriggered || packet.activeActions.includes('JUMP'))) ||
+          (prompt.action === 'MOVE_LEFT' &&
+            (packet.lane === 'MOVE_LEFT' || packet.activeActions.includes('MOVE_LEFT'))) ||
+          (prompt.action === 'MOVE_RIGHT' &&
+            (packet.lane === 'MOVE_RIGHT' || packet.activeActions.includes('MOVE_RIGHT'))) ||
+          packet.activeActions.includes(prompt.action);
+        if (hit) registerDanceHit(1);
+      }
+
+      if (playerCountRef.current === 2 && !p2HitStepRef.current && !telP2Ref.current && packet.p2) {
+        const p2 = packet.p2;
+        const jump2 = typeof p2.jumpSeq === 'number' && p2.jumpSeq !== lastJumpSeq2Ref.current;
+        if (typeof p2.jumpSeq === 'number') lastJumpSeq2Ref.current = p2.jumpSeq;
+        if (
+          (prompt.action === 'JUMP' && (jump2 || p2.activeActions.includes('JUMP'))) ||
+          p2.activeActions.includes(prompt.action)
+        ) {
+          registerDanceHit(2);
+        }
+      }
+    },
+    [registerDanceHit],
+  );
+
+  useEffect(() => {
+    const t1 = liveTelemetryBus.getLatest(1);
+    const t2 = liveTelemetryBus.getLatest(2);
+    if (t1) checkTelemetryDanceHit(t1);
+    if (t2) checkTelemetryDanceHit(t2);
+    return liveTelemetryBus.subscribeTelemetry(checkTelemetryDanceHit);
+  }, [checkTelemetryDanceHit]);
+
   const startGame = useCallback(() => {
     score1Ref.current = 0;
     score2Ref.current = 0;
@@ -120,7 +181,7 @@ export function MokoDanceGame({
     setCombo(0);
     setRemainingSec(ROUND_SEC);
     setCurrentPrompt(DANCE_PROMPTS[0]);
-    setStepProgress(0);
+    if (stepBarRef.current) stepBarRef.current.style.width = '0%';
     setFeedback('¡Sigue el paso!');
     soundFx.playDanceBeat(0);
   }, []);
@@ -159,6 +220,8 @@ export function MokoDanceGame({
     const startMs = performance.now();
     let beatCount = 0;
     let lastStepIndex = 0;
+    let lastRem = ROUND_SEC;
+    let lastSnapKey = '';
 
     const beatTimer = window.setInterval(() => {
       beatCount += 1;
@@ -169,7 +232,10 @@ export function MokoDanceGame({
     const loopTimer = window.setInterval(() => {
       const elapsedSec = (performance.now() - startMs) / 1000;
       const rem = Math.max(0, Math.ceil(ROUND_SEC - elapsedSec));
-      setRemainingSec(rem);
+      if (rem !== lastRem) {
+        lastRem = rem;
+        setRemainingSec(rem);
+      }
 
       if (rem <= 0) {
         phaseRef.current = 'FINISHED';
@@ -196,7 +262,9 @@ export function MokoDanceGame({
 
       const stepIdx = Math.floor(elapsedSec / STEP_INTERVAL_SEC);
       const frac = (elapsedSec % STEP_INTERVAL_SEC) / STEP_INTERVAL_SEC;
-      setStepProgress(frac);
+      if (stepBarRef.current) {
+        stepBarRef.current.style.width = `${Math.min(100, frac * 100).toFixed(1)}%`;
+      }
 
       if (stepIdx !== lastStepIndex) {
         if (!p1HitStepRef.current) {
@@ -216,63 +284,26 @@ export function MokoDanceGame({
         setFeedback('¡Haz este paso!');
       }
 
-      const prompt = DANCE_PROMPTS[promptIdxRef.current];
-      const t1 = telP1Ref.current;
-      if (t1 && !p1HitStepRef.current) {
-        const jumpTriggered =
-          typeof t1.jumpSeq === 'number' && t1.jumpSeq !== lastJumpSeq1Ref.current;
-        if (typeof t1.jumpSeq === 'number') lastJumpSeq1Ref.current = t1.jumpSeq;
-
-        const hit =
-          (prompt.action === 'JUMP' && (jumpTriggered || t1.activeActions.includes('JUMP'))) ||
-          (prompt.action === 'MOVE_LEFT' &&
-            (t1.lane === 'MOVE_LEFT' || t1.activeActions.includes('MOVE_LEFT'))) ||
-          (prompt.action === 'MOVE_RIGHT' &&
-            (t1.lane === 'MOVE_RIGHT' || t1.activeActions.includes('MOVE_RIGHT'))) ||
-          t1.activeActions.includes(prompt.action);
-
-        if (hit) registerDanceHit(1);
+      const snapKey = `${score1Ref.current}:${score2Ref.current}:${rem}`;
+      if (snapKey !== lastSnapKey) {
+        lastSnapKey = snapKey;
+        onGameStateRef.current?.({
+          game: 'moko-dance',
+          status: 'PLAYING',
+          jumps: score1Ref.current,
+          jumpsP2: score2Ref.current,
+          remainingSec: rem,
+          durationSec: ROUND_SEC,
+          playerCount: playerCountRef.current,
+        });
       }
-
-      if (playerCountRef.current === 2 && !p2HitStepRef.current) {
-        const t2 = telP2Ref.current ?? (telP1Ref.current?.p2
-          ? ({
-              ...telP1Ref.current,
-              calibrated: telP1Ref.current.p2.calibrated,
-              activeActions: telP1Ref.current.p2.activeActions,
-              primaryAction: telP1Ref.current.p2.primaryAction,
-              jumpSeq: telP1Ref.current.p2.jumpSeq,
-            } as TelemetryPacket)
-          : null);
-        if (t2) {
-          const jump2 =
-            typeof t2.jumpSeq === 'number' && t2.jumpSeq !== lastJumpSeq2Ref.current;
-          if (typeof t2.jumpSeq === 'number') lastJumpSeq2Ref.current = t2.jumpSeq;
-          if (
-            (prompt.action === 'JUMP' && (jump2 || t2.activeActions.includes('JUMP'))) ||
-            t2.activeActions.includes(prompt.action)
-          ) {
-            registerDanceHit(2);
-          }
-        }
-      }
-
-      onGameStateRef.current?.({
-        game: 'moko-dance',
-        status: 'PLAYING',
-        jumps: score1Ref.current,
-        jumpsP2: score2Ref.current,
-        remainingSec: rem,
-        durationSec: ROUND_SEC,
-        playerCount: playerCountRef.current,
-      });
     }, 80);
 
     return () => {
       window.clearInterval(beatTimer);
       window.clearInterval(loopTimer);
     };
-  }, [phase, registerDanceHit]);
+  }, [phase]);
 
   return (
     <div
@@ -340,8 +371,9 @@ export function MokoDanceGame({
           </div>
           <div className="mt-3 h-2.5 w-56 sm:w-72 mx-auto rounded-full bg-black/30 overflow-hidden">
             <div
-              className="h-full bg-white transition-all duration-75"
-              style={{ width: `${Math.min(100, stepProgress * 100)}%` }}
+              ref={stepBarRef}
+              className="h-full bg-white transition-[width] duration-75"
+              style={{ width: '0%' }}
             />
           </div>
           {feedback && (

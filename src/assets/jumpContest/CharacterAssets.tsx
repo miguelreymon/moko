@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 export interface CharacterAnimPose {
   yOffset: number; // px above ground
@@ -10,7 +10,7 @@ export interface CharacterAnimPose {
   blink: boolean;
 }
 
-export function BlueSpikyCharacter({
+export const BlueSpikyCharacter = memo(function BlueSpikyCharacter({
   x,
   baseY,
   pose,
@@ -113,9 +113,9 @@ export function BlueSpikyCharacter({
       </g>
     </g>
   );
-}
+});
 
-export function RedCloudCharacter({
+export const RedCloudCharacter = memo(function RedCloudCharacter({
   x,
   baseY,
   pose,
@@ -218,9 +218,9 @@ export function RedCloudCharacter({
       </g>
     </g>
   );
-}
+});
 
-export function BlueHudHead({
+export const BlueHudHead = memo(function BlueHudHead({
   className = 'w-16 h-14 sm:w-20 sm:h-16',
 }: {
   className?: string;
@@ -244,9 +244,9 @@ export function BlueHudHead({
       <ellipse cx="84" cy="82" rx="10" ry="7" fill="#0055FF" stroke="#FFFFFF" strokeWidth="3" />
     </svg>
   );
-}
+});
 
-export function RedHudHead({
+export const RedHudHead = memo(function RedHudHead({
   className = 'w-16 h-14 sm:w-20 sm:h-16',
 }: {
   className?: string;
@@ -269,4 +269,4 @@ export function RedHudHead({
       <ellipse cx="55" cy="71" rx="4.5" ry="2.5" fill="#F87171" />
     </svg>
   );
-}
+});

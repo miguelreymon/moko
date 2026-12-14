@@ -18,6 +18,8 @@ import {
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { liveTelemetryBus } from '../utils/telemetryBus';
+import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
 
 interface Cazafrutas3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -74,26 +76,6 @@ interface SmokePuffParticle {
 }
 
 const DURATION_OPTIONS = [30, 45, 60];
-
-function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const probe = document.createElement('canvas');
-    const gl = (probe.getContext('webgl2') ||
-      probe.getContext('webgl')) as WebGLRenderingContext | null;
-    if (!gl) return false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      const rendererName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererName);
-    }
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return false;
-  } catch {
-    return false;
-  }
-}
 
 function formatClockTime(sec: number): string {
   const safe = Math.max(0, Math.ceil(sec));
@@ -154,13 +136,17 @@ export function Cazafrutas3DGame({
   const phaseRef = useRef<Phase>('READY');
   const durationSecRef = useRef<number>(45);
   const playerCountRef = useRef<1 | 2>(playerCount);
-  const telemetryP1Ref = useRef<TelemetryPacket | null>(telemetryP1);
-  const telemetryP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
+  const telemetryP1Ref = useRef<TelemetryPacket | null>(
+    telemetryP1 ?? liveTelemetryBus.getLatest(1),
+  );
+  const telemetryP2Ref = useRef<TelemetryPacket | null>(
+    telemetryP2 ?? liveTelemetryBus.getLatest(2),
+  );
   const onGameStateRef = useRef(onGameStateChange);
 
   playerCountRef.current = playerCount;
-  telemetryP1Ref.current = telemetryP1;
-  telemetryP2Ref.current = telemetryP2;
+  if (telemetryP1) telemetryP1Ref.current = telemetryP1;
+  if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
 
   const playersRef = useRef<[PlayerRuntime3D, PlayerRuntime3D]>([
@@ -170,6 +156,20 @@ export function Cazafrutas3DGame({
   const worldRef = useRef<OrchardWorld3D | null>(null);
   const fruitsGroupRef = useRef<THREE.Group | null>(null);
   const fruitsRef = useRef<FallingFruit3D[]>([]);
+  const fruitMeshPoolRef = useRef<Record<FruitKind3D, THREE.Group[]>>({
+    apple: [],
+    orange: [],
+    banana: [],
+    golden: [],
+    pinecone: [],
+  });
+  const ringPoolRef = useRef<Record<FruitKind3D, THREE.Mesh[]>>({
+    apple: [],
+    orange: [],
+    banana: [],
+    golden: [],
+    pinecone: [],
+  });
   const nextFruitIdRef = useRef(1);
   const spawnTimerRef = useRef(0.35);
   const roundStartPerfRef = useRef(0);
@@ -178,6 +178,36 @@ export function Cazafrutas3DGame({
     Array<{ player: 1 | 2; action: 'LEFT' | 'RIGHT' | 'JUMP' }>
   >([]);
   const bannerTimerRef = useRef<number | null>(null);
+  const lastJumpSeqP1BusRef = useRef<number | null>(null);
+  const lastJumpSeqP2BusRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return liveTelemetryBus.subscribeTelemetry((pkt) => {
+      if (pkt.playerSlot === 2) {
+        telemetryP2Ref.current = pkt;
+        if (typeof pkt.jumpSeq === 'number') {
+          if (lastJumpSeqP2BusRef.current !== null && pkt.jumpSeq > lastJumpSeqP2BusRef.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
+          }
+          lastJumpSeqP2BusRef.current = pkt.jumpSeq;
+        }
+      } else {
+        telemetryP1Ref.current = pkt;
+        if (typeof pkt.jumpSeq === 'number') {
+          if (lastJumpSeqP1BusRef.current !== null && pkt.jumpSeq > lastJumpSeqP1BusRef.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 1, action: 'JUMP' });
+          }
+          lastJumpSeqP1BusRef.current = pkt.jumpSeq;
+        }
+        if (pkt.p2 && typeof pkt.p2.jumpSeq === 'number' && playerCountRef.current === 2) {
+          if (lastJumpSeqP2BusRef.current !== null && pkt.p2.jumpSeq > lastJumpSeqP2BusRef.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
+          }
+          lastJumpSeqP2BusRef.current = pkt.p2.jumpSeq;
+        }
+      }
+    });
+  }, []);
 
   const showBanner = useCallback((text: string) => {
     setBannerText(text);
@@ -188,12 +218,11 @@ export function Cazafrutas3DGame({
   }, []);
 
   const clearAllFruits = useCallback(() => {
-    const fg = fruitsGroupRef.current;
-    if (fg) {
-      for (const f of fruitsRef.current) {
-        fg.remove(f.mesh);
-        fg.remove(f.ringMesh);
-      }
+    for (const f of fruitsRef.current) {
+      f.mesh.visible = false;
+      f.ringMesh.visible = false;
+      fruitMeshPoolRef.current[f.kind].push(f.mesh);
+      ringPoolRef.current[f.kind].push(f.ringMesh);
     }
     fruitsRef.current = [];
   }, []);
@@ -295,11 +324,12 @@ export function Cazafrutas3DGame({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const cfg = getThreeRenderConfig();
+    const isSoftwareGl = cfg.isSoftwareGl;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: cfg.antialias,
         powerPreference: isSoftwareGl ? 'low-power' : 'high-performance',
         alpha: false,
       });
@@ -310,17 +340,23 @@ export function Cazafrutas3DGame({
 
     const initW = Math.max(320, container.clientWidth);
     const initH = Math.max(240, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
+    renderer.setPixelRatio(cfg.pixelRatio);
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    if (cfg.useACES) {
+      renderer.toneMappingExposure = 1.08;
+    }
+    renderer.shadowMap.enabled = cfg.shadows;
+    if (cfg.shadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
+
+    const resScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.72);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x38bdf8);
@@ -332,18 +368,22 @@ export function Cazafrutas3DGame({
 
     let pmremGenerator: THREE.PMREMGenerator | null = null;
     let envTarget: THREE.WebGLRenderTarget | null = null;
-    if (!isSoftwareGl) {
+    if (cfg.useEnvMap) {
       pmremGenerator = new THREE.PMREMGenerator(renderer);
       envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
       scene.environment = envTarget.texture;
     }
 
-    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x65a30d, 1.0);
+    const hemiLight = new THREE.HemisphereLight(
+      0xe0f2fe,
+      0x65a30d,
+      cfg.useEnvMap ? 1.0 : 1.35,
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.85);
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, cfg.useEnvMap ? 1.85 : 2.1);
     sunLight.position.set(10, 18, 12);
-    if (!isSoftwareGl) {
+    if (cfg.shadows) {
       sunLight.castShadow = true;
       sunLight.shadow.mapSize.set(1024, 1024);
       sunLight.shadow.camera.near = 2;
@@ -365,6 +405,24 @@ export function Cazafrutas3DGame({
     scene.add(fruitsGroup);
     fruitsGroupRef.current = fruitsGroup;
 
+    // Pre-warm fruit & target ring pools so zero meshes/shaders compile during gameplay
+    const kinds: FruitKind3D[] = ['apple', 'orange', 'banana', 'golden', 'pinecone'];
+    fruitMeshPoolRef.current = { apple: [], orange: [], banana: [], golden: [], pinecone: [] };
+    ringPoolRef.current = { apple: [], orange: [], banana: [], golden: [], pinecone: [] };
+    for (const k of kinds) {
+      for (let i = 0; i < 3; i++) {
+        const m = world.createFruitMesh(k);
+        m.visible = false;
+        fruitsGroup.add(m);
+        fruitMeshPoolRef.current[k].push(m);
+
+        const r = world.createTargetRingMesh(k);
+        r.visible = false;
+        fruitsGroup.add(r);
+        ringPoolRef.current[k].push(r);
+      }
+    }
+
     const blueRig = createBlueSpiky3D(mats);
     const redRig = createRedCloud3D(mats);
     const disposeBasket1 = attachBasketToCharacter(blueRig, mats);
@@ -380,6 +438,14 @@ export function Cazafrutas3DGame({
       m.visible = false;
       scene.add(m);
       smokePool.push({ mesh: m, active: false, age: 0, life: 0.45, vx: 0, vy: 0, vz: 0 });
+    }
+
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore non-fatal compile prewarm errors on restricted TV GPUs
+      }
     }
 
     const spawnSmokeBurst = (x: number, y: number, z: number, count: number) => {
@@ -451,8 +517,10 @@ export function Cazafrutas3DGame({
       if (disposed) return;
 
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - prevPerf) / 1000));
+      const frameMs = now - prevPerf;
+      const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
+      resScaler.recordFrame(frameMs);
       const elapsedSec = now / 1000;
 
       const [p1, p2] = playersRef.current;
@@ -570,14 +638,22 @@ export function Cazafrutas3DGame({
             } else if (r < 0.55) kind = 'banana';
             else if (r < 0.78) kind = 'orange';
 
-            const mesh = world.createFruitMesh(kind);
-            const ringMesh = world.createTargetRingMesh(kind);
+            let mesh = fruitMeshPoolRef.current[kind].pop();
+            if (!mesh) {
+              mesh = world.createFruitMesh(kind);
+              fruitsGroup.add(mesh);
+            }
+            let ringMesh = ringPoolRef.current[kind].pop();
+            if (!ringMesh) {
+              ringMesh = world.createTargetRingMesh(kind);
+              fruitsGroup.add(ringMesh);
+            }
             const fx = ORCHARD_LANE_X[lane];
             const fz = 0.25;
             mesh.position.set(fx, 8.6, fz);
+            mesh.visible = true;
             ringMesh.position.set(fx, 0.03, fz);
-            fruitsGroup.add(mesh);
-            fruitsGroup.add(ringMesh);
+            ringMesh.visible = true;
 
             fruitsRef.current.push({
               id: nextFruitIdRef.current++,
@@ -636,8 +712,10 @@ export function Cazafrutas3DGame({
             }
 
             if (caught || fruit.y < -0.25) {
-              fruitsGroup.remove(fruit.mesh);
-              fruitsGroup.remove(fruit.ringMesh);
+              fruit.mesh.visible = false;
+              fruit.ringMesh.visible = false;
+              fruitMeshPoolRef.current[fruit.kind].push(fruit.mesh);
+              ringPoolRef.current[fruit.kind].push(fruit.ringMesh);
             } else {
               keptFruits.push(fruit);
             }
@@ -715,24 +793,27 @@ export function Cazafrutas3DGame({
         p.mesh.scale.setScalar(0.55 + t * 1.15);
       }
 
-      // Throttled HUD sync
-      if (now - lastHudPushPerf > 75) {
+      // Throttled HUD sync (only updates React when discrete values actually change)
+      if (now - lastHudPushPerf > 100) {
         lastHudPushPerf = now;
-        setScoreP1(p1.score);
-        setScoreP2(p2.score);
-        setComboP1(p1.combo);
+        setScoreP1((prev) => (prev === p1.score ? prev : p1.score));
+        setScoreP2((prev) => (prev === p2.score ? prev : p2.score));
+        setComboP1((prev) => (prev === p1.combo ? prev : p1.combo));
         if (phaseRef.current === 'PLAYING') {
           const roundElapsedSec = (now - roundStartPerfRef.current) / 1000;
           const remCeil = Math.max(0, Math.ceil(durationSecRef.current - roundElapsedSec));
-          setRemainingSec(remCeil);
-          onGameStateRef.current?.({
-            game: 'fruit-catcher-3d',
-            status: 'PLAYING',
-            jumps: p1.score,
-            jumpsP2: p2.score,
-            remainingSec: remCeil,
-            durationSec: durationSecRef.current,
-            playerCount: playerCountRef.current,
+          setRemainingSec((prev) => {
+            if (prev === remCeil) return prev;
+            onGameStateRef.current?.({
+              game: 'fruit-catcher-3d',
+              status: 'PLAYING',
+              jumps: p1.score,
+              jumpsP2: p2.score,
+              remainingSec: remCeil,
+              durationSec: durationSecRef.current,
+              playerCount: playerCountRef.current,
+            });
+            return remCeil;
           });
         }
       }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, type RefObject } from 'react';
 
 export interface MonkySmokeParticle {
   id: number;
@@ -11,7 +11,25 @@ export interface MonkySmokeParticle {
   tint: 'yellow' | 'lilac' | 'mint' | 'coral';
 }
 
-export function MonkyBackdrop({ timeSec }: { timeSec: number }) {
+export interface MonkyBackdropRefs {
+  blob1?: RefObject<SVGCircleElement | null>;
+  blob2?: RefObject<SVGCircleElement | null>;
+  centerGlow?: RefObject<SVGEllipseElement | null>;
+  crownL?: RefObject<SVGGElement | null>;
+  crownR?: RefObject<SVGGElement | null>;
+  star1?: RefObject<SVGPathElement | null>;
+  star2?: RefObject<SVGPathElement | null>;
+  brick1?: RefObject<SVGGElement | null>;
+  brick2?: RefObject<SVGGElement | null>;
+}
+
+export const MonkyBackdrop = memo(function MonkyBackdrop({
+  timeSec,
+  animRefs,
+}: {
+  timeSec: number;
+  animRefs?: MonkyBackdropRefs;
+}) {
   const floatA = Math.sin(timeSec * 1.4) * 8;
   const floatB = Math.cos(timeSec * 1.1) * 10;
 
@@ -27,14 +45,14 @@ export function MonkyBackdrop({ timeSec }: { timeSec: number }) {
       <rect width="1200" height="675" fill="url(#monkyCreamBg)" />
 
       {/* Monkyplay Signature Organic Pastel Blobs */}
-      <circle cx="95" cy={190 + floatA} r="105" fill="#FFD21F" opacity="0.48" />
-      <circle cx="1115" cy={210 - floatB} r="120" fill="#C4A5FF" opacity="0.48" />
+      <circle ref={animRefs?.blob1} cx="95" cy={190 + floatA} r="105" fill="#FFD21F" opacity="0.48" />
+      <circle ref={animRefs?.blob2} cx="1115" cy={210 - floatB} r="120" fill="#C4A5FF" opacity="0.48" />
       <circle cx="52" cy="495" r="95" fill="#FF8787" opacity="0.45" />
       <circle cx="1150" cy="495" r="88" fill="#9DE0BE" opacity="0.55" />
-      <ellipse cx="605" cy={280 + floatB * 0.5} rx="225" ry="125" fill="#FFD21F" opacity="0.16" />
+      <ellipse ref={animRefs?.centerGlow} cx="605" cy={280 + floatB * 0.5} rx="225" ry="125" fill="#FFD21F" opacity="0.16" />
 
       {/* Hand-drawn Monkyplay Brand Doodles (Crowns, Stars, Lightning, Bursts) */}
-      <g transform={`translate(225, ${190 + floatA}) rotate(-14)`} opacity="0.9">
+      <g ref={animRefs?.crownL} transform={`translate(225, ${190 + floatA}) rotate(-14)`} opacity="0.9">
         <path
           d="M -22 14 L -26 -12 L -10 2 L 0 -16 L 10 2 L 26 -12 L 22 14 Z"
           fill="none"
@@ -44,7 +62,7 @@ export function MonkyBackdrop({ timeSec }: { timeSec: number }) {
         />
       </g>
 
-      <g transform={`translate(935, ${175 - floatA}) rotate(12)`}>
+      <g ref={animRefs?.crownR} transform={`translate(935, ${175 - floatA}) rotate(12)`}>
         <path
           d="M -20 12 L -24 -10 L -8 2 L 0 -14 L 8 2 L 24 -10 L 20 12 Z"
           fill="none"
@@ -56,11 +74,13 @@ export function MonkyBackdrop({ timeSec }: { timeSec: number }) {
 
       {/* Mint & Yellow Toy Stars */}
       <path
+        ref={animRefs?.star1}
         transform={`translate(340, ${260 - floatB}) rotate(${Math.sin(timeSec) * 10})`}
         d="M 0 -22 L 6 -7 L 22 -6 L 10 4 L 14 20 L 0 11 L -14 20 L -10 4 L -22 -6 L -6 -7 Z"
         fill="#9DE0BE"
       />
       <path
+        ref={animRefs?.star2}
         transform={`translate(860, ${295 + floatA}) rotate(${Math.cos(timeSec) * 12})`}
         d="M 0 -20 L 5 -6 L 20 -5 L 9 4 L 13 18 L 0 10 L -13 18 L -9 4 L -20 -5 L -5 -6 Z"
         fill="#FFD21F"
@@ -89,34 +109,43 @@ export function MonkyBackdrop({ timeSec }: { timeSec: number }) {
       />
 
       {/* Floating Toy Bricks (inspired by Monkyplay banner) */}
-      <g transform={`translate(155, ${310 + floatB * 0.7}) rotate(-18)`}>
+      <g ref={animRefs?.brick1} transform={`translate(155, ${310 + floatB * 0.7}) rotate(-18)`}>
         <rect x="-26" y="-14" width="52" height="28" rx="6" fill="#C4A5FF" stroke="#18181B" strokeWidth="3.5" />
         <rect x="-17" y="-22" width="13" height="9" rx="3" fill="#B692FF" stroke="#18181B" strokeWidth="3" />
         <rect x="4" y="-22" width="13" height="9" rx="3" fill="#B692FF" stroke="#18181B" strokeWidth="3" />
       </g>
 
-      <g transform={`translate(1035, ${320 - floatA * 0.7}) rotate(15)`}>
+      <g ref={animRefs?.brick2} transform={`translate(1035, ${320 - floatA * 0.7}) rotate(15)`}>
         <rect x="-24" y="-13" width="48" height="26" rx="6" fill="#FFD21F" stroke="#18181B" strokeWidth="3.5" />
         <rect x="-15" y="-21" width="12" height="8" rx="3" fill="#FACC15" stroke="#18181B" strokeWidth="3" />
         <rect x="3" y="-21" width="12" height="8" rx="3" fill="#FACC15" stroke="#18181B" strokeWidth="3" />
       </g>
     </g>
   );
-}
+});
 
-export function MonkyGround({
+export const MonkyGround = memo(function MonkyGround({
   playerCount,
   padPress1,
   padPress2,
+  pad1Ref,
+  pad2Ref,
 }: {
   playerCount: 1 | 2;
   padPress1: number;
   padPress2: number;
+  pad1Ref?: RefObject<SVGGElement | null>;
+  pad2Ref?: RefObject<SVGGElement | null>;
 }) {
-  const renderPad = (cx: number, accent: string, press: number) => {
+  const renderPad = (
+    cx: number,
+    accent: string,
+    press: number,
+    padRef?: RefObject<SVGGElement | null>,
+  ) => {
     const sy = Math.max(0.75, 1 - press * 0.25);
     return (
-      <g transform={`translate(${cx}, 548) scale(${1 + press * 0.08}, ${sy})`}>
+      <g ref={padRef} transform={`translate(${cx}, 548) scale(${1 + press * 0.08}, ${sy})`}>
         <ellipse cx="0" cy="4" rx="92" ry="15" fill="#18181B" opacity="0.22" />
         <ellipse cx="0" cy="0" rx="84" ry="14" fill={accent} stroke="#18181B" strokeWidth="4" />
         <ellipse cx="0" cy="-2" rx="62" ry="7" fill="#FFFDF6" opacity="0.5" />
@@ -153,16 +182,16 @@ export function MonkyGround({
 
       {/* Bouncy Monkey Jump Pads */}
       {playerCount === 1 ? (
-        renderPad(600, '#C4A5FF', padPress1)
+        renderPad(600, '#C4A5FF', padPress1, pad1Ref)
       ) : (
         <>
-          {renderPad(385, '#FFD21F', padPress1)}
-          {renderPad(815, '#C4A5FF', padPress2)}
+          {renderPad(385, '#FFD21F', padPress1, pad1Ref)}
+          {renderPad(815, '#C4A5FF', padPress2, pad2Ref)}
         </>
       )}
     </g>
   );
-}
+});
 
 export function MonkySmokeLayer({ particles }: { particles: MonkySmokeParticle[] }) {
   const colorMap: Record<MonkySmokeParticle['tint'], string> = {

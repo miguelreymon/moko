@@ -96,7 +96,8 @@ function makeLavaTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function buildLavaArenaWorld(): LavaArenaWorld {
+export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaArenaWorld {
+  const isLowPerf = Boolean(options?.isLowPerf);
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -115,7 +116,8 @@ export function buildLavaArenaWorld(): LavaArenaWorld {
   const lavaTex = makeLavaTexture();
   textures.push(lavaTex);
 
-  const lavaGeo = trackGeo(new THREE.PlaneGeometry(150, 150, 38, 38));
+  const segs = isLowPerf ? 12 : 24;
+  const lavaGeo = trackGeo(new THREE.PlaneGeometry(150, 150, segs, segs));
   lavaGeo.rotateX(-Math.PI / 2);
   const posAttr = lavaGeo.attributes.position as THREE.BufferAttribute;
   const lavaBasePos = new Float32Array(posAttr.array.length);
@@ -342,9 +344,10 @@ export function buildLavaArenaWorld(): LavaArenaWorld {
   });
 
   // 6. Rising & Popping Lava Bubbles across the magma bay
-  const bubbleGeo = trackGeo(new THREE.SphereGeometry(0.28, 10, 8));
+  const bubbleGeo = trackGeo(new THREE.SphereGeometry(0.28, 8, 6));
   const bubbles: LavaBubble[] = [];
-  for (let i = 0; i < 18; i++) {
+  const bubbleCount = isLowPerf ? 10 : 18;
+  for (let i = 0; i < bubbleCount; i++) {
     const m = new THREE.Mesh(bubbleGeo, volcanoCapMat);
     const bx = (Math.sin(i * 4.7) * 0.5) * 22;
     const bz = -2 - (i % 6) * 3.8 + (i % 2) * 1.4;

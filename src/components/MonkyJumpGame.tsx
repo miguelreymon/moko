@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RotateCcw, Sparkles, Trophy, User, Users } from 'lucide-react';
 import {
   getMonkeyProfile,
@@ -9,15 +9,16 @@ import {
   MonkyGround,
   MonkyplayBrandMark,
   MonkyScoreSticker,
-  MonkySmokeLayer,
   MonkyStopwatchBar,
   MonkyTakeoffStreaks,
   type MonkeyAnimPose,
   type MonkeyVariantId,
+  type MonkyBackdropRefs,
   type MonkySmokeParticle,
 } from '../assets/monkyJump';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 interface MonkyJumpGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -52,6 +53,13 @@ interface MonkeyPhys {
 const BEST_SOLO_KEY = 'saltaplay_monky_jump_best_v1';
 const DURATION_OPTIONS = [20, 30, 45, 60];
 const MONKEY_WORDS = ['¡UU-AA!', '¡HAZ EL MONO!', '¡BOING!', '¡JIJI!', '¡SUPER MONO!', '¡YUJUU!'];
+const SMOKE_POOL_SIZE = 24;
+const SMOKE_COLOR_MAP: Record<MonkySmokeParticle['tint'], string> = {
+  yellow: '#FEF08A',
+  lilac: '#E9D5FF',
+  mint: '#D1FAE5',
+  coral: '#FECACA',
+};
 
 function loadBestSolo(): number {
   try {
@@ -82,38 +90,16 @@ export function MonkyJumpGame({
   const [monkeyP1, setMonkeyP1] = useState<MonkeyVariantId>('rey');
   const [monkeyP2, setMonkeyP2] = useState<MonkeyVariantId>('cool');
   const [durationSec, setDurationSec] = useState<number>(30);
-  const [remainingMs, setRemainingMs] = useState<number>(30_000);
+  const [remainingSecCeil, setRemainingSecCeil] = useState<number>(30);
   const [jumpsP1, setJumpsP1] = useState(0);
   const [jumpsP2, setJumpsP2] = useState(0);
   const [bestSolo, setBestSolo] = useState<number>(() => loadBestSolo());
   const [isNewRecord, setIsNewRecord] = useState(false);
 
-  const [timeSec, setTimeSec] = useState(0);
   const [blink, setBlink] = useState(false);
-  const [smokeParticles, setSmokeParticles] = useState<MonkySmokeParticle[]>([]);
   const [words, setWords] = useState<FloatingWord[]>([]);
-  const [pose1, setPose1] = useState<MonkeyAnimPose>({
-    yOffset: 0,
-    scaleX: 1,
-    scaleY: 1,
-    airborne: false,
-    tiltDeg: 0,
-    laughing: false,
-    blink: false,
-  });
-  const [pose2, setPose2] = useState<MonkeyAnimPose>({
-    yOffset: 0,
-    scaleX: 1,
-    scaleY: 1,
-    airborne: false,
-    tiltDeg: 0,
-    laughing: false,
-    blink: false,
-  });
-  const [streakP1, setStreakP1] = useState(0);
-  const [streakP2, setStreakP2] = useState(0);
-  const [padPress1, setPadPress1] = useState(0);
-  const [padPress2, setPadPress2] = useState(0);
+  const [p1Flags, setP1Flags] = useState({ airborne: false, laughing: false });
+  const [p2Flags, setP2Flags] = useState({ airborne: false, laughing: false });
 
   const statusRef = useRef<RoundStatus>(status);
   statusRef.current = status;
@@ -129,6 +115,44 @@ export function MonkyJumpGame({
   jumpsP2Ref.current = jumpsP2;
   const bestSoloRef = useRef(bestSolo);
   bestSoloRef.current = bestSolo;
+  const remainingSecRef = useRef(30);
+  const p1FlagsRef = useRef({ airborne: false, laughing: false });
+  const p2FlagsRef = useRef({ airborne: false, laughing: false });
+
+  // Imperative SVG DOM refs
+  const blob1Ref = useRef<SVGCircleElement | null>(null);
+  const blob2Ref = useRef<SVGCircleElement | null>(null);
+  const centerGlowRef = useRef<SVGEllipseElement | null>(null);
+  const crownLRef = useRef<SVGGElement | null>(null);
+  const crownRRef = useRef<SVGGElement | null>(null);
+  const star1Ref = useRef<SVGPathElement | null>(null);
+  const star2Ref = useRef<SVGPathElement | null>(null);
+  const brick1Ref = useRef<SVGGElement | null>(null);
+  const brick2Ref = useRef<SVGGElement | null>(null);
+  const backdropAnimRefs = useMemo<MonkyBackdropRefs>(
+    () => ({
+      blob1: blob1Ref,
+      blob2: blob2Ref,
+      centerGlow: centerGlowRef,
+      crownL: crownLRef,
+      crownR: crownRRef,
+      star1: star1Ref,
+      star2: star2Ref,
+      brick1: brick1Ref,
+      brick2: brick2Ref,
+    }),
+    [],
+  );
+  const pad1Ref = useRef<SVGGElement | null>(null);
+  const pad2Ref = useRef<SVGGElement | null>(null);
+  const streak1GroupRef = useRef<SVGGElement | null>(null);
+  const streak2GroupRef = useRef<SVGGElement | null>(null);
+  const p1GroupRef = useRef<SVGGElement | null>(null);
+  const p2GroupRef = useRef<SVGGElement | null>(null);
+  const smokeGroupRefs = useRef<(SVGGElement | null)[]>([]);
+  const smokeCircleMainRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const smokeCircleLeftRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const smokeCircleRightRefs = useRef<(SVGCircleElement | null)[]>([]);
 
   const phys1Ref = useRef<MonkeyPhys>({
     y: 0,
@@ -267,61 +291,94 @@ export function MonkyJumpGame({
     [spawnSmokeBurst, spawnWord],
   );
 
-  // Detect Player 1 jumps from camera telemetry (event jumpSeq + activeActions fallback)
-  useEffect(() => {
-    if (!telemetryP1) return;
+  const handleTelemetryPacket = useCallback(
+    (packet: TelemetryPacket | null) => {
+      if (!packet) return;
 
-    const p1Active = telemetryP1.calibrated && telemetryP1.activeActions.includes('JUMP');
-    const p2Fallback = playerCount === 1 ? telemetryP1.p2 : undefined;
-    const fallbackActive = Boolean(
-      p2Fallback && p2Fallback.calibrated && p2Fallback.activeActions.includes('JUMP'),
-    );
-
-    const seqP1 = typeof telemetryP1.jumpSeq === 'number' ? telemetryP1.jumpSeq : 0;
-    const seqFallback =
-      p2Fallback && typeof p2Fallback.jumpSeq === 'number' ? p2Fallback.jumpSeq : 0;
-    const hasSeq =
-      typeof telemetryP1.jumpSeq === 'number' || typeof p2Fallback?.jumpSeq === 'number';
-    const seq = hasSeq ? seqP1 + seqFallback : undefined;
-    let seqTriggered = false;
-    if (typeof seq === 'number') {
-      if (lastJumpSeqP1Ref.current !== null && seq > lastJumpSeqP1Ref.current) {
-        seqTriggered = true;
+      if (packet.playerSlot === 2) {
+        const seq = packet.jumpSeq;
+        let seqTriggered = false;
+        if (typeof seq === 'number') {
+          if (lastJumpSeqP2Ref.current !== null && seq > lastJumpSeqP2Ref.current) {
+            seqTriggered = true;
+          }
+          lastJumpSeqP2Ref.current = seq;
+        }
+        const isJumpingP2 = Boolean(packet.calibrated && packet.activeActions.includes('JUMP'));
+        if (
+          playerCountRef.current === 2 &&
+          (seqTriggered || (isJumpingP2 && !wasJumpingP2Ref.current))
+        ) {
+          triggerJump(2);
+        }
+        wasJumpingP2Ref.current = isJumpingP2;
+        return;
       }
-      lastJumpSeqP1Ref.current = seq;
-    }
 
-    const isJumping = Boolean(p1Active || fallbackActive);
-    if (seqTriggered || (isJumping && !wasJumpingP1Ref.current)) {
-      triggerJump(1);
-    }
-    wasJumpingP1Ref.current = isJumping;
-  }, [playerCount, telemetryP1, triggerJump]);
+      const p1Active = packet.calibrated && packet.activeActions.includes('JUMP');
+      const p2Fallback = playerCountRef.current === 1 ? packet.p2 : undefined;
+      const fallbackActive = Boolean(
+        p2Fallback && p2Fallback.calibrated && p2Fallback.activeActions.includes('JUMP'),
+      );
 
-  // Detect Player 2 jumps from either 2nd mobile OR split-zone p2 on 1 camera
-  useEffect(() => {
-    const p2FromSplit = telemetryP1?.p2;
-    const p2Source = telemetryP2?.calibrated ? telemetryP2 : p2FromSplit;
-    if (!p2Source) {
-      wasJumpingP2Ref.current = false;
-      return;
-    }
-
-    const seq = p2Source.jumpSeq;
-    let seqTriggered = false;
-    if (typeof seq === 'number') {
-      if (lastJumpSeqP2Ref.current !== null && seq > lastJumpSeqP2Ref.current) {
-        seqTriggered = true;
+      const seqP1 = typeof packet.jumpSeq === 'number' ? packet.jumpSeq : 0;
+      const seqFallback =
+        p2Fallback && typeof p2Fallback.jumpSeq === 'number' ? p2Fallback.jumpSeq : 0;
+      const hasSeq =
+        typeof packet.jumpSeq === 'number' || typeof p2Fallback?.jumpSeq === 'number';
+      const seq = hasSeq ? seqP1 + seqFallback : undefined;
+      let seqTriggered = false;
+      if (typeof seq === 'number') {
+        if (lastJumpSeqP1Ref.current !== null && seq > lastJumpSeqP1Ref.current) {
+          seqTriggered = true;
+        }
+        lastJumpSeqP1Ref.current = seq;
       }
-      lastJumpSeqP2Ref.current = seq;
-    }
 
-    const isJumpingP2 = Boolean(p2Source.calibrated && p2Source.activeActions.includes('JUMP'));
-    if (playerCount === 2 && (seqTriggered || (isJumpingP2 && !wasJumpingP2Ref.current))) {
-      triggerJump(2);
-    }
-    wasJumpingP2Ref.current = isJumpingP2;
-  }, [playerCount, telemetryP1, telemetryP2, triggerJump]);
+      const isJumping = Boolean(p1Active || fallbackActive);
+      if (seqTriggered || (isJumping && !wasJumpingP1Ref.current)) {
+        triggerJump(1);
+      }
+      wasJumpingP1Ref.current = isJumping;
+
+      if (playerCountRef.current === 2 && packet.p2) {
+        const p2Source = packet.p2;
+        const seq2 = p2Source.jumpSeq;
+        let seq2Triggered = false;
+        if (typeof seq2 === 'number') {
+          if (lastJumpSeqP2Ref.current !== null && seq2 > lastJumpSeqP2Ref.current) {
+            seq2Triggered = true;
+          }
+          lastJumpSeqP2Ref.current = seq2;
+        }
+        const isJumpingP2 = Boolean(
+          p2Source.calibrated && p2Source.activeActions.includes('JUMP'),
+        );
+        if (seq2Triggered || (isJumpingP2 && !wasJumpingP2Ref.current)) {
+          triggerJump(2);
+        }
+        wasJumpingP2Ref.current = isJumpingP2;
+      }
+    },
+    [triggerJump],
+  );
+
+  // Instant zero-React telemetry subscription
+  useEffect(() => {
+    const t1 = liveTelemetryBus.getLatest(1);
+    const t2 = liveTelemetryBus.getLatest(2);
+    if (t1) handleTelemetryPacket(t1);
+    if (t2) handleTelemetryPacket(t2);
+    return liveTelemetryBus.subscribeTelemetry(handleTelemetryPacket);
+  }, [handleTelemetryPacket]);
+
+  // Fallback for direct props
+  useEffect(() => {
+    if (telemetryP1) handleTelemetryPacket(telemetryP1);
+  }, [telemetryP1, handleTelemetryPacket]);
+  useEffect(() => {
+    if (telemetryP2) handleTelemetryPacket(telemetryP2);
+  }, [telemetryP2, handleTelemetryPacket]);
 
   // Keyboard test shortcuts
   useEffect(() => {
@@ -353,7 +410,7 @@ export function MonkyJumpGame({
     return () => window.clearInterval(id);
   }, []);
 
-  // 60 FPS Animation, Smoke & Countdown Loop
+  // 60 FPS Imperative SVG Animation, Smoke Pool & 1Hz Countdown Loop
   useEffect(() => {
     let rafId = 0;
     let prevTime = performance.now();
@@ -364,7 +421,7 @@ export function MonkyJumpGame({
       xPos: number,
       tint: MonkySmokeParticle['tint'],
       idleBounce: number,
-    ): MonkeyAnimPose => {
+    ) => {
       if (phys.airborne || phys.y > 0) {
         phys.y += phys.vy * dt;
         phys.vy -= 1920 * dt;
@@ -384,10 +441,8 @@ export function MonkyJumpGame({
       if (phys.laughTimer > 0) phys.laughTimer = Math.max(0, phys.laughTimer - dt);
       if (phys.padTimer > 0) phys.padTimer = Math.max(0, phys.padTimer - dt);
 
-      const scaleX =
-        phys.squashTimer > 0 ? (phys.airborne ? 0.9 : 1.15) : 1;
-      const scaleY =
-        phys.squashTimer > 0 ? (phys.airborne ? 1.12 : 0.85) : 1;
+      const scaleX = phys.squashTimer > 0 ? (phys.airborne ? 0.9 : 1.15) : 1;
+      const scaleY = phys.squashTimer > 0 ? (phys.airborne ? 1.12 : 0.85) : 1;
 
       return {
         yOffset: phys.airborne ? phys.y : idleBounce,
@@ -396,7 +451,6 @@ export function MonkyJumpGame({
         airborne: phys.airborne,
         tiltDeg: phys.airborne ? phys.tiltSign * 6 : 0,
         laughing: phys.laughTimer > 0,
-        blink: false,
       };
     };
 
@@ -404,50 +458,166 @@ export function MonkyJumpGame({
       const dt = Math.min((now - prevTime) / 1000, 0.05);
       prevTime = now;
       const tSec = now / 1000;
-      setTimeSec(tSec);
+
+      // Update gentle Monkyplay floating backdrop shapes imperatively
+      const floatA = Math.sin(tSec * 1.4) * 8;
+      const floatB = Math.cos(tSec * 1.1) * 10;
+      blob1Ref.current?.setAttribute('cy', (190 + floatA).toFixed(1));
+      blob2Ref.current?.setAttribute('cy', (210 - floatB).toFixed(1));
+      centerGlowRef.current?.setAttribute('cy', (280 + floatB * 0.5).toFixed(1));
+      crownLRef.current?.setAttribute(
+        'transform',
+        `translate(225, ${(190 + floatA).toFixed(1)}) rotate(-14)`,
+      );
+      crownRRef.current?.setAttribute(
+        'transform',
+        `translate(935, ${(175 - floatA).toFixed(1)}) rotate(12)`,
+      );
+      star1Ref.current?.setAttribute(
+        'transform',
+        `translate(340, ${(260 - floatB).toFixed(1)}) rotate(${(Math.sin(tSec) * 10).toFixed(1)})`,
+      );
+      star2Ref.current?.setAttribute(
+        'transform',
+        `translate(860, ${(295 + floatA).toFixed(1)}) rotate(${(Math.cos(tSec) * 12).toFixed(1)})`,
+      );
+      brick1Ref.current?.setAttribute(
+        'transform',
+        `translate(155, ${(310 + floatB * 0.7).toFixed(1)}) rotate(-18)`,
+      );
+      brick2Ref.current?.setAttribute(
+        'transform',
+        `translate(1035, ${(320 - floatA * 0.7).toFixed(1)}) rotate(15)`,
+      );
 
       const idle1 = Math.abs(Math.sin(tSec * 3.5)) * 7;
       const idle2 = Math.abs(Math.sin(tSec * 3.5 + 1.2)) * 7;
 
       const tint1 = getMonkeyProfile(monkeyP1Ref.current).smokeTint;
       const tint2 = getMonkeyProfile(monkeyP2Ref.current).smokeTint;
+      const curP1X = playerCountRef.current === 1 ? 600 : 385;
 
-      const nextP1 = stepMonkey(
-        phys1Ref.current,
-        dt,
-        playerCountRef.current === 1 ? 600 : 385,
-        tint1,
-        idle1,
+      const nextP1 = stepMonkey(phys1Ref.current, dt, curP1X, tint1, idle1);
+      p1GroupRef.current?.setAttribute(
+        'transform',
+        `translate(${curP1X}, ${(groundY - nextP1.yOffset).toFixed(1)}) rotate(${nextP1.tiltDeg}) scale(${nextP1.scaleX}, ${nextP1.scaleY})`,
       );
-      const nextP2 = stepMonkey(phys2Ref.current, dt, 815, tint2, idle2);
+      if (
+        nextP1.airborne !== p1FlagsRef.current.airborne ||
+        nextP1.laughing !== p1FlagsRef.current.laughing
+      ) {
+        p1FlagsRef.current = { airborne: nextP1.airborne, laughing: nextP1.laughing };
+        setP1Flags(p1FlagsRef.current);
+      }
 
-      setPose1(nextP1);
-      setPose2(nextP2);
-      setStreakP1(phys1Ref.current.streakTimer / 0.28);
-      setStreakP2(phys2Ref.current.streakTimer / 0.28);
-      setPadPress1(phys1Ref.current.padTimer / 0.16);
-      setPadPress2(phys2Ref.current.padTimer / 0.16);
+      const press1 = phys1Ref.current.padTimer / 0.16;
+      const sy1 = Math.max(0.75, 1 - press1 * 0.25);
+      pad1Ref.current?.setAttribute(
+        'transform',
+        `translate(${curP1X}, 548) scale(${(1 + press1 * 0.08).toFixed(3)}, ${sy1.toFixed(3)})`,
+      );
+
+      const s1 = phys1Ref.current.streakTimer / 0.28;
+      if (streak1GroupRef.current) {
+        if (s1 > 0.05) {
+          streak1GroupRef.current.style.display = 'inline';
+          streak1GroupRef.current.setAttribute('opacity', s1.toFixed(2));
+        } else {
+          streak1GroupRef.current.style.display = 'none';
+        }
+      }
+
+      if (playerCountRef.current === 2) {
+        const nextP2 = stepMonkey(phys2Ref.current, dt, 815, tint2, idle2);
+        p2GroupRef.current?.setAttribute(
+          'transform',
+          `translate(815, ${(groundY - nextP2.yOffset).toFixed(1)}) rotate(${nextP2.tiltDeg}) scale(${nextP2.scaleX}, ${nextP2.scaleY})`,
+        );
+        if (
+          nextP2.airborne !== p2FlagsRef.current.airborne ||
+          nextP2.laughing !== p2FlagsRef.current.laughing
+        ) {
+          p2FlagsRef.current = { airborne: nextP2.airborne, laughing: nextP2.laughing };
+          setP2Flags(p2FlagsRef.current);
+        }
+        const press2 = phys2Ref.current.padTimer / 0.16;
+        const sy2 = Math.max(0.75, 1 - press2 * 0.25);
+        pad2Ref.current?.setAttribute(
+          'transform',
+          `translate(815, 548) scale(${(1 + press2 * 0.08).toFixed(3)}, ${sy2.toFixed(3)})`,
+        );
+        const s2 = phys2Ref.current.streakTimer / 0.28;
+        if (streak2GroupRef.current) {
+          if (s2 > 0.05) {
+            streak2GroupRef.current.style.display = 'inline';
+            streak2GroupRef.current.setAttribute('opacity', s2.toFixed(2));
+          } else {
+            streak2GroupRef.current.style.display = 'none';
+          }
+        }
+      }
 
       if (smokeRef.current.length > 0) {
-        smokeRef.current = smokeRef.current
-          .map((p) => ({
-            ...p,
-            x: p.x + p.vx * dt,
-            y: p.y + p.vy * dt,
-            vx: p.vx * 0.95,
-            vy: p.vy * 0.95,
-            life: p.life - dt * 1.9,
-          }))
-          .filter((p) => p.life > 0);
-        setSmokeParticles(smokeRef.current);
-      } else {
-        setSmokeParticles((prev) => (prev.length === 0 ? prev : []));
+        const nextSmoke: MonkySmokeParticle[] = [];
+        for (const p of smokeRef.current) {
+          const life = p.life - dt * 1.9;
+          if (life > 0) {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vx *= 0.95;
+            p.vy *= 0.95;
+            p.life = life;
+            nextSmoke.push(p);
+          }
+        }
+        smokeRef.current = nextSmoke;
+      }
+
+      const activeSmoke = smokeRef.current;
+      for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+        const g = smokeGroupRefs.current[i];
+        if (!g) continue;
+        const p = activeSmoke[i];
+        if (!p) {
+          if (g.style.display !== 'none') g.style.display = 'none';
+          continue;
+        }
+        if (g.style.display === 'none') g.style.display = 'inline';
+        const scale = 0.65 + (1 - p.life) * 0.72;
+        const fill = SMOKE_COLOR_MAP[p.tint] ?? '#FFFFFF';
+        g.setAttribute(
+          'transform',
+          `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) scale(${scale.toFixed(2)})`,
+        );
+        g.setAttribute('opacity', Math.max(0, Math.min(1, p.life * 1.15)).toFixed(2));
+        const c1 = smokeCircleMainRefs.current[i];
+        const c2 = smokeCircleLeftRefs.current[i];
+        const c3 = smokeCircleRightRefs.current[i];
+        if (c1) {
+          c1.setAttribute('r', p.radius.toFixed(1));
+          c1.setAttribute('fill', fill);
+        }
+        if (c2) {
+          c2.setAttribute('cx', (-p.radius * 0.5).toFixed(1));
+          c2.setAttribute('cy', (p.radius * 0.18).toFixed(1));
+          c2.setAttribute('r', (p.radius * 0.62).toFixed(1));
+          c2.setAttribute('fill', fill);
+        }
+        if (c3) {
+          c3.setAttribute('cx', (p.radius * 0.5).toFixed(1));
+          c3.setAttribute('cy', (p.radius * 0.18).toFixed(1));
+          c3.setAttribute('r', (p.radius * 0.58).toFixed(1));
+          c3.setAttribute('fill', fill);
+        }
       }
 
       if (statusRef.current === 'PLAYING') {
         const left = Math.max(0, roundEndTimeRef.current - Date.now());
-        setRemainingMs(left);
         const secCeil = Math.ceil(left / 1000);
+        if (secCeil !== remainingSecRef.current) {
+          remainingSecRef.current = secCeil;
+          setRemainingSecCeil(secCeil);
+        }
         if (secCeil <= 5 && secCeil >= 1 && secCeil !== lastTickSecondRef.current) {
           lastTickSecondRef.current = secCeil;
           soundFx.playCountdownTick();
@@ -471,8 +641,6 @@ export function MonkyJumpGame({
     return () => cancelAnimationFrame(rafId);
   }, [spawnSmokeBurst]);
 
-  const remainingSecCeil = Math.ceil(remainingMs / 1000);
-
   useEffect(() => {
     onGameStateChange?.({
       game: 'monky-jump',
@@ -494,7 +662,8 @@ export function MonkyJumpGame({
     jumpsP2Ref.current = 0;
     setIsNewRecord(false);
     lastTickSecondRef.current = -1;
-    setRemainingMs(secs * 1000);
+    remainingSecRef.current = secs;
+    setRemainingSecCeil(secs);
     roundEndTimeRef.current = Date.now() + secs * 1000;
     statusRef.current = 'PLAYING';
     setStatus('PLAYING');
@@ -502,7 +671,33 @@ export function MonkyJumpGame({
 
   const progressPct = Math.max(
     0,
-    Math.min(100, (remainingMs / (durationSec * 1000)) * 100),
+    Math.min(100, (remainingSecCeil / Math.max(1, durationSec)) * 100),
+  );
+
+  const pose1Discrete = useMemo<MonkeyAnimPose>(
+    () => ({
+      yOffset: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiltDeg: 0,
+      airborne: p1Flags.airborne,
+      laughing: p1Flags.laughing,
+      blink,
+    }),
+    [p1Flags.airborne, p1Flags.laughing, blink],
+  );
+
+  const pose2Discrete = useMemo<MonkeyAnimPose>(
+    () => ({
+      yOffset: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiltDeg: 0,
+      airborne: p2Flags.airborne,
+      laughing: p2Flags.laughing,
+      blink,
+    }),
+    [p2Flags.airborne, p2Flags.laughing, blink],
   );
 
   const profileP1 = getMonkeyProfile(monkeyP1);
@@ -532,32 +727,75 @@ export function MonkyJumpGame({
         className="absolute inset-0 w-full h-full block"
         aria-hidden="true"
       >
-        <MonkyBackdrop timeSec={timeSec} />
+        <MonkyBackdrop timeSec={0} animRefs={backdropAnimRefs} />
         <MonkyGround
           playerCount={playerCount}
-          padPress1={padPress1}
-          padPress2={padPress2}
+          padPress1={0}
+          padPress2={0}
+          pad1Ref={pad1Ref}
+          pad2Ref={pad2Ref}
         />
 
-        <MonkyTakeoffStreaks x={p1X} y={536} intensity={streakP1} />
-        {playerCount === 2 && <MonkyTakeoffStreaks x={p2X} y={536} intensity={streakP2} />}
+        <g ref={streak1GroupRef} style={{ display: 'none' }}>
+          <MonkyTakeoffStreaks x={p1X} y={536} intensity={1} />
+        </g>
+        {playerCount === 2 && (
+          <g ref={streak2GroupRef} style={{ display: 'none' }}>
+            <MonkyTakeoffStreaks x={p2X} y={536} intensity={1} />
+          </g>
+        )}
 
-        <MonkySmokeLayer particles={smokeParticles} />
+        {/* Pre-allocated Monky Smoke Pool */}
+        <g id="monky-smoke" pointerEvents="none">
+          {Array.from({ length: SMOKE_POOL_SIZE }, (_, idx) => (
+            <g
+              key={idx}
+              ref={(el) => {
+                smokeGroupRefs.current[idx] = el;
+              }}
+              style={{ display: 'none' }}
+            >
+              <circle
+                ref={(el) => {
+                  smokeCircleMainRefs.current[idx] = el;
+                }}
+                cx="0"
+                cy="0"
+                r="12"
+                fill="#FEF08A"
+                stroke="#18181B"
+                strokeWidth="3"
+              />
+              <circle
+                ref={(el) => {
+                  smokeCircleLeftRefs.current[idx] = el;
+                }}
+                cx="-6"
+                cy="2"
+                r="7.5"
+                fill="#FEF08A"
+              />
+              <circle
+                ref={(el) => {
+                  smokeCircleRightRefs.current[idx] = el;
+                }}
+                cx="6"
+                cy="2"
+                r="7"
+                fill="#FEF08A"
+              />
+            </g>
+          ))}
+        </g>
 
-        <MonkeyCharacter
-          variant={monkeyP1}
-          x={p1X}
-          baseY={groundY}
-          pose={{ ...pose1, blink }}
-        />
+        <g ref={p1GroupRef} transform={`translate(${p1X}, ${groundY})`}>
+          <MonkeyCharacter variant={monkeyP1} x={0} baseY={0} pose={pose1Discrete} />
+        </g>
 
         {playerCount === 2 && (
-          <MonkeyCharacter
-            variant={monkeyP2}
-            x={p2X}
-            baseY={groundY}
-            pose={{ ...pose2, blink }}
-          />
+          <g ref={p2GroupRef} transform={`translate(${p2X}, ${groundY})`}>
+            <MonkeyCharacter variant={monkeyP2} x={0} baseY={0} pose={pose2Discrete} />
+          </g>
         )}
       </svg>
 
@@ -712,7 +950,8 @@ export function MonkyJumpGame({
                   type="button"
                   onClick={() => {
                     setDurationSec(sec);
-                    setRemainingMs(sec * 1000);
+                    remainingSecRef.current = sec;
+                    setRemainingSecCeil(sec);
                   }}
                   className={`h-10 rounded-xl border-3 border-[#18181B] font-mono tabular-nums text-sm font-extrabold transition-colors cursor-pointer ${
                     durationSec === sec

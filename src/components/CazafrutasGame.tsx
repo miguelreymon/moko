@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Play, RotateCcw, Sparkles, Trophy, User, Users } from 'lucide-react';
 import {
   BlueSpikyCharacter,
@@ -11,7 +11,6 @@ import {
   PlayerScoreSticker,
   RedCloudCharacter,
   SkyBackdrop,
-  SmokePuffLayer,
   StopwatchCountdownBar,
   TakeoffStreaks,
   type CharacterAnimPose,
@@ -20,6 +19,7 @@ import {
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { liveTelemetryBus } from '../utils/telemetryBus';
 
 interface CazafrutasGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -73,22 +73,10 @@ interface PlayerRuntime {
   cpuTimer: number;
 }
 
-interface RenderSnapshot {
-  timeSec: number;
-  blink: boolean;
-  items: FallingFruit[];
-  smoke: SmokeParticle[];
-  p1X: number;
-  p2X: number;
-  pose1: CharacterAnimPose;
-  pose2: CharacterAnimPose;
-  streak1: number;
-  streak2: number;
-}
-
 const DURATION_OPTIONS = [30, 45, 60];
 const LANE_X: readonly [number, number, number] = [285, 600, 915];
 const GROUND_Y = 518;
+const SMOKE_POOL_SIZE = 24;
 
 function laneToIdx(lane: LanePosition): 0 | 1 | 2 {
   if (lane === 'MOVE_LEFT') return 0;
@@ -96,7 +84,7 @@ function laneToIdx(lane: LanePosition): 0 | 1 | 2 {
   return 1;
 }
 
-function WovenBasketSvg({ highlight = false }: { highlight?: boolean }) {
+const WovenBasketSvg = memo(function WovenBasketSvg({ highlight = false }: { highlight?: boolean }) {
   return (
     <g>
       <path
@@ -122,11 +110,17 @@ function WovenBasketSvg({ highlight = false }: { highlight?: boolean }) {
       />
     </g>
   );
-}
+});
 
-function FallingFruitSvg({ item }: { item: FallingFruit }) {
+const FallingFruitSvg = memo(function FallingFruitSvg({
+  item,
+  setRef,
+}: {
+  item: FallingFruit;
+  setRef: (el: SVGGElement | null) => void;
+}) {
   return (
-    <g transform={`translate(${item.x}, ${item.y}) rotate(${item.rotDeg})`}>
+    <g ref={setRef} transform={`translate(${item.x}, ${item.y}) rotate(${item.rotDeg})`}>
       {item.kind === 'apple' && (
         <g>
           <circle cx="0" cy="2" r="24" fill="#EF4444" stroke="#FFFFFF" strokeWidth="4" />
@@ -185,7 +179,7 @@ function FallingFruitSvg({ item }: { item: FallingFruit }) {
       )}
     </g>
   );
-}
+});
 
 export function CazafrutasGame({
   telemetryP1,
@@ -198,25 +192,16 @@ export function CazafrutasGame({
 }: CazafrutasGameProps) {
   const [phase, setPhase] = useState<Phase>('READY');
   const [durationSec, setDurationSec] = useState<number>(45);
-  const [remainingMs, setRemainingMs] = useState<number>(45_000);
+  const [remainingSecCeil, setRemainingSecCeil] = useState<number>(45);
   const [scoreP1, setScoreP1] = useState(0);
   const [scoreP2, setScoreP2] = useState(0);
   const [comboP1, setComboP1] = useState(0);
   const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
   const [words, setWords] = useState<FloatingWord[]>([]);
-
-  const [renderSnap, setRenderSnap] = useState<RenderSnapshot>(() => ({
-    timeSec: 0,
-    blink: false,
-    items: [],
-    smoke: [],
-    p1X: LANE_X[1],
-    p2X: LANE_X[2],
-    pose1: { yOffset: 0, scaleX: 1, scaleY: 1, airborne: false, tiltDeg: 0, laughing: false, blink: false },
-    pose2: { yOffset: 0, scaleX: 1, scaleY: 1, airborne: false, tiltDeg: 0, laughing: false, blink: false },
-    streak1: 0,
-    streak2: 0,
-  }));
+  const [activeFruits, setActiveFruits] = useState<FallingFruit[]>([]);
+  const [blink, setBlink] = useState(false);
+  const [p1Flags, setP1Flags] = useState({ airborne: false, laughing: false });
+  const [p2Flags, setP2Flags] = useState({ airborne: false, laughing: false });
 
   const phaseRef = useRef<Phase>('READY');
   const durationSecRef = useRef<number>(45);
@@ -226,12 +211,43 @@ export function CazafrutasGame({
   const onGameStateRef = useRef(onGameStateChange);
 
   const itemsRef = useRef<FallingFruit[]>([]);
+  const fruitElemMapRef = useRef<Map<number, SVGGElement>>(new Map());
   const smokeRef = useRef<SmokeParticle[]>([]);
   const nextIdRef = useRef(1);
   const wordIdRef = useRef(1);
   const spawnTimerRef = useRef(0.35);
   const startTimeRef = useRef(0);
   const recordedFinishRef = useRef(false);
+
+  const lastHudSnapshotRef = useRef({
+    remCeil: 45,
+    s1: 0,
+    s2: 0,
+    c1: 0,
+  });
+  const p1FlagsRef = useRef({ airborne: false, laughing: false });
+  const p2FlagsRef = useRef({ airborne: false, laughing: false });
+  const blinkRef = useRef(false);
+
+  // Imperative SVG DOM refs
+  const cloud1Ref = useRef<SVGGElement | null>(null);
+  const cloud2Ref = useRef<SVGGElement | null>(null);
+  const cloud3Ref = useRef<SVGGElement | null>(null);
+  const star1Ref = useRef<SVGGElement | null>(null);
+  const star2Ref = useRef<SVGGElement | null>(null);
+  const star3Ref = useRef<SVGGElement | null>(null);
+  const streak1GroupRef = useRef<SVGGElement | null>(null);
+  const streak2GroupRef = useRef<SVGGElement | null>(null);
+  const p1GroupRef = useRef<SVGGElement | null>(null);
+  const p1BasketRef = useRef<SVGGElement | null>(null);
+  const p2GroupRef = useRef<SVGGElement | null>(null);
+  const p2BasketRef = useRef<SVGGElement | null>(null);
+  const p1LabelRef = useRef<SVGGElement | null>(null);
+  const p2LabelRef = useRef<SVGGElement | null>(null);
+  const smokeGroupRefs = useRef<(SVGGElement | null)[]>([]);
+  const smokeCircleMainRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const smokeCircleLeftRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const smokeCircleRightRefs = useRef<(SVGCircleElement | null)[]>([]);
 
   const playersRef = useRef<[PlayerRuntime, PlayerRuntime]>([
     {
@@ -340,6 +356,63 @@ export function CazafrutasGame({
     p.lane = Math.max(0, Math.min(2, p.lane + delta)) as 0 | 1 | 2;
   }, []);
 
+  const applyTelemetryImmediate = useCallback(
+    (packet: TelemetryPacket) => {
+      if (packet.playerSlot === 2) {
+        telP2Ref.current = packet;
+        const p2 = playersRef.current[1];
+        if (phaseRef.current === 'PLAYING' && !p2.isCpu) {
+          if (packet.activeActions.includes('MOVE_LEFT')) p2.lane = 0;
+          else if (packet.activeActions.includes('MOVE_RIGHT')) p2.lane = 2;
+          if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== p2.lastJumpSeq) {
+            p2.lastJumpSeq = packet.jumpSeq;
+            triggerJump(2);
+          } else if (packet.activeActions.includes('JUMP') && !p2.airborne) {
+            triggerJump(2);
+          }
+        }
+        return;
+      }
+
+      telP1Ref.current = packet;
+      const p1 = playersRef.current[0];
+      if (phaseRef.current === 'PLAYING') {
+        if (packet.lane !== p1.lastLane) {
+          p1.lane = laneToIdx(packet.lane);
+          p1.lastLane = packet.lane;
+        }
+        if (typeof packet.jumpSeq === 'number' && packet.jumpSeq !== p1.lastJumpSeq) {
+          p1.lastJumpSeq = packet.jumpSeq;
+          triggerJump(1);
+        } else if (packet.activeActions.includes('JUMP') && !p1.airborne) {
+          triggerJump(1);
+        }
+
+        const p2 = playersRef.current[1];
+        if (!p2.isCpu && !telP2Ref.current && packet.p2) {
+          if (packet.p2.activeActions.includes('MOVE_LEFT')) p2.lane = 0;
+          else if (packet.p2.activeActions.includes('MOVE_RIGHT')) p2.lane = 2;
+          if (typeof packet.p2.jumpSeq === 'number' && packet.p2.jumpSeq !== p2.lastJumpSeq) {
+            p2.lastJumpSeq = packet.p2.jumpSeq;
+            triggerJump(2);
+          } else if (packet.p2.activeActions.includes('JUMP') && !p2.airborne) {
+            triggerJump(2);
+          }
+        }
+      }
+    },
+    [triggerJump],
+  );
+
+  // Instant zero-React telemetry subscription
+  useEffect(() => {
+    const t1 = liveTelemetryBus.getLatest(1);
+    const t2 = liveTelemetryBus.getLatest(2);
+    if (t1) applyTelemetryImmediate(t1);
+    if (t2) applyTelemetryImmediate(t2);
+    return liveTelemetryBus.subscribeTelemetry(applyTelemetryImmediate);
+  }, [applyTelemetryImmediate]);
+
   const startGame = useCallback(
     (customSecs?: number) => {
       const secs = customSecs ?? durationSecRef.current;
@@ -347,6 +420,7 @@ export function CazafrutasGame({
       setDurationSec(secs);
 
       itemsRef.current = [];
+      setActiveFruits([]);
       smokeRef.current = [];
       setWords([]);
       spawnTimerRef.current = 0.25;
@@ -391,12 +465,13 @@ export function CazafrutasGame({
         cpuTimer: 0.4,
       };
 
+      lastHudSnapshotRef.current = { remCeil: secs, s1: 0, s2: 0, c1: 0 };
       phaseRef.current = 'PLAYING';
       setPhase('PLAYING');
       setScoreP1(0);
       setScoreP2(0);
       setComboP1(0);
-      setRemainingMs(secs * 1000);
+      setRemainingSecCeil(secs);
       soundFx.playCountdownTick();
     },
     [],
@@ -445,7 +520,32 @@ export function CazafrutasGame({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       const timeSec = now / 1000;
-      const blink = timeSec % 3.6 > 3.46;
+      const nextBlink = timeSec % 3.6 > 3.46;
+      if (nextBlink !== blinkRef.current) {
+        blinkRef.current = nextBlink;
+        setBlink(nextBlink);
+      }
+
+      // Drifting clouds & floating stars via direct SVG transforms
+      const c1X = ((180 + timeSec * 12) % 1360) - 80;
+      const c2X = ((660 + timeSec * 8) % 1360) - 80;
+      const c3X = ((1100 + timeSec * 15) % 1360) - 80;
+      cloud1Ref.current?.setAttribute('transform', `translate(${c1X.toFixed(1)}, 185) scale(1.05)`);
+      cloud2Ref.current?.setAttribute('transform', `translate(${c2X.toFixed(1)}, 165) scale(0.95)`);
+      cloud3Ref.current?.setAttribute('transform', `translate(${c3X.toFixed(1)}, 235) scale(1.1)`);
+
+      star1Ref.current?.setAttribute(
+        'transform',
+        `translate(205, ${(380 + Math.sin(timeSec * 2.5) * 10).toFixed(1)}) rotate(${(Math.sin(timeSec * 1.8) * 12).toFixed(1)}) scale(0.9)`,
+      );
+      star2Ref.current?.setAttribute(
+        'transform',
+        `translate(565, ${(185 + Math.cos(timeSec * 2.2) * 10).toFixed(1)}) rotate(${(Math.cos(timeSec * 1.5) * 14).toFixed(1)}) scale(1.0)`,
+      );
+      star3Ref.current?.setAttribute(
+        'transform',
+        `translate(1040, ${(210 + Math.sin(timeSec * 2.8 + 1) * 10).toFixed(1)}) rotate(${(Math.sin(timeSec * 2) * 12).toFixed(1)}) scale(0.9)`,
+      );
 
       if (phaseRef.current === 'PLAYING') {
         const elapsedMs = now - startTimeRef.current;
@@ -455,7 +555,7 @@ export function CazafrutasGame({
         if (remMs <= 0) {
           phaseRef.current = 'FINISHED';
           setPhase('FINISHED');
-          setRemainingMs(0);
+          setRemainingSecCeil(0);
           soundFx.playRoundFinish();
           if (!recordedFinishRef.current) {
             recordedFinishRef.current = true;
@@ -530,7 +630,8 @@ export function CazafrutasGame({
             }
           }
 
-          // Spawn falling fruits
+          // Spawn falling fruits (only reconciles React list on spawn/despawn)
+          let fruitsMutated = false;
           spawnTimerRef.current -= dt;
           if (spawnTimerRef.current <= 0) {
             spawnTimerRef.current = Math.max(0.36, 0.72 - elapsedSec * 0.005);
@@ -559,9 +660,10 @@ export function CazafrutasGame({
               vRot: (Math.random() - 0.5) * 85,
               highBonus,
             });
+            fruitsMutated = true;
           }
 
-          // Update falling items & collisions
+          // Update falling items & collisions + direct SVG element transforms
           const keptItems: FallingFruit[] = [];
           for (const item of itemsRef.current) {
             item.y += item.vy * dt;
@@ -603,32 +705,51 @@ export function CazafrutasGame({
 
             if (!caught && item.y < 548) {
               keptItems.push(item);
+              const el = fruitElemMapRef.current.get(item.id);
+              if (el) {
+                el.setAttribute(
+                  'transform',
+                  `translate(${item.x.toFixed(1)}, ${item.y.toFixed(1)}) rotate(${item.rotDeg.toFixed(1)})`,
+                );
+              }
+            } else {
+              fruitsMutated = true;
             }
           }
           itemsRef.current = keptItems;
+          if (fruitsMutated) {
+            setActiveFruits([...keptItems]);
+          }
 
           hudSyncAccum += dt;
           if (hudSyncAccum >= 0.08) {
             hudSyncAccum = 0;
             const remCeil = Math.ceil(remMs / 1000);
-            setRemainingMs(remMs);
-            setScoreP1(playersRef.current[0].score);
-            setScoreP2(playersRef.current[1].score);
-            setComboP1(playersRef.current[0].combo);
-            onGameStateRef.current?.({
-              game: 'fruit-catcher',
-              status: 'PLAYING',
-              jumps: playersRef.current[0].score,
-              jumpsP2: playersRef.current[1].score,
-              remainingSec: remCeil,
-              durationSec: durationSecRef.current,
-              playerCount: playerCountRef.current,
-            });
+            const s1 = playersRef.current[0].score;
+            const s2 = playersRef.current[1].score;
+            const c1 = playersRef.current[0].combo;
+            const prev = lastHudSnapshotRef.current;
+            if (remCeil !== prev.remCeil || s1 !== prev.s1 || s2 !== prev.s2 || c1 !== prev.c1) {
+              if (remCeil !== prev.remCeil) setRemainingSecCeil(remCeil);
+              if (s1 !== prev.s1) setScoreP1(s1);
+              if (s2 !== prev.s2) setScoreP2(s2);
+              if (c1 !== prev.c1) setComboP1(c1);
+              lastHudSnapshotRef.current = { remCeil, s1, s2, c1 };
+              onGameStateRef.current?.({
+                game: 'fruit-catcher',
+                status: 'PLAYING',
+                jumps: s1,
+                jumpsP2: s2,
+                remainingSec: remCeil,
+                durationSec: durationSecRef.current,
+                playerCount: playerCountRef.current,
+              });
+            }
           }
         }
       }
 
-      // Step player motion & squash/stretch (runs in all phases for lively idle!)
+      // Step player motion & squash/stretch imperatively via SVG refs
       for (const p of playersRef.current) {
         const targetX = LANE_X[p.lane];
         const dx = targetX - p.x;
@@ -653,19 +774,21 @@ export function CazafrutasGame({
         p.laughTimer = Math.max(0, p.laughTimer - dt);
       }
 
-      // Step smoke puffs
-      smokeRef.current = smokeRef.current
-        .map((s) => ({
-          ...s,
-          x: s.x + s.vx * dt,
-          y: s.y + s.vy * dt,
-          vy: s.vy + 160 * dt,
-          life: s.life - dt * 2.2,
-        }))
-        .filter((s) => s.life > 0);
+      const p1 = playersRef.current[0];
+      const p2 = playersRef.current[1];
 
-      const toPose = (p: PlayerRuntime, phaseOffset: number): CharacterAnimPose => {
+      const applyPlayerDom = (
+        p: PlayerRuntime,
+        phaseOffset: number,
+        charGroup: SVGGElement | null,
+        basketGroup: SVGGElement | null,
+        labelGroup: SVGGElement | null,
+        streakGroup: SVGGElement | null,
+        flagsRef: React.MutableRefObject<{ airborne: boolean; laughing: boolean }>,
+        setFlags: React.Dispatch<React.SetStateAction<{ airborne: boolean; laughing: boolean }>>,
+      ) => {
         const idleBob = !p.airborne ? Math.sin(timeSec * 3.5 + phaseOffset) * 3 : 0;
+        const yOff = Math.max(0, p.yOffset + idleBob);
         let scaleX = 1;
         let scaleY = 1;
         if (p.squashTimer > 0) {
@@ -677,32 +800,111 @@ export function CazafrutasGame({
             scaleY = 0.88;
           }
         }
-        return {
-          yOffset: Math.max(0, p.yOffset + idleBob),
-          scaleX,
-          scaleY,
-          airborne: p.airborne,
-          tiltDeg: p.tiltDeg,
-          laughing: p.laughTimer > 0,
-          blink,
-        };
+        charGroup?.setAttribute(
+          'transform',
+          `translate(${p.x.toFixed(1)}, ${(GROUND_Y - yOff).toFixed(1)}) rotate(${p.tiltDeg.toFixed(1)}) scale(${scaleX}, ${scaleY})`,
+        );
+        basketGroup?.setAttribute(
+          'transform',
+          `translate(${p.x.toFixed(1)}, ${(GROUND_Y - yOff - 18).toFixed(1)}) rotate(${p.tiltDeg.toFixed(1)})`,
+        );
+        labelGroup?.setAttribute('transform', `translate(${p.x.toFixed(1)}, 0)`);
+        const streakVal = p.streakTimer / 0.26;
+        if (streakGroup) {
+          if (streakVal > 0.05) {
+            streakGroup.style.display = 'inline';
+            streakGroup.setAttribute(
+              'transform',
+              `translate(${p.x.toFixed(1)}, 536)`,
+            );
+            streakGroup.setAttribute('opacity', streakVal.toFixed(2));
+          } else {
+            streakGroup.style.display = 'none';
+          }
+        }
+        const laughing = p.laughTimer > 0;
+        if (flagsRef.current.airborne !== p.airborne || flagsRef.current.laughing !== laughing) {
+          flagsRef.current = { airborne: p.airborne, laughing };
+          setFlags(flagsRef.current);
+        }
       };
 
-      const p1 = playersRef.current[0];
-      const p2 = playersRef.current[1];
+      applyPlayerDom(
+        p1,
+        0,
+        p1GroupRef.current,
+        p1BasketRef.current,
+        p1LabelRef.current,
+        streak1GroupRef.current,
+        p1FlagsRef,
+        setP1Flags,
+      );
+      applyPlayerDom(
+        p2,
+        1.3,
+        p2GroupRef.current,
+        p2BasketRef.current,
+        p2LabelRef.current,
+        streak2GroupRef.current,
+        p2FlagsRef,
+        setP2Flags,
+      );
 
-      setRenderSnap({
-        timeSec,
-        blink,
-        items: itemsRef.current.map((it) => ({ ...it })),
-        smoke: smokeRef.current,
-        p1X: p1.x,
-        p2X: p2.x,
-        pose1: toPose(p1, 0),
-        pose2: toPose(p2, 1.3),
-        streak1: p1.streakTimer / 0.26,
-        streak2: p2.streakTimer / 0.26,
-      });
+      // Step smoke puffs imperatively
+      if (smokeRef.current.length > 0) {
+        const nextSmoke: SmokeParticle[] = [];
+        for (const s of smokeRef.current) {
+          const life = s.life - dt * 2.2;
+          if (life > 0) {
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.vy += 160 * dt;
+            s.life = life;
+            nextSmoke.push(s);
+          }
+        }
+        smokeRef.current = nextSmoke;
+      }
+
+      const activeSmoke = smokeRef.current;
+      for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+        const g = smokeGroupRefs.current[i];
+        if (!g) continue;
+        const s = activeSmoke[i];
+        if (!s) {
+          if (g.style.display !== 'none') g.style.display = 'none';
+          continue;
+        }
+        if (g.style.display === 'none') g.style.display = 'inline';
+        const scale = 0.65 + (1 - s.life) * 0.75;
+        g.setAttribute(
+          'transform',
+          `translate(${s.x.toFixed(1)}, ${s.y.toFixed(1)}) scale(${scale.toFixed(2)})`,
+        );
+        g.setAttribute('opacity', Math.max(0, Math.min(1, s.life * 1.15)).toFixed(2));
+        const fill = s.tint === 'blue' ? '#DBEAFE' : s.tint === 'red' ? '#FFE4E6' : '#FFFFFF';
+        const stroke = s.tint === 'blue' ? '#93C5FD' : s.tint === 'red' ? '#FDA4AF' : '#E2E8F0';
+        const c1 = smokeCircleMainRefs.current[i];
+        const c2 = smokeCircleLeftRefs.current[i];
+        const c3 = smokeCircleRightRefs.current[i];
+        if (c1) {
+          c1.setAttribute('r', s.radius.toFixed(1));
+          c1.setAttribute('fill', fill);
+          c1.setAttribute('stroke', stroke);
+        }
+        if (c2) {
+          c2.setAttribute('cx', (-s.radius * 0.55).toFixed(1));
+          c2.setAttribute('cy', (s.radius * 0.2).toFixed(1));
+          c2.setAttribute('r', (s.radius * 0.65).toFixed(1));
+          c2.setAttribute('fill', fill);
+        }
+        if (c3) {
+          c3.setAttribute('cx', (s.radius * 0.55).toFixed(1));
+          c3.setAttribute('cy', (s.radius * 0.2).toFixed(1));
+          c3.setAttribute('r', (s.radius * 0.6).toFixed(1));
+          c3.setAttribute('fill', fill);
+        }
+      }
 
       rafId = requestAnimationFrame(tick);
     };
@@ -711,12 +913,36 @@ export function CazafrutasGame({
     return () => cancelAnimationFrame(rafId);
   }, [spawnSmokeBurst, spawnWord, triggerJump]);
 
-  const remainingSecCeil = Math.max(0, Math.ceil(remainingMs / 1000));
-  const progressPct = Math.max(0, Math.min(100, (remainingMs / Math.max(1, durationSec * 1000)) * 100));
+  const progressPct = Math.max(
+    0,
+    Math.min(100, (remainingSecCeil / Math.max(1, durationSec)) * 100),
+  );
 
-  const cloud1X = ((180 + renderSnap.timeSec * 12) % 1360) - 80;
-  const cloud2X = ((660 + renderSnap.timeSec * 8) % 1360) - 80;
-  const cloud3X = ((1100 + renderSnap.timeSec * 15) % 1360) - 80;
+  const pose1Discrete = useMemo<CharacterAnimPose>(
+    () => ({
+      yOffset: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiltDeg: 0,
+      airborne: p1Flags.airborne,
+      laughing: p1Flags.laughing,
+      blink,
+    }),
+    [p1Flags.airborne, p1Flags.laughing, blink],
+  );
+
+  const pose2Discrete = useMemo<CharacterAnimPose>(
+    () => ({
+      yOffset: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiltDeg: 0,
+      airborne: p2Flags.airborne,
+      laughing: p2Flags.laughing,
+      blink,
+    }),
+    [p2Flags.airborne, p2Flags.laughing, blink],
+  );
 
   const winnerTitle =
     scoreP1 > scoreP2
@@ -744,9 +970,15 @@ export function CazafrutasGame({
       >
         <SkyBackdrop />
 
-        <CartoonCloud x={cloud1X} y={185} scale={1.05} />
-        <CartoonCloud x={cloud2X} y={165} scale={0.95} />
-        <CartoonCloud x={cloud3X} y={235} scale={1.1} />
+        <g ref={cloud1Ref} transform="translate(180, 185) scale(1.05)">
+          <CartoonCloud x={0} y={0} scale={1} />
+        </g>
+        <g ref={cloud2Ref} transform="translate(660, 165) scale(0.95)">
+          <CartoonCloud x={0} y={0} scale={1} />
+        </g>
+        <g ref={cloud3Ref} transform="translate(1100, 235) scale(1.1)">
+          <CartoonCloud x={0} y={0} scale={1} />
+        </g>
 
         <FairytaleCastle />
         <CartoonTree />
@@ -761,61 +993,105 @@ export function CazafrutasGame({
         ))}
 
         {/* Floating Golden Stars */}
-        <CartoonStar
-          x={205}
-          y={380 + Math.sin(renderSnap.timeSec * 2.5) * 10}
-          scale={0.9}
-          rotation={Math.sin(renderSnap.timeSec * 1.8) * 12}
-        />
-        <CartoonStar
-          x={565}
-          y={185 + Math.cos(renderSnap.timeSec * 2.2) * 10}
-          scale={1.0}
-          rotation={Math.cos(renderSnap.timeSec * 1.5) * 14}
-        />
-        <CartoonStar
-          x={1040}
-          y={210 + Math.sin(renderSnap.timeSec * 2.8 + 1) * 10}
-          scale={0.9}
-          rotation={Math.sin(renderSnap.timeSec * 2) * 12}
-        />
+        <g ref={star1Ref} transform="translate(205, 380) scale(0.9)">
+          <CartoonStar x={0} y={0} scale={1} rotation={0} />
+        </g>
+        <g ref={star2Ref} transform="translate(565, 185) scale(1.0)">
+          <CartoonStar x={0} y={0} scale={1} rotation={0} />
+        </g>
+        <g ref={star3Ref} transform="translate(1040, 210) scale(0.9)">
+          <CartoonStar x={0} y={0} scale={1} rotation={0} />
+        </g>
 
         {/* Falling Cartoon Fruits */}
-        {renderSnap.items.map((item) => (
-          <FallingFruitSvg key={item.id} item={item} />
+        {activeFruits.map((item) => (
+          <FallingFruitSvg
+            key={item.id}
+            item={item}
+            setRef={(el) => {
+              if (el) fruitElemMapRef.current.set(item.id, el);
+              else fruitElemMapRef.current.delete(item.id);
+            }}
+          />
         ))}
 
-        {/* Takeoff Streaks & Smoke */}
-        <TakeoffStreaks x={renderSnap.p1X} y={536} intensity={renderSnap.streak1} />
-        <TakeoffStreaks x={renderSnap.p2X} y={536} intensity={renderSnap.streak2} />
-        <SmokePuffLayer particles={renderSnap.smoke} />
+        {/* Takeoff Streaks */}
+        <g ref={streak1GroupRef} style={{ display: 'none' }}>
+          <TakeoffStreaks x={0} y={0} intensity={1} />
+        </g>
+        <g ref={streak2GroupRef} style={{ display: 'none' }}>
+          <TakeoffStreaks x={0} y={0} intensity={1} />
+        </g>
+
+        {/* Pre-allocated Smoke Pool */}
+        <g id="asset-smoke-puffs" pointerEvents="none">
+          {Array.from({ length: SMOKE_POOL_SIZE }, (_, idx) => (
+            <g
+              key={idx}
+              ref={(el) => {
+                smokeGroupRefs.current[idx] = el;
+              }}
+              style={{ display: 'none' }}
+            >
+              <circle
+                ref={(el) => {
+                  smokeCircleMainRefs.current[idx] = el;
+                }}
+                cx="0"
+                cy="0"
+                r="14"
+                fill="#FFFFFF"
+                stroke="#E2E8F0"
+                strokeWidth="2.5"
+              />
+              <circle
+                ref={(el) => {
+                  smokeCircleLeftRefs.current[idx] = el;
+                }}
+                cx="-8"
+                cy="3"
+                r="9"
+                fill="#FFFFFF"
+              />
+              <circle
+                ref={(el) => {
+                  smokeCircleRightRefs.current[idx] = el;
+                }}
+                cx="8"
+                cy="3"
+                r="8"
+                fill="#FFFFFF"
+              />
+            </g>
+          ))}
+        </g>
 
         {/* Player 1: Blue Spiky + Woven Basket */}
-        <BlueSpikyCharacter
-          x={renderSnap.p1X}
-          baseY={GROUND_Y}
-          pose={renderSnap.pose1}
-        />
-        <g transform={`translate(${renderSnap.p1X}, ${GROUND_Y - renderSnap.pose1.yOffset - 18}) rotate(${renderSnap.pose1.tiltDeg})`}>
-          <WovenBasketSvg highlight={renderSnap.pose1.laughing} />
+        <g ref={p1GroupRef} transform={`translate(${LANE_X[1]}, ${GROUND_Y})`}>
+          <BlueSpikyCharacter x={0} baseY={0} pose={pose1Discrete} />
+        </g>
+        <g ref={p1BasketRef} transform={`translate(${LANE_X[1]}, ${GROUND_Y - 18})`}>
+          <WovenBasketSvg highlight={p1Flags.laughing} />
         </g>
 
         {/* Player 2 / CPU: Red Cloud + Woven Basket */}
-        <RedCloudCharacter
-          x={renderSnap.p2X}
-          baseY={GROUND_Y}
-          pose={renderSnap.pose2}
-        />
-        <g transform={`translate(${renderSnap.p2X}, ${GROUND_Y - renderSnap.pose2.yOffset - 18}) rotate(${renderSnap.pose2.tiltDeg})`}>
-          <WovenBasketSvg highlight={renderSnap.pose2.laughing} />
+        <g ref={p2GroupRef} transform={`translate(${LANE_X[2]}, ${GROUND_Y})`}>
+          <RedCloudCharacter x={0} baseY={0} pose={pose2Discrete} />
+        </g>
+        <g ref={p2BasketRef} transform={`translate(${LANE_X[2]}, ${GROUND_Y - 18})`}>
+          <WovenBasketSvg highlight={p2Flags.laughing} />
         </g>
 
         {/* Subtle Player Labels on Grass */}
         <g fontFamily="Outfit, system-ui, sans-serif" fontWeight="900" fontSize="16" textAnchor="middle">
-          <rect x={renderSnap.p1X - 28} y="562" width="56" height="22" rx="11" fill="#0055FF" stroke="#FFFFFF" strokeWidth="2.5" />
-          <text x={renderSnap.p1X} y="578" fill="#FFFFFF">TÚ</text>
-          <rect x={renderSnap.p2X - 28} y="562" width="56" height="22" rx="11" fill="#F03A17" stroke="#FFFFFF" strokeWidth="2.5" />
-          <text x={renderSnap.p2X} y="578" fill="#FFFFFF">{playerCount === 1 ? 'CPU' : 'J2'}</text>
+          <g ref={p1LabelRef} transform={`translate(${LANE_X[1]}, 0)`}>
+            <rect x="-28" y="562" width="56" height="22" rx="11" fill="#0055FF" stroke="#FFFFFF" strokeWidth="2.5" />
+            <text x="0" y="578" fill="#FFFFFF">TÚ</text>
+          </g>
+          <g ref={p2LabelRef} transform={`translate(${LANE_X[2]}, 0)`}>
+            <rect x="-28" y="562" width="56" height="22" rx="11" fill="#F03A17" stroke="#FFFFFF" strokeWidth="2.5" />
+            <text x="0" y="578" fill="#FFFFFF">{playerCount === 1 ? 'CPU' : 'J2'}</text>
+          </g>
         </g>
 
         <CornerFoliage />
@@ -868,7 +1144,7 @@ export function CazafrutasGame({
 
       {/* Ready Modal */}
       {phase === 'READY' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/25 backdrop-blur-[2px]">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/35">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-5 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="flex items-center justify-center gap-2 flex-wrap">
               <span className="text-xs font-extrabold text-[#0055FF]">
@@ -933,7 +1209,8 @@ export function CazafrutasGame({
                   onClick={() => {
                     durationSecRef.current = sec;
                     setDurationSec(sec);
-                    setRemainingMs(sec * 1000);
+                    lastHudSnapshotRef.current.remCeil = sec;
+                    setRemainingSecCeil(sec);
                   }}
                   className={`h-10 rounded-xl border-2 border-[#0044CC] font-mono tabular-nums text-sm font-extrabold transition-colors cursor-pointer ${
                     durationSec === sec
@@ -960,7 +1237,7 @@ export function CazafrutasGame({
 
       {/* Finished Modal */}
       {phase === 'FINISHED' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-6 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">
               <Trophy className="w-8 h-8" />

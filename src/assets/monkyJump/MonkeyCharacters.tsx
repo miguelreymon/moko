@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 export type MonkeyVariantId =
   | 'rey'
@@ -274,7 +274,7 @@ function MonkeyFaceBase({
   );
 }
 
-export function MonkeyCharacter({
+export const MonkeyCharacter = memo(function MonkeyCharacter({
   variant,
   x,
   baseY,
@@ -455,9 +455,9 @@ export function MonkeyCharacter({
       />
     </g>
   );
-}
+});
 
-export function MonkeyHeadIcon({
+export const MonkeyHeadIcon = memo(function MonkeyHeadIcon({
   variant,
   className = 'w-14 h-14',
 }: {
@@ -475,4 +475,4 @@ export function MonkeyHeadIcon({
       />
     </svg>
   );
-}
+});

@@ -7,6 +7,8 @@ import { buildLavaArenaWorld, LAVA_LANE_X, type LavaArenaWorld } from '../three/
 import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../three/speedRun/characters3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { liveTelemetryBus } from '../utils/telemetryBus';
+import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
 
 interface FloorIsLava3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -52,26 +54,6 @@ interface SmokeParticle {
 
 const ROUND_DURATION_SEC = 45;
 const ISLAND_TOP_Y = 1.16;
-
-function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const probe = document.createElement('canvas');
-    const gl = (probe.getContext('webgl2') ||
-      probe.getContext('webgl')) as WebGLRenderingContext | null;
-    if (!gl) return false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      const rendererName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererName);
-    }
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return false;
-  } catch {
-    return false;
-  }
-}
 
 function createInitialPlayer(id: 1 | 2, playerCount: 1 | 2): LavaPlayerRuntime {
   const laneIdx: 0 | 1 | 2 = id === 1 ? (playerCount === 1 ? 1 : 0) : 2;
@@ -120,12 +102,18 @@ export function FloorIsLava3DGame({
 
   const phaseRef = useRef<GamePhase>('READY');
   const playerCountRef = useRef<1 | 2>(playerCount);
-  const telemetryP1Ref = useRef<TelemetryPacket | null>(telemetryP1);
-  const telemetryP2Ref = useRef<TelemetryPacket | null>(telemetryP2);
+  const telemetryP1Ref = useRef<TelemetryPacket | null>(
+    telemetryP1 ?? liveTelemetryBus.getLatest(1),
+  );
+  const telemetryP2Ref = useRef<TelemetryPacket | null>(
+    telemetryP2 ?? liveTelemetryBus.getLatest(2),
+  );
+  const onGameStateRef = useRef(onGameStateChange);
 
   playerCountRef.current = playerCount;
-  telemetryP1Ref.current = telemetryP1;
-  telemetryP2Ref.current = telemetryP2;
+  if (telemetryP1) telemetryP1Ref.current = telemetryP1;
+  if (telemetryP2) telemetryP2Ref.current = telemetryP2;
+  onGameStateRef.current = onGameStateChange;
 
   const playersRef = useRef<[LavaPlayerRuntime, LavaPlayerRuntime]>([
     createInitialPlayer(1, playerCount),
@@ -136,11 +124,46 @@ export function FloorIsLava3DGame({
   const nextHazardTimerRef = useRef<number>(2.4);
   const hazardToggleRef = useRef<number>(0);
   const scoreTickAccumRef = useRef<number>(0);
+  const alertTimerRef = useRef<number | null>(null);
   const manualActionQueueRef = useRef<
     Array<{ player: 1 | 2; action: 'LEFT' | 'RIGHT' | 'JUMP' }>
   >([]);
+  const lastJumpSeqP1BusRef = useRef<number | null>(null);
+  const lastJumpSeqP2BusRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return liveTelemetryBus.subscribeTelemetry((pkt) => {
+      if (pkt.playerSlot === 2) {
+        telemetryP2Ref.current = pkt;
+        if (typeof pkt.jumpSeq === 'number') {
+          if (lastJumpSeqP2BusRef.current !== null && pkt.jumpSeq > lastJumpSeqP2BusRef.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
+          }
+          lastJumpSeqP2BusRef.current = pkt.jumpSeq;
+        }
+      } else {
+        telemetryP1Ref.current = pkt;
+        if (typeof pkt.jumpSeq === 'number') {
+          if (lastJumpSeqP1BusRef.current !== null && pkt.jumpSeq > lastJumpSeqP1BusRef.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 1, action: 'JUMP' });
+          }
+          lastJumpSeqP1BusRef.current = pkt.jumpSeq;
+        }
+        if (pkt.p2 && typeof pkt.p2.jumpSeq === 'number' && playerCountRef.current === 2) {
+          if (lastJumpSeqP2BusRef.current !== null && pkt.p2.jumpSeq > lastJumpSeqP2BusRef.current && phaseRef.current === 'PLAYING') {
+            manualActionQueueRef.current.push({ player: 2, action: 'JUMP' });
+          }
+          lastJumpSeqP2BusRef.current = pkt.p2.jumpSeq;
+        }
+      }
+    });
+  }, []);
 
   const resetArenaState = useCallback((targetPhase: GamePhase) => {
+    if (alertTimerRef.current !== null) {
+      window.clearTimeout(alertTimerRef.current);
+      alertTimerRef.current = null;
+    }
     const count = playerCountRef.current;
     playersRef.current = [
       createInitialPlayer(1, count),
@@ -198,7 +221,7 @@ export function FloorIsLava3DGame({
 
   // Report live scoreboard snapshot back to Mobile visor via TV WebSocket
   useEffect(() => {
-    onGameStateChange?.({
+    onGameStateRef.current?.({
       game: 'floor-is-lava-3d',
       status: phase,
       jumps: scoreP1,
@@ -207,7 +230,7 @@ export function FloorIsLava3DGame({
       durationSec: ROUND_DURATION_SEC,
       playerCount,
     });
-  }, [phase, scoreP1, scoreP2, remainingSec, playerCount, onGameStateChange]);
+  }, [phase, scoreP1, scoreP2, remainingSec, playerCount]);
 
   // Keyboard support for testing or couch play without camera
   useEffect(() => {
@@ -244,14 +267,16 @@ export function FloorIsLava3DGame({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const cfg = getThreeRenderConfig();
+    const isSoftwareGl = cfg.isSoftwareGl;
+    let skipVertexWaves = cfg.tier === 'tv-low';
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: cfg.antialias,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -260,17 +285,25 @@ export function FloorIsLava3DGame({
     }
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    if (cfg.useACES) {
+      renderer.toneMappingExposure = 1.08;
+    }
+    renderer.setPixelRatio(cfg.pixelRatio);
+    renderer.shadowMap.enabled = cfg.shadows;
+    if (cfg.shadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     renderer.setSize(width, height, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    const resScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.72, () => {
+      skipVertexWaves = true;
+    });
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -288,13 +321,15 @@ export function FloorIsLava3DGame({
 
     let pmremGenerator: THREE.PMREMGenerator | null = null;
     let envTarget: THREE.WebGLRenderTarget | null = null;
-    try {
-      pmremGenerator = new THREE.PMREMGenerator(renderer);
-      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-      scene.environment = envTarget.texture;
-      scene.environmentIntensity = 0.65;
-    } catch {
-      // Fallback safely on older WebGL implementations
+    if (cfg.useEnvMap) {
+      try {
+        pmremGenerator = new THREE.PMREMGenerator(renderer);
+        envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+        scene.environment = envTarget.texture;
+        scene.environmentIntensity = 0.65;
+      } catch {
+        // Fallback safely on older WebGL implementations
+      }
     }
 
     let currentAspect = width / height;
@@ -303,13 +338,17 @@ export function FloorIsLava3DGame({
     camera.lookAt(0, 1.5, -2.5);
 
     // Warm volcano key light + cool-sky/warm-magma hemisphere fill
-    const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0xea580c, 1.15);
+    const hemiLight = new THREE.HemisphereLight(
+      0xfffbeb,
+      0xea580c,
+      cfg.useEnvMap ? 1.15 : 1.45,
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.8);
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, cfg.useEnvMap ? 1.8 : 2.05);
     sunLight.position.set(8, 18, 12);
-    sunLight.castShadow = !isSoftwareGl;
-    if (!isSoftwareGl) {
+    sunLight.castShadow = cfg.shadows;
+    if (cfg.shadows) {
       sunLight.shadow.mapSize.set(1024, 1024);
       sunLight.shadow.camera.near = 2;
       sunLight.shadow.camera.far = 48;
@@ -322,7 +361,7 @@ export function FloorIsLava3DGame({
     scene.add(sunLight);
 
     // Arena & Same Speed Run 3D Characters
-    const world = buildLavaArenaWorld();
+    const world = buildLavaArenaWorld({ isLowPerf: cfg.tier === 'tv-low' });
     worldRef.current = world;
     scene.add(world.group);
 
@@ -696,19 +735,25 @@ export function FloorIsLava3DGame({
 
     const tick = (now: number) => {
       if (disposed) return;
-      const dt = Math.min((now - prevPerf) / 1000, 0.05);
+      const frameMs = now - prevPerf;
+      const dt = Math.min(frameMs / 1000, 0.05);
       prevPerf = now;
+      resScaler.recordFrame(frameMs);
       const elapsedSec = now / 1000;
 
-      // 1. Animate Lava Sea & Bubbles
-      const posAttr = world.lavaMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      for (let i = 0; i < arr.length; i += 3) {
-        const bx = world.lavaBasePos[i];
-        const bz = world.lavaBasePos[i + 2];
-        arr[i + 1] = Math.sin(bx * 0.35 + elapsedSec * 2.1) * 0.14 + Math.cos(bz * 0.35 + elapsedSec * 1.7) * 0.12;
+      // 1. Animate Lava Sea & Bubbles (avoid per-frame CPU vertex buffer uploads on TV/low-perf)
+      if (skipVertexWaves) {
+        world.lavaMesh.position.y = -0.35 + Math.sin(elapsedSec * 1.9) * 0.08;
+      } else {
+        const posAttr = world.lavaMesh.geometry.attributes.position as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        for (let i = 0; i < arr.length; i += 3) {
+          const bx = world.lavaBasePos[i];
+          const bz = world.lavaBasePos[i + 2];
+          arr[i + 1] = Math.sin(bx * 0.35 + elapsedSec * 2.1) * 0.14 + Math.cos(bz * 0.35 + elapsedSec * 1.7) * 0.12;
+        }
+        posAttr.needsUpdate = true;
       }
-      posAttr.needsUpdate = true;
       if (world.lavaMat.map) {
         world.lavaMat.map.offset.y = elapsedSec * 0.035;
         world.lavaMat.map.offset.x = Math.sin(elapsedSec * 0.4) * 0.03;
@@ -778,7 +823,11 @@ export function FloorIsLava3DGame({
 
               soundFx.playPausePrompt();
               setAlertBanner('⚠️ ¡Una isla se hunde en la lava — MUÉVETE!');
-              window.setTimeout(() => setAlertBanner(null), 2000);
+              if (alertTimerRef.current !== null) window.clearTimeout(alertTimerRef.current);
+              alertTimerRef.current = window.setTimeout(() => {
+                setAlertBanner(null);
+                alertTimerRef.current = null;
+              }, 2000);
             }
           } else if (!world.wave.active) {
             // Launch Sweeping Lava Wave!
@@ -911,15 +960,16 @@ export function FloorIsLava3DGame({
       camera.position.lerp(_camDesired, 1 - Math.exp(-3 * dt));
       camera.lookAt(_camLook);
 
-      if (now - lastHudPushPerf > 90) {
+      if (now - lastHudPushPerf > 100) {
         lastHudPushPerf = now;
-        setScoreP1(p1.score);
-        setScoreP2(p2.score);
-        setHeartsP1(p1.hearts);
-        setHeartsP2(p2.hearts);
+        setScoreP1((prev) => (prev === p1.score ? prev : p1.score));
+        setScoreP2((prev) => (prev === p2.score ? prev : p2.score));
+        setHeartsP1((prev) => (prev === p1.hearts ? prev : p1.hearts));
+        setHeartsP2((prev) => (prev === p2.hearts ? prev : p2.hearts));
         if (phaseRef.current === 'PLAYING') {
           const roundElapsed = (now - roundStartPerfRef.current) / 1000;
-          setRemainingSec(Math.max(0, Math.ceil(ROUND_DURATION_SEC - roundElapsed)));
+          const rem = Math.max(0, Math.ceil(ROUND_DURATION_SEC - roundElapsed));
+          setRemainingSec((prev) => (prev === rem ? prev : rem));
         }
       }
 
@@ -939,6 +989,10 @@ export function FloorIsLava3DGame({
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(rafId);
+      if (alertTimerRef.current !== null) {
+        window.clearTimeout(alertTimerRef.current);
+        alertTimerRef.current = null;
+      }
       if (resizeObserver) resizeObserver.disconnect();
       window.removeEventListener('resize', onWindowResize);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);

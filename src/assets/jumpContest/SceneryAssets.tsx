@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 export interface SmokeParticle {
   id: number;
@@ -11,7 +11,7 @@ export interface SmokeParticle {
   tint: 'white' | 'blue' | 'red';
 }
 
-export function SkyBackdrop() {
+export const SkyBackdrop = memo(function SkyBackdrop() {
   return (
     <g id="asset-sky-backdrop">
       <defs>
@@ -36,9 +36,9 @@ export function SkyBackdrop() {
       />
     </g>
   );
-}
+});
 
-export function CartoonCloud({
+export const CartoonCloud = memo(function CartoonCloud({
   x,
   y,
   scale = 1,
@@ -58,9 +58,9 @@ export function CartoonCloud({
       <path d="M -68 18 C -78 -4 -52 -20 -34 -8 C -22 -36 22 -38 34 -8 C 56 -16 78 4 64 24 L -58 24 C -68 24 -72 20 -68 18 Z" />
     </g>
   );
-}
+});
 
-export function CartoonTree() {
+export const CartoonTree = memo(function CartoonTree() {
   return (
     <g id="asset-cartoon-tree" transform="translate(36, 175)">
       {/* Trunk & Branches */}
@@ -77,9 +77,9 @@ export function CartoonTree() {
       <circle cx="-8" cy="18" r="42" fill="#BEF264" opacity="0.65" />
     </g>
   );
-}
+});
 
-export function FairytaleCastle() {
+export const FairytaleCastle = memo(function FairytaleCastle() {
   return (
     <g id="asset-fairytale-castle" transform="translate(1030, 260)">
       {/* Left Turret */}
@@ -106,9 +106,9 @@ export function FairytaleCastle() {
       <path d="M 60 222 L 60 166 C 60 144 92 144 92 166 L 92 222 Z" fill="#0284C7" />
     </g>
   );
-}
+});
 
-export function MeadowGround({ playerCount }: { playerCount: 1 | 2 }) {
+export const MeadowGround = memo(function MeadowGround({ playerCount }: { playerCount: 1 | 2 }) {
   return (
     <g id="asset-meadow-ground">
       {/* Midground Lime Hills & Bushes */}
@@ -160,9 +160,9 @@ export function MeadowGround({ playerCount }: { playerCount: 1 | 2 }) {
       )}
     </g>
   );
-}
+});
 
-export function CornerFoliage() {
+export const CornerFoliage = memo(function CornerFoliage() {
   return (
     <g id="asset-corner-foliage" pointerEvents="none">
       {/* Bottom Left Leaves */}
@@ -179,9 +179,9 @@ export function CornerFoliage() {
       </g>
     </g>
   );
-}
+});
 
-export function CartoonStar({
+export const CartoonStar = memo(function CartoonStar({
   x,
   y,
   scale = 1,
@@ -203,7 +203,7 @@ export function CartoonStar({
       />
     </g>
   );
-}
+});
 
 export function TakeoffStreaks({
   x,

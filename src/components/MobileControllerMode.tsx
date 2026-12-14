@@ -49,6 +49,8 @@ export function MobileControllerMode({
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const wasCalibratedRef = useRef(false);
   const lastTvPlayerCountRef = useRef<1 | 2 | undefined>(undefined);
+  const lastUiPushMsRef = useRef(0);
+  const lastUiActionRef = useRef<string>('IDLE');
 
   // Connect WebSocket (or P2P WebRTC fallback) once a 4-digit room is confirmed
   useEffect(() => {
@@ -118,15 +120,28 @@ export function MobileControllerMode({
       },
       onTelemetry: (packet) => {
         if (cancelled) return;
+        wsClientRef.current?.sendTelemetry(packet);
+
         const isCalibrated = Boolean(packet.calibrated || packet.p2?.calibrated);
+        const calChanged = isCalibrated !== wasCalibratedRef.current;
         if (isCalibrated && !wasCalibratedRef.current) {
           wasCalibratedRef.current = true;
           soundFx.playResumeSuccess();
         } else if (!isCalibrated) {
           wasCalibratedRef.current = false;
         }
-        setTelemetry(packet);
-        wsClientRef.current?.sendTelemetry(packet);
+
+        const now = performance.now();
+        const actionKey = `${packet.primaryAction}:${packet.p2?.primaryAction ?? ''}`;
+        if (
+          calChanged ||
+          (!isCalibrated && now - lastUiPushMsRef.current >= 160) ||
+          (isCalibrated && actionKey !== lastUiActionRef.current)
+        ) {
+          lastUiPushMsRef.current = now;
+          lastUiActionRef.current = actionKey;
+          setTelemetry(packet);
+        }
       },
     }).then((ctrl) => {
       if (cancelled) {
