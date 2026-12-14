@@ -43,6 +43,12 @@ const EXTRA_GAMES: {
   colorClass: string;
 }[] = [
   {
+    id: 'pose-dojo-3d',
+    title: '🥋 ¡Imita las Poses! (Dojo 3D)',
+    subtitle: 'Copia los movimientos del holograma luminoso en el dojo soleado.',
+    colorClass: 'bg-[#0055FF] text-white',
+  },
+  {
     id: 'fruit-catcher-3d',
     title: 'Cazafrutas 3D',
     subtitle: 'Atrapa frutas 3D en el prado al estilo Speed Run con cesta.',
@@ -96,6 +102,7 @@ export function TorneosHubGame({
 
   const handleRandomPlay = () => {
     const pool: GameId[] = [
+      'pose-dojo-3d',
       'speed-run-3d',
       'fruit-catcher',
       'fruit-catcher-3d',

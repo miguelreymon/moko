@@ -20,7 +20,7 @@ import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
+import { getThreeRenderConfig } from '../utils/tvPerformance';
 
 interface Cazafrutas3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -329,7 +329,7 @@ export function Cazafrutas3DGame({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: cfg.antialias,
-        powerPreference: isSoftwareGl ? 'low-power' : 'high-performance',
+        powerPreference: 'high-performance',
         alpha: false,
       });
     } catch {
@@ -354,8 +354,6 @@ export function Cazafrutas3DGame({
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
-
-    const resScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.72);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x38bdf8);
@@ -519,7 +517,6 @@ export function Cazafrutas3DGame({
       const frameMs = now - prevPerf;
       const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
-      resScaler.recordFrame(frameMs);
       const elapsedSec = now / 1000;
 
       const [p1, p2] = playersRef.current;

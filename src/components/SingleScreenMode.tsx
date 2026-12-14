@@ -43,6 +43,9 @@ import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const PoseDojo3DGame = lazy(() =>
+  import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
+);
 const FloorIsLava3DGame = lazy(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
@@ -173,6 +176,7 @@ export function SingleScreenMode({
       activeGame === 'monky-jump' ||
       activeGame === 'floor-is-lava-3d' ||
       activeGame === 'jump-contest' ||
+      activeGame === 'pose-dojo-3d' ||
       activeGame === 'speed-run-3d') &&
     playerCount === 2
       ? 2
@@ -360,6 +364,17 @@ export function SingleScreenMode({
               }`}
             >
               Speed Run
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('pose-dojo-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'pose-dojo-3d'
+                  ? 'bg-blue-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Dojo Poses 3D
             </button>
             <button
               type="button"
@@ -558,8 +573,10 @@ export function SingleScreenMode({
                     : activeGame === 'jump-contest'
                       ? 'speed-run-3d'
                       : activeGame === 'speed-run-3d'
-                        ? 'cartoon-jump'
-                        : 'monky-jump',
+                        ? 'pose-dojo-3d'
+                        : activeGame === 'pose-dojo-3d'
+                          ? 'cartoon-jump'
+                          : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -688,6 +705,13 @@ export function SingleScreenMode({
                 />
               ) : activeGame === 'speed-run-3d' ? (
                 <SpeedRun3DGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'pose-dojo-3d' ? (
+                <PoseDojo3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}

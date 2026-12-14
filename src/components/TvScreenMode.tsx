@@ -51,6 +51,9 @@ const MokoTvMenu = lazy(() =>
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const PoseDojo3DGame = lazy(() =>
+  import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
+);
 const FloorIsLava3DGame = lazy(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
@@ -575,6 +578,15 @@ export function TvScreenMode({
           >
             {activeGame === 'speed-run-3d' ? (
               <SpeedRun3DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                fullscreenLayout
+              />
+            ) : activeGame === 'pose-dojo-3d' ? (
+              <PoseDojo3DGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}

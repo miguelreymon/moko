@@ -79,11 +79,13 @@ function readInitialRoute(): {
                       ? 'tournaments'
                       : g === 'speed-run-3d'
                         ? 'speed-run-3d'
-                        : g === 'jump-contest'
-                          ? 'jump-contest'
-                          : g === 'monky-jump'
-                            ? 'monky-jump'
-                            : 'speed-run-3d';
+                        : g === 'pose-dojo-3d'
+                          ? 'pose-dojo-3d'
+                          : g === 'jump-contest'
+                            ? 'jump-contest'
+                            : g === 'monky-jump'
+                              ? 'monky-jump'
+                              : 'speed-run-3d';
   if (m === 'tv' || m === 'mobile' || m === 'single') {
     return { mode: m, room, game, tvView, players, muted };
   }
@@ -306,6 +308,17 @@ export default function App() {
               }`}
             >
               8. Brain Break con YouTube
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedGame('pose-dojo-3d')}
+              className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                selectedGame === 'pose-dojo-3d'
+                  ? 'bg-[#0055FF] text-white border-amber-300 shadow-[0_0_20px_rgba(0,85,255,0.5)]'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+            >
+              9. ¡Imita las Poses! (Dojo 3D)
             </button>
           </div>
         </section>

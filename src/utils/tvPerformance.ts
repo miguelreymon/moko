@@ -86,38 +86,12 @@ export function getThreeRenderConfig(): {
   const isTv = isSmartTvBrowser();
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
-  if (tier === 'tv-low') {
-    return {
-      tier,
-      isSoftwareGl,
-      isTv,
-      antialias: false,
-      pixelRatio: 1,
-      shadows: false,
-      useEnvMap: false,
-      useACES: false,
-    };
-  }
-
-  if (tier === 'balanced') {
-    return {
-      tier,
-      isSoftwareGl,
-      isTv,
-      antialias: false,
-      pixelRatio: Math.min(rawDpr, 1.25),
-      shadows: false,
-      useEnvMap: false,
-      useACES: false,
-    };
-  }
-
   return {
     tier,
     isSoftwareGl,
     isTv,
     antialias: true,
-    pixelRatio: Math.min(rawDpr, 1.5),
+    pixelRatio: Math.min(rawDpr, 2),
     shadows: true,
     useEnvMap: true,
     useACES: true,
@@ -125,53 +99,17 @@ export function getThreeRenderConfig(): {
 }
 
 /**
- * Monitors frame durations in 3D scenes and automatically lowers pixel ratio
- * if the GPU (e.g., an underpowered 4K Smart TV) cannot sustain smooth FPS.
+ * Kept as a no-op so 3D scenes preserve their full native resolution and quality.
  */
 export class AdaptiveResolutionScaler {
-  private accumMs = 0;
-  private frames = 0;
-  private currentScale = 1;
-  private readonly minScale: number;
-  private readonly basePixelRatio: number;
-  private readonly renderer: THREE.WebGLRenderer;
-  private onDowngrade?: () => void;
-  private downgraded = false;
-
   constructor(
-    renderer: THREE.WebGLRenderer,
-    basePixelRatio: number,
-    minScale = 0.72,
-    onDowngrade?: () => void,
-  ) {
-    this.renderer = renderer;
-    this.basePixelRatio = basePixelRatio;
-    this.minScale = minScale;
-    this.onDowngrade = onDowngrade;
-  }
+    _renderer: THREE.WebGLRenderer,
+    _basePixelRatio: number,
+    _minScale = 1,
+    _onDowngrade?: () => void,
+  ) {}
 
-  public recordFrame(dtMs: number): void {
-    // Ignore giant pause spikes
-    if (dtMs > 250) return;
-    this.accumMs += dtMs;
-    this.frames += 1;
-
-    if (this.frames >= 28) {
-      const avgMs = this.accumMs / this.frames;
-      this.accumMs = 0;
-      this.frames = 0;
-
-      // > 26ms avg (< 38 FPS): scale down resolution for silky motion
-      if (avgMs > 26 && this.currentScale > this.minScale) {
-        this.currentScale = Math.max(this.minScale, this.currentScale - 0.14);
-        this.renderer.setPixelRatio(
-          Math.max(0.65, this.basePixelRatio * this.currentScale),
-        );
-        if (!this.downgraded) {
-          this.downgraded = true;
-          this.onDowngrade?.();
-        }
-      }
-    }
+  public recordFrame(_dtMs: number): void {
+    // Resolution lock: preserve full crisp 3D quality.
   }
 }

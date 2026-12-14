@@ -77,6 +77,7 @@ export type ClientRole = 'tv' | 'mobile';
 
 export type GameId =
   | 'speed-run-3d'
+  | 'pose-dojo-3d'
   | 'fruit-catcher'
   | 'fruit-catcher-3d'
   | 'super-goalkeeper'

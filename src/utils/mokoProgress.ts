@@ -29,6 +29,7 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
+  'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo)', unit: 'pts' },
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
   'super-goalkeeper': { title: 'Súper Portero', unit: 'paradas' },
@@ -102,6 +103,14 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     badgeColor: '#EAB308',
     targetText: '1 torneo completado',
     isUnlocked: (s) => s.totalTournamentsWon >= 1,
+  },
+  {
+    id: 'dojo-master',
+    title: 'Maestro del Dojo',
+    description: 'Consigue 16 puntos o más imitando poses en el Dojo Moko.',
+    badgeColor: '#2563EB',
+    targetText: '16 pts en ¡Imita las Poses!',
+    isUnlocked: (s) => (s.records['pose-dojo-3d']?.bestScore ?? 0) >= 16,
   },
   {
     id: 'duo-party',

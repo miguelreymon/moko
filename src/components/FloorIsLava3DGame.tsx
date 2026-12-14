@@ -9,7 +9,7 @@ import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
+import { getThreeRenderConfig } from '../utils/tvPerformance';
 
 interface FloorIsLava3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -270,7 +270,6 @@ export function FloorIsLava3DGame({
 
     const cfg = getThreeRenderConfig();
     const isSoftwareGl = cfg.isSoftwareGl;
-    let skipVertexWaves = cfg.tier === 'tv-low';
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
 
@@ -301,10 +300,6 @@ export function FloorIsLava3DGame({
     renderer.domElement.style.display = 'block';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
-
-    const resScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.72, () => {
-      skipVertexWaves = true;
-    });
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -362,7 +357,7 @@ export function FloorIsLava3DGame({
     scene.add(sunLight);
 
     // Arena & Same Speed Run 3D Characters
-    const world = buildLavaArenaWorld({ isLowPerf: cfg.tier === 'tv-low' });
+    const world = buildLavaArenaWorld({ isLowPerf: false });
     worldRef.current = world;
     scene.add(world.group);
 
@@ -708,22 +703,17 @@ export function FloorIsLava3DGame({
       const frameMs = now - prevPerf;
       const dt = Math.min(frameMs / 1000, 0.05);
       prevPerf = now;
-      resScaler.recordFrame(frameMs);
       const elapsedSec = now / 1000;
 
-      // 1. Animate Lava Sea & Bubbles (avoid per-frame CPU vertex buffer uploads on TV/low-perf)
-      if (skipVertexWaves) {
-        world.lavaMesh.position.y = -0.35 + Math.sin(elapsedSec * 1.9) * 0.08;
-      } else {
-        const posAttr = world.lavaMesh.geometry.attributes.position as THREE.BufferAttribute;
-        const arr = posAttr.array as Float32Array;
-        for (let i = 0; i < arr.length; i += 3) {
-          const bx = world.lavaBasePos[i];
-          const bz = world.lavaBasePos[i + 2];
-          arr[i + 1] = Math.sin(bx * 0.35 + elapsedSec * 2.1) * 0.14 + Math.cos(bz * 0.35 + elapsedSec * 1.7) * 0.12;
-        }
-        posAttr.needsUpdate = true;
+      // 1. Animate Lava Sea & Bubbles
+      const posAttr = world.lavaMesh.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const bx = world.lavaBasePos[i];
+        const bz = world.lavaBasePos[i + 2];
+        arr[i + 1] = Math.sin(bx * 0.35 + elapsedSec * 2.1) * 0.14 + Math.cos(bz * 0.35 + elapsedSec * 1.7) * 0.12;
       }
+      posAttr.needsUpdate = true;
       if (world.lavaMat.map) {
         world.lavaMat.map.offset.y = elapsedSec * 0.035;
         world.lavaMat.map.offset.x = Math.sin(elapsedSec * 0.4) * 0.03;

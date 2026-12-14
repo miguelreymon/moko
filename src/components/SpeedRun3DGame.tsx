@@ -9,7 +9,7 @@ import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { AdaptiveResolutionScaler, getThreeRenderConfig } from '../utils/tvPerformance';
+import { getThreeRenderConfig } from '../utils/tvPerformance';
 
 interface SpeedRun3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -323,8 +323,6 @@ export function SpeedRun3DGame({
     if (cfg.shadows) {
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
-
-    const resScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.72);
 
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
@@ -771,7 +769,6 @@ export function SpeedRun3DGame({
       const frameMs = now - prevPerf;
       const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
       prevPerf = now;
-      resScaler.recordFrame(frameMs);
       const elapsedSec = now / 1000;
 
       const [r1, r2] = racersRef.current;
