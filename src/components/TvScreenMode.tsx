@@ -65,6 +65,14 @@ const MokoTvMenu = lazy(() =>
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const JurassicEscapeGame = lazy(() =>
+  import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
+);
+const JurassicJungleEscapeGame = lazy(() =>
+  import('./JurassicJungleEscapeGame').then((m) => ({
+    default: m.JurassicJungleEscapeGame,
+  })),
+);
 const PoseDojo3DGame = lazy(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
@@ -109,6 +117,9 @@ const SuperPorteroGame = lazy(() =>
 );
 const TopoLocoGame = lazy(() =>
   import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
+);
+const LimpiaPantallaGame = lazy(() =>
+  import('./LimpiaPantallaGame').then((m) => ({ default: m.LimpiaPantallaGame })),
 );
 const TorneosHubGame = lazy(() =>
   import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
@@ -791,6 +802,27 @@ export function TvScreenMode({
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />
+            ) : activeGame === 'huida-jurasica' ? (
+              <JurassicEscapeGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'huida-jurasica-jungla' ? (
+              <JurassicJungleEscapeGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                onSwitchToClassic={() => handleLaunchGame('huida-jurasica')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
             ) : activeGame === 'pose-dojo-3d' ? (
               <PoseDojo3DGame
                 telemetryP1={null}
@@ -876,6 +908,18 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 variant="3d"
+                onSwitchVariant={() => handleLaunchGame('super-goalkeeper-strikers')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'super-goalkeeper-strikers' ? (
+              <SuperPorteroGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                variant="strikers"
                 onSwitchVariant={() => handleLaunchGame('super-goalkeeper-2d')}
                 externalPaused={effectivePaused}
                 fullscreenLayout
@@ -894,6 +938,16 @@ export function TvScreenMode({
               />
             ) : activeGame === 'topo-loco' ? (
               <TopoLocoGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'limpia-pantalla' ? (
+              <LimpiaPantallaGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}

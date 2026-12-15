@@ -38,7 +38,8 @@ type ActiveModal =
   | 'achievements'
   | 'fruit-picker'
   | 'dance-picker'
-  | 'goalkeeper-picker';
+  | 'goalkeeper-picker'
+  | 'speedrun-picker';
 
 interface StageItem {
   key: string;
@@ -538,6 +539,10 @@ export function MokoTvMenu({
       }
 
       if (item.gameId) {
+        if (item.gameId === 'speed-run-3d') {
+          setModal('speedrun-picker');
+          return;
+        }
         if (item.gameId === 'fruit-catcher') {
           setModal('fruit-picker');
           return;
@@ -829,7 +834,13 @@ export function MokoTvMenu({
           const isSelected = item.kind !== 'cloud' && focusedIdx === idx;
           const isPressed = isSelected && pressedIdx === idx;
           const best =
-            item.gameId === 'fruit-catcher'
+            item.gameId === 'speed-run-3d'
+              ? Math.max(
+                  progress.records['speed-run-3d']?.bestScore ?? 0,
+                  progress.records['huida-jurasica']?.bestScore ?? 0,
+                  progress.records['huida-jurasica-jungla']?.bestScore ?? 0,
+                )
+              : item.gameId === 'fruit-catcher'
               ? Math.max(
                   progress.records['fruit-catcher']?.bestScore ?? 0,
                   progress.records['fruit-catcher-3d']?.bestScore ?? 0,
@@ -845,6 +856,7 @@ export function MokoTvMenu({
                   ? Math.max(
                       progress.records['super-goalkeeper']?.bestScore ?? 0,
                       progress.records['super-goalkeeper-2d']?.bestScore ?? 0,
+                      progress.records['super-goalkeeper-strikers']?.bestScore ?? 0,
                     )
                   : item.gameId
                     ? (progress.records[item.gameId]?.bestScore ?? 0)
@@ -902,8 +914,8 @@ export function MokoTvMenu({
           );
         })}
 
-        {/* Bottom Connection Status Bar */}
-        <div className="absolute left-[1.6%] bottom-[1.6%] z-10 flex items-center">
+        {/* Bottom Connection Status Bar + Quick New Game Shortcut */}
+        <div className="absolute left-[1.6%] bottom-[1.6%] z-10 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setModal('settings')}
@@ -922,6 +934,21 @@ export function MokoTvMenu({
               }`}
             >
               {presence.mobileConnected ? 'Conectado' : 'No conectado'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playHit();
+              onLaunchGame('limpia-pantalla');
+            }}
+            title="Jugar a Limpia la Pantalla (Slime)"
+            className="inline-flex items-center gap-[0.45em] px-[0.95em] py-[0.42em] rounded-full bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 border-2 border-white shadow-[0_3px_0_#14532D] transition-transform hover:scale-[1.03] cursor-pointer"
+            style={{ fontSize: '1.15em', lineHeight: 1 }}
+          >
+            <span className="font-cartoon font-extrabold tracking-wide text-slate-950 whitespace-nowrap">
+              🟢 Limpia la Pantalla
             </span>
           </button>
         </div>
@@ -1434,17 +1461,17 @@ export function MokoTvMenu({
         </div>
       )}
 
-      {/* SÚPER PORTERO 3D / ESTADIO IMAGEN + PÚBLICO PICKER MODAL */}
+      {/* SÚPER PORTERO 3D / ESTADIO IMAGEN + PÚBLICO / CHUTADORES MOKO PICKER MODAL */}
       {modal === 'goalkeeper-picker' && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-3xl w-full shadow-[0_12px_0_#002B80] space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
                   🧤 Elige versión de Súper Portero
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
-                  Compara la nueva versión con tu estadio y público animado frente a la 3D original
+                  Elige entre los protagonistas chutando en el campo, el estadio imagen o la versión clásica 3D
                 </p>
               </div>
               <button
@@ -1457,7 +1484,29 @@ export function MokoTvMenu({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('super-goalkeeper-strikers');
+                }}
+                className="text-left rounded-3xl border-4 border-[#F59E0B] bg-gradient-to-b from-amber-100 to-orange-100 hover:brightness-105 p-5 shadow-[0_6px_0_#B45309] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EA580C] text-white text-[11px] font-extrabold">
+                  NUEVO · CHUTADORES MOKO
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Moko Chutadores 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Moko Azul y Moko Rojo corren y chutan balones desde el fondo del campo con animación.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#B45309]">
+                  Jugar contra Moko →
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1467,13 +1516,13 @@ export function MokoTvMenu({
                 className="text-left rounded-3xl border-4 border-[#22C55E] bg-gradient-to-b from-lime-100 to-sky-100 hover:brightness-105 p-5 shadow-[0_6px_0_#15803D] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#16A34A] text-white text-[11px] font-extrabold">
-                  2ª VERSIÓN · ESTADIO + PÚBLICO
+                  ESTADIO + PÚBLICO
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
                   Estadio Imagen + Público
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
-                  Tu nuevo fondo de estadio con público animado en las gradas, balones y guantes 3D.
+                  Tu fondo de estadio ilustrado con público animado en las gradas, balones y guantes 3D.
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#15803D]">
                   Probar esta versión →
@@ -1499,6 +1548,100 @@ export function MokoTvMenu({
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
                   Jugar en 3D →
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SPEED RUN NUBES / HUIDA JURÁSICA 3D / TEMPLO JUNGLA PICKER MODAL */}
+      {modal === 'speedrun-picker' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#92400e] rounded-[32px] p-6 sm:p-8 max-w-3xl w-full shadow-[0_12px_0_#451a03] space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  🏃 Elige tu aventura Speed Run
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
+                  Escapa del T-Rex en dos estilos visuales distintos o corre entre las nubes
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal('none')}
+                aria-label="Cerrar selector de Speed Run"
+                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('huida-jurasica-jungla');
+                }}
+                className="text-left rounded-3xl border-4 border-[#B45309] bg-gradient-to-b from-amber-100 to-orange-100 hover:brightness-105 p-5 shadow-[0_6px_0_#78350F] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#B45309] text-white text-[11px] font-extrabold">
+                  NUEVO · DISEÑO JUNGLA
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  🌴 Templo de la Jungla
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Carteles de madera, cascadas mayas, monedas $, T-Rex naranja y medidor de distancia.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#92400E]">
+                  ¡Jugar versión Jungla! →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('huida-jurasica');
+                }}
+                className="text-left rounded-3xl border-4 border-[#16A34A] bg-gradient-to-b from-lime-100 to-emerald-100 hover:brightness-105 p-5 shadow-[0_6px_0_#14532D] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#16A34A] text-white text-[11px] font-extrabold">
+                  PERSECUCIÓN MOKO
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  🦕 Huida Jurásica 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Corre por puentes y cráteres con huevos ámbar y el T-Rex verde persiguiéndote.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#15803D]">
+                  ¡Huir del T-Rex! →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('speed-run-3d');
+                }}
+                className="text-left rounded-3xl border-4 border-[#0044CC] bg-gradient-to-b from-sky-100 to-indigo-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
+                  CLÁSICO 3D
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  ☁️ Speed Run Nubes
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Salta obstáculos giratorios, recoge monedas doradas y llega a la meta celestial.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
+                  Correr en las nubes →
                 </div>
               </button>
             </div>

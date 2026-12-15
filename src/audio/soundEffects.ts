@@ -247,6 +247,29 @@ class SoundEffectsEngine {
     this.playTone(880, 0.16, 'triangle', 0.18, 0.12);
   }
 
+  public playBallKick(isGolden = false): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isGolden ? 210 : 165, start);
+    osc.frequency.exponentialRampToValueAtTime(52, start + 0.11);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.24, start + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.14);
+
+    if (isGolden) {
+      this.playTone(783.99, 0.09, 'triangle', 0.12, 0.02);
+      this.playTone(1046.5, 0.12, 'sine', 0.11, 0.07);
+    }
+  }
+
   public playDanceBeat(step: number): void {
     const scale = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 440.0, 493.88];
     const freq = scale[step % scale.length];
@@ -378,6 +401,123 @@ class SoundEffectsEngine {
     this.playTone(783.99, 0.09, 'triangle', 0.15, 0.16);
     this.playTone(1046.5, 0.18, 'triangle', 0.18, 0.24);
     this.playTone(1318.5, 0.28, 'sine', 0.16, 0.34);
+  }
+
+  public playSlimeWipe(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(420, start);
+    osc.frequency.exponentialRampToValueAtTime(920, start + 0.075);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.075, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.085);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.095);
+  }
+
+  public playMonsterBonk(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320, start);
+    osc.frequency.exponentialRampToValueAtTime(960, start + 0.11);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.18, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.14);
+  }
+
+  public playSlimeSplat(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(240, start);
+    osc.frequency.exponentialRampToValueAtTime(68, start + 0.2);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.24);
+  }
+
+  public playRevealSuccess(): void {
+    this.playTone(587.33, 0.09, 'triangle', 0.16, 0);
+    this.playTone(739.99, 0.09, 'triangle', 0.16, 0.07);
+    this.playTone(880, 0.09, 'triangle', 0.16, 0.14);
+    this.playTone(1174.66, 0.24, 'sine', 0.19, 0.22);
+  }
+
+  public playDinoRoar(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Deep prehistoric growl + formant drop
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(145, now);
+    osc1.frequency.exponentialRampToValueAtTime(62, now + 0.45);
+
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(98, now);
+    osc2.frequency.exponentialRampToValueAtTime(44, now + 0.48);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(680, now);
+    filter.frequency.exponentialRampToValueAtTime(220, now + 0.48);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.24, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.52);
+    osc2.stop(now + 0.52);
+  }
+
+  public playDinoStomp(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.14);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
   }
 }
 

@@ -11,6 +11,7 @@ import {
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
+import { MokoStrikersController } from './strikerCharacters';
 
 const _tmpDir = new THREE.Vector3();
 const _tmpTarget = new THREE.Vector3();
@@ -490,6 +491,7 @@ export class PorteroWorld3D {
   private cameraShake = 0;
   private crowdCheer = 0;
   private lastCrowdUpdateMs = -1;
+  private strikers: MokoStrikersController | null = null;
   private disposed = false;
   private onContextLost: ((ev: Event) => void) | null = null;
 
@@ -498,6 +500,7 @@ export class PorteroWorld3D {
     playerCount: 1 | 2,
     onLost?: () => void,
     worldMode: PorteroWorldMode = 'full-3d',
+    enableStrikers = false,
   ) {
     this.container = container;
     this.worldMode = worldMode;
@@ -671,7 +674,48 @@ export class PorteroWorld3D {
     this.rightGlove.group.position.set(1.1, 1.35, 2.6);
     this.scene.add(this.leftGlove.group, this.rightGlove.group);
 
+    if (enableStrikers) {
+      this.strikers = new MokoStrikersController(
+        this.scene,
+        this.ballTex,
+        this.goldBallTex,
+        this.shadowTex,
+      );
+    }
+
     this.resize();
+  }
+
+  public startStrikerWindup(params: {
+    strikerIndex: 0 | 1;
+    ballX: number;
+    ballZ: number;
+    goalTargetX: number;
+    isGolden: boolean;
+    windupSec: number;
+  }): void {
+    if (this.disposed) return;
+    this.strikers?.startWindup(params);
+  }
+
+  public triggerStrikerKick(
+    strikerIndex: 0 | 1,
+    ballX: number,
+    ballZ: number,
+    isGolden: boolean,
+  ): void {
+    if (this.disposed) return;
+    this.strikers?.triggerKick(strikerIndex, ballX, ballZ, isGolden);
+  }
+
+  public notifyStrikerOutcome(outcome: 'saved' | 'goal'): void {
+    if (this.disposed) return;
+    this.strikers?.notifyOutcome(outcome);
+  }
+
+  public resetStrikers(): void {
+    if (this.disposed) return;
+    this.strikers?.reset();
   }
 
   public setPlayerColors(playerCount: 1 | 2): void {
@@ -1456,9 +1500,10 @@ export class PorteroWorld3D {
     rightGlove: GloveTargetState;
     nowMs: number;
     dtSec: number;
+    freezeStrikers?: boolean;
   }): void {
     if (this.disposed) return;
-    const { balls, leftGlove, rightGlove, nowMs, dtSec } = params;
+    const { balls, leftGlove, rightGlove, nowMs, dtSec, freezeStrikers = false } = params;
     this.scaler.recordFrame(dtSec * 1000);
 
     if (this.crowdCheer > 0) {
@@ -1630,6 +1675,9 @@ export class PorteroWorld3D {
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.65, 12, dtSec);
     }
 
+    // 6. Update Moko Protagonist Strikers (animated downfield kickers)
+    this.strikers?.update(nowMs, dtSec, freezeStrikers);
+
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1680,6 +1728,8 @@ export class PorteroWorld3D {
 
     this.leftGlove.materials.forEach((m) => m.dispose());
     this.rightGlove.materials.forEach((m) => m.dispose());
+    this.strikers?.dispose();
+    this.strikers = null;
 
     this.envRT?.dispose();
     this.pmremGen?.dispose();

@@ -18,7 +18,7 @@ interface SuperPorteroGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
-  variant?: '3d' | '2d';
+  variant?: '3d' | '2d' | 'strikers';
   onSwitchVariant?: () => void;
   externalPaused?: boolean;
   fullscreenLayout?: boolean;
@@ -30,6 +30,18 @@ type PorteroMode = 'match' | 'training';
 interface ActiveBall extends BallVisualState {
   resolved: boolean;
   fadeTimer: number;
+}
+
+interface PendingStrikerShot {
+  strikerIndex: 0 | 1;
+  ballX: number;
+  ballY: number;
+  ballZ: number;
+  targetX: number;
+  targetY: number;
+  travelTime: number;
+  isGolden: boolean;
+  windupRemaining: number;
 }
 
 const ROUND_SEC = 45;
@@ -209,7 +221,12 @@ export function SuperPorteroGame({
   externalPaused = false,
   fullscreenLayout = false,
 }: SuperPorteroGameProps) {
-  const gameId: GameId = variant === '2d' ? 'super-goalkeeper-2d' : 'super-goalkeeper';
+  const gameId: GameId =
+    variant === '2d'
+      ? 'super-goalkeeper-2d'
+      : variant === 'strikers'
+        ? 'super-goalkeeper-strikers'
+        : 'super-goalkeeper';
   const mountRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<PorteroWorld3D | null>(null);
 
@@ -224,6 +241,10 @@ export function SuperPorteroGame({
   const [bestScore, setBestScore] = useState(
     () => loadMokoProgress().records[gameId]?.bestScore ?? 0,
   );
+
+  useEffect(() => {
+    setBestScore(loadMokoProgress().records[gameId]?.bestScore ?? 0);
+  }, [gameId]);
   const [cueBanner, setCueBanner] = useState<{ text: string; tone: 'save' | 'gold' | 'goal' } | null>(null);
   const [handsConnected, setHandsConnected] = useState(false);
   const [webglError, setWebglError] = useState(false);
@@ -287,6 +308,8 @@ export function SuperPorteroGame({
   });
 
   const ballsRef = useRef<ActiveBall[]>([]);
+  const pendingShotsRef = useRef<PendingStrikerShot[]>([]);
+  const nextStrikerRef = useRef<0 | 1>(0);
   const nextBallIdRef = useRef(1);
   const spawnTimerRef = useRef(0.7);
   const remainingRef = useRef(ROUND_SEC);
@@ -370,7 +393,10 @@ export function SuperPorteroGame({
     const isTraining = porteroModeRef.current === 'training';
     const initialSec = isTraining ? 0 : ROUND_SEC;
     ballsRef.current = [];
-    spawnTimerRef.current = 0.65;
+    pendingShotsRef.current = [];
+    nextStrikerRef.current = 0;
+    worldRef.current?.resetStrikers();
+    spawnTimerRef.current = variant === 'strikers' ? 0.15 : 0.65;
     remainingRef.current = initialSec;
     saves1Ref.current = 0;
     saves2Ref.current = 0;
@@ -400,7 +426,7 @@ export function SuperPorteroGame({
       durationSec: isTraining ? 0 : ROUND_SEC,
       playerCount: playerCountRef.current,
     });
-  }, []);
+  }, [variant]);
 
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') {
@@ -482,6 +508,7 @@ export function SuperPorteroGame({
           setWebglError(true);
         },
         variant === '2d' ? 'image-backdrop' : 'full-3d',
+        variant === 'strikers',
       );
       worldRef.current = world;
     } catch {
@@ -497,8 +524,38 @@ export function SuperPorteroGame({
     let prevTs = performance.now();
     let uiSyncAccum = 0;
 
-    const spawnBall = () => {
+    const launchBallFrom = (
+      startX: number,
+      startY: number,
+      startZ: number,
+      targetX: number,
+      targetY: number,
+      clampedT: number,
+      isGolden: boolean,
+    ) => {
       const id = nextBallIdRef.current++;
+      const gravity = -5.2;
+      const vz = (GLOVE_PLANE_Z - startZ) / clampedT;
+      const vx = (targetX - startX) / clampedT;
+      const vy = (targetY - startY - 0.5 * gravity * clampedT * clampedT) / clampedT;
+
+      ballsRef.current.push({
+        id,
+        x: startX,
+        y: startY,
+        z: startZ,
+        vx,
+        vy,
+        vz,
+        isGolden,
+        spinX: (Math.random() - 0.5) * 14,
+        spinY: (Math.random() - 0.5) * 14,
+        resolved: false,
+        fadeTimer: 0,
+      });
+    };
+
+    const spawnBall = () => {
       const totalScore = saves1Ref.current + saves2Ref.current;
       const difficulty = clamp(totalScore / 18, 0, 1);
       const isGolden = Math.random() < 0.16;
@@ -512,26 +569,60 @@ export function SuperPorteroGame({
       const travelTime =
         (isGolden ? 1.05 : 1.38) - difficulty * 0.32 + (Math.random() - 0.5) * 0.14;
       const clampedT = clamp(travelTime, 0.85, 1.55);
-      const gravity = -5.2;
+      launchBallFrom(startX, startY, BALL_START_Z, targetX, targetY, clampedT, isGolden);
+    };
 
-      const vz = (GLOVE_PLANE_Z - BALL_START_Z) / clampedT;
-      const vx = (targetX - startX) / clampedT;
-      const vy = (targetY - startY - 0.5 * gravity * clampedT * clampedT) / clampedT;
+    const scheduleStrikerShot = () => {
+      const pending = pendingShotsRef.current;
+      const primary = nextStrikerRef.current;
+      const secondary: 0 | 1 = primary === 0 ? 1 : 0;
+      const primaryBusy = pending.some((s) => s.strikerIndex === primary);
+      const secondaryBusy = pending.some((s) => s.strikerIndex === secondary);
+      if (primaryBusy && secondaryBusy) return false;
 
-      ballsRef.current.push({
-        id,
-        x: startX,
-        y: startY,
-        z: BALL_START_Z,
-        vx,
-        vy,
-        vz,
+      const strikerIndex = primaryBusy ? secondary : primary;
+      nextStrikerRef.current = strikerIndex === 0 ? 1 : 0;
+
+      const totalScore = saves1Ref.current + saves2Ref.current;
+      const difficulty = clamp(totalScore / 18, 0, 1);
+      const isGolden = Math.random() < 0.18;
+
+      const ballX =
+        strikerIndex === 0
+          ? -3.15 + Math.random() * 2.65
+          : 0.5 + Math.random() * 2.65;
+      const ballZ = -11.6 - Math.random() * 2.4;
+      const ballY = 0.44;
+      const targetX = (Math.random() - 0.5) * 5.2;
+      const targetY = 0.65 + Math.random() * 2.05;
+      const travelTime = clamp(
+        (isGolden ? 1.02 : 1.32) - difficulty * 0.3 + (Math.random() - 0.5) * 0.12,
+        0.82,
+        1.48,
+      );
+      const windupSec = clamp((isGolden ? 0.72 : 0.58) - difficulty * 0.15, 0.38, 0.76);
+
+      pending.push({
+        strikerIndex,
+        ballX,
+        ballY,
+        ballZ,
+        targetX,
+        targetY,
+        travelTime,
         isGolden,
-        spinX: (Math.random() - 0.5) * 14,
-        spinY: (Math.random() - 0.5) * 14,
-        resolved: false,
-        fadeTimer: 0,
+        windupRemaining: windupSec,
       });
+
+      world.startStrikerWindup({
+        strikerIndex,
+        ballX,
+        ballZ,
+        goalTargetX: targetX,
+        isGolden,
+        windupSec,
+      });
+      return true;
     };
 
     const tick = (now: number) => {
@@ -628,9 +719,38 @@ export function SuperPorteroGame({
         if (roundActive) {
           spawnTimerRef.current -= dt;
           if (spawnTimerRef.current <= 0) {
-            spawnBall();
             const pace = clamp(1 - (saves1Ref.current + saves2Ref.current) * 0.025, 0.58, 1);
-            spawnTimerRef.current = (1.15 + Math.random() * 0.55) * pace;
+            if (variant === 'strikers') {
+              const scheduled = scheduleStrikerShot();
+              spawnTimerRef.current = scheduled
+                ? (1.02 + Math.random() * 0.45) * pace
+                : 0.18;
+            } else {
+              spawnBall();
+              spawnTimerRef.current = (1.15 + Math.random() * 0.55) * pace;
+            }
+          }
+
+          if (variant === 'strikers') {
+            const pending = pendingShotsRef.current;
+            for (let i = pending.length - 1; i >= 0; i--) {
+              const shot = pending[i];
+              shot.windupRemaining -= dt;
+              if (shot.windupRemaining <= 0) {
+                launchBallFrom(
+                  shot.ballX,
+                  shot.ballY,
+                  shot.ballZ,
+                  shot.targetX,
+                  shot.targetY,
+                  shot.travelTime,
+                  shot.isGolden,
+                );
+                world.triggerStrikerKick(shot.strikerIndex, shot.ballX, shot.ballZ, shot.isGolden);
+                soundFx.playBallKick(shot.isGolden);
+                pending.splice(i, 1);
+              }
+            }
           }
 
           const balls = ballsRef.current;
@@ -685,6 +805,7 @@ export function SuperPorteroGame({
                     GLOVE_PLANE_Z,
                     b.isGolden ? '#FACC15' : savedByRight && playerCountRef.current === 2 ? '#FF3B24' : '#38BDF8',
                   );
+                  if (variant === 'strikers') world.notifyStrikerOutcome('saved');
                   soundFx.playGoalSave();
                   showBanner(
                     b.isGolden
@@ -707,6 +828,7 @@ export function SuperPorteroGame({
                 setGoalsConceded(goalsConcededRef.current);
 
                 world.triggerGoalFlash();
+                if (variant === 'strikers') world.notifyStrikerOutcome('goal');
                 soundFx.playObstacleBonk();
 
                 if (isTraining) {
@@ -762,6 +884,7 @@ export function SuperPorteroGame({
         rightGlove: rightGloveRef.current,
         nowMs: now,
         dtSec: dt,
+        freezeStrikers: phaseRef.current === 'PAUSED' || externalPausedRef.current,
       });
 
       rafId = requestAnimationFrame(tick);
@@ -1036,15 +1159,27 @@ export function SuperPorteroGame({
 
             <div className="space-y-1.5">
               <div className="text-xs font-extrabold uppercase tracking-wider text-[#0055FF]">
-                {variant === '2d'
-                  ? 'Estadio Imagen + Público Animado · Récord: '
-                  : 'Primera Persona 100% 3D · Récord: '}
+                {variant === 'strikers'
+                  ? 'Chutadores Moko en el Campo · Récord: '
+                  : variant === '2d'
+                    ? 'Estadio Imagen + Público Animado · Récord: '
+                    : 'Primera Persona 100% 3D · Récord: '}
                 {bestScore} paradas
               </div>
               <p className="text-sm text-slate-700 font-semibold leading-relaxed">
-                ¡Ponte bajo los palos! Mueve tus <strong>dos manos</strong> frente a la cámara del
-                móvil para controlar los guantes transparentes y parar los balones 3D antes de
-                que entren.
+                {variant === 'strikers' ? (
+                  <>
+                    ¡Duelo directo contra <strong>Moko Azul y Moko Rojo</strong>! Chutan desde el
+                    fondo del campo con carreras y tiros especiales: sigue su animación y coloca tus{' '}
+                    <strong>guantes</strong> para parar cada balón.
+                  </>
+                ) : (
+                  <>
+                    ¡Ponte bajo los palos! Mueve tus <strong>dos manos</strong> frente a la cámara del
+                    móvil para controlar los guantes transparentes y parar los balones 3D antes de
+                    que entren.
+                  </>
+                )}
               </p>
             </div>
 
@@ -1142,9 +1277,11 @@ export function SuperPorteroGame({
                   onClick={onSwitchVariant}
                   className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
                 >
-                  {variant === '2d'
-                    ? 'Comparar con versión estadio 100% 3D →'
-                    : 'Probar versión Estadio Imagen + Público animado →'}
+                  {variant === 'strikers'
+                    ? 'Cambiar a Estadio Imagen + Público animado →'
+                    : variant === '2d'
+                      ? 'Cambiar a versión Estadio 100% 3D →'
+                      : 'Probar versión Chutadores Moko (Protagonistas) →'}
                 </button>
               )}
             </div>
@@ -1211,9 +1348,11 @@ export function SuperPorteroGame({
                   onClick={onSwitchVariant}
                   className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
                 >
-                  {variant === '2d'
-                    ? 'Comparar con versión estadio 100% 3D →'
-                    : 'Probar versión Estadio Imagen + Público animado →'}
+                  {variant === 'strikers'
+                    ? 'Cambiar a Estadio Imagen + Público animado →'
+                    : variant === '2d'
+                      ? 'Cambiar a versión Estadio 100% 3D →'
+                      : 'Probar versión Chutadores Moko (Protagonistas) →'}
                 </button>
               )}
             </div>

@@ -45,6 +45,14 @@ import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const JurassicEscapeGame = lazy(() =>
+  import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
+);
+const JurassicJungleEscapeGame = lazy(() =>
+  import('./JurassicJungleEscapeGame').then((m) => ({
+    default: m.JurassicJungleEscapeGame,
+  })),
+);
 const PoseDojo3DGame = lazy(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
@@ -89,6 +97,9 @@ const SuperPorteroGame = lazy(() =>
 );
 const TopoLocoGame = lazy(() =>
   import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
+);
+const LimpiaPantallaGame = lazy(() =>
+  import('./LimpiaPantallaGame').then((m) => ({ default: m.LimpiaPantallaGame })),
 );
 const PauseChallengeOverlay = lazy(() =>
   import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
@@ -206,7 +217,9 @@ export function SingleScreenMode({
       activeGame === 'fruit-saber-libre' ||
       activeGame === 'super-goalkeeper' ||
       activeGame === 'super-goalkeeper-2d' ||
+      activeGame === 'super-goalkeeper-strikers' ||
       activeGame === 'topo-loco' ||
+      activeGame === 'limpia-pantalla' ||
       activeGame === 'dont-get-caught' ||
       activeGame === 'moko-dance' ||
       activeGame === 'moko-disco' ||
@@ -216,7 +229,9 @@ export function SingleScreenMode({
       activeGame === 'pose-dojo-3d' ||
       activeGame === 'pose-dojo-2d' ||
       activeGame === 'ar-blocks' ||
-      activeGame === 'speed-run-3d') &&
+      activeGame === 'speed-run-3d' ||
+      activeGame === 'huida-jurasica' ||
+      activeGame === 'huida-jurasica-jungla') &&
     playerCount === 2
       ? 2
       : 1;
@@ -415,6 +430,28 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('huida-jurasica')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'huida-jurasica'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🦕 Huida Jurásica
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('huida-jurasica-jungla')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'huida-jurasica-jungla'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🌴 Templo Jungla
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('pose-dojo-3d')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'pose-dojo-3d'
@@ -514,6 +551,17 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('super-goalkeeper-strikers')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'super-goalkeeper-strikers'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Portero Chutadores
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('topo-loco')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'topo-loco'
@@ -522,6 +570,17 @@ export function SingleScreenMode({
               }`}
             >
               ¡Topo Loco!
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('limpia-pantalla')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'limpia-pantalla'
+                  ? 'bg-lime-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Limpia la Pantalla
             </button>
             <button
               type="button"
@@ -698,14 +757,20 @@ export function SingleScreenMode({
                     : activeGame === 'jump-contest'
                       ? 'speed-run-3d'
                       : activeGame === 'speed-run-3d'
-                        ? 'pose-dojo-3d'
-                        : activeGame === 'pose-dojo-3d'
+                        ? 'huida-jurasica'
+                        : activeGame === 'huida-jurasica'
+                          ? 'huida-jurasica-jungla'
+                          : activeGame === 'huida-jurasica-jungla'
+                            ? 'pose-dojo-3d'
+                            : activeGame === 'pose-dojo-3d'
                           ? 'ar-blocks'
                           : activeGame === 'ar-blocks'
                             ? 'topo-loco'
                             : activeGame === 'topo-loco'
-                              ? 'cartoon-jump'
-                              : 'monky-jump',
+                              ? 'limpia-pantalla'
+                              : activeGame === 'limpia-pantalla'
+                                ? 'cartoon-jump'
+                                : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -819,6 +884,15 @@ export function SingleScreenMode({
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   variant="3d"
+                  onSwitchVariant={() => switchGameClean('super-goalkeeper-strikers')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'super-goalkeeper-strikers' ? (
+                <SuperPorteroGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  variant="strikers"
                   onSwitchVariant={() => switchGameClean('super-goalkeeper-2d')}
                   fullscreenLayout={isFullscreenPlay}
                 />
@@ -833,6 +907,13 @@ export function SingleScreenMode({
                 />
               ) : activeGame === 'topo-loco' ? (
                 <TopoLocoGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'limpia-pantalla' ? (
+                <LimpiaPantallaGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
@@ -879,6 +960,21 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'huida-jurasica' ? (
+                <JurassicEscapeGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'huida-jurasica-jungla' ? (
+                <JurassicJungleEscapeGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onSwitchToClassic={() => switchGameClean('huida-jurasica')}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'pose-dojo-3d' ? (

@@ -43,6 +43,30 @@ const EXTRA_GAMES: {
   colorClass: string;
 }[] = [
   {
+    id: 'huida-jurasica-jungla',
+    title: '🌴 Huida Jurásica · Templo Jungla',
+    subtitle: 'Edición madera y templos mayas con cascadas, monedas $, barra dinosaurio cerca y T-Rex naranja.',
+    colorClass: 'bg-amber-500 text-slate-950',
+  },
+  {
+    id: 'huida-jurasica',
+    title: '🦕 Huida Jurásica 3D (T-Rex)',
+    subtitle: '¡Corre hacia adelante por puentes y ruinas mayas mientras un T-Rex gigante te persigue desde atrás!',
+    colorClass: 'bg-emerald-500 text-slate-950',
+  },
+  {
+    id: 'super-goalkeeper-strikers',
+    title: '⚽ Súper Portero · Chutadores Moko',
+    subtitle: 'Moko Azul y Moko Rojo chutan balones desde el fondo del campo con animación 3D.',
+    colorClass: 'bg-amber-400 text-slate-950',
+  },
+  {
+    id: 'limpia-pantalla',
+    title: '🟢 ¡Limpia la Pantalla! (Slime)',
+    subtitle: 'Mueve rápido los brazos para quitar el slime y descubrir el dibujo secreto mientras golpeas a los monstruos.',
+    colorClass: 'bg-lime-400 text-slate-950',
+  },
+  {
     id: 'fruit-saber-libre',
     title: '⚔️ Ninja de Frutas (Sin Flechas)',
     subtitle: 'Corta frutas al vuelo en cualquier dirección sin círculos ni flechas y esquiva las bombas explosivas.',
@@ -127,15 +151,19 @@ export function TorneosHubGame({
 
   const handleRandomPlay = () => {
     const pool: GameId[] = [
+      'limpia-pantalla',
       'fruit-saber-libre',
       'fruit-saber',
       'topo-loco',
       'pose-dojo-3d',
       'ar-blocks',
       'speed-run-3d',
+      'huida-jurasica',
+      'huida-jurasica-jungla',
       'fruit-catcher',
       'fruit-catcher-3d',
       'super-goalkeeper',
+      'super-goalkeeper-strikers',
       'dont-get-caught',
       'moko-dance',
       'floor-is-lava-3d',

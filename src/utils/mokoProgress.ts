@@ -29,6 +29,8 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
+  'huida-jurasica': { title: 'Huida Jurásica 3D', unit: 'huevos' },
+  'huida-jurasica-jungla': { title: 'Huida Jurásica · Templo Jungla', unit: 'pts' },
   'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo 3D)', unit: 'pts' },
   'pose-dojo-2d': { title: '¡Imita las Poses! (Fondo + 3D)', unit: 'pts' },
   'ar-blocks': { title: '¡No Toques los Bloques! (Cámara)', unit: 'rondas' },
@@ -38,7 +40,9 @@ export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> =
   'fruit-saber-libre': { title: 'Ninja de Frutas · Sin Flechas', unit: 'pts' },
   'super-goalkeeper': { title: 'Súper Portero 3D', unit: 'paradas' },
   'super-goalkeeper-2d': { title: 'Súper Portero (Estadio + Público)', unit: 'paradas' },
+  'super-goalkeeper-strikers': { title: 'Súper Portero (Chutadores Moko)', unit: 'paradas' },
   'topo-loco': { title: '¡Topo Loco!', unit: 'topos' },
+  'limpia-pantalla': { title: 'Limpia la Pantalla', unit: 'pts' },
   'dont-get-caught': { title: 'Que no te pille', unit: 'pts' },
   'moko-dance': { title: 'Moko Dance 3D', unit: 'pts' },
   'moko-disco': { title: 'Moko Disco 2D', unit: 'pts' },
@@ -68,6 +72,16 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     isUnlocked: (s) => (s.records['speed-run-3d']?.bestScore ?? 0) >= 15,
   },
   {
+    id: 'dino-escaper',
+    title: '¡Más Rápido que el T-Rex!',
+    description: 'Escapa del dinosaurio en Huida Jurásica 3D o Templo de la Jungla.',
+    badgeColor: '#16A34A',
+    targetText: '12 huevos o 900 pts en Huida',
+    isUnlocked: (s) =>
+      (s.records['huida-jurasica']?.bestScore ?? 0) >= 12 ||
+      (s.records['huida-jurasica-jungla']?.bestScore ?? 0) >= 900,
+  },
+  {
     id: 'fruit-master',
     title: 'Cesta Llena',
     description: 'Alcanza 20 puntos o más en Cazafrutas.',
@@ -89,6 +103,7 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
       Math.max(
         s.records['super-goalkeeper']?.bestScore ?? 0,
         s.records['super-goalkeeper-2d']?.bestScore ?? 0,
+        s.records['super-goalkeeper-strikers']?.bestScore ?? 0,
       ) >= 8,
   },
   {
@@ -146,6 +161,14 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     badgeColor: '#D97706',
     targetText: '15 pts en ¡Topo Loco!',
     isUnlocked: (s) => (s.records['topo-loco']?.bestScore ?? 0) >= 15,
+  },
+  {
+    id: 'slime-cleaner',
+    title: '¡Pantalla Reluciente!',
+    description: 'Consigue 1200 puntos o más limpiando slime en Limpia la Pantalla.',
+    badgeColor: '#22C55E',
+    targetText: '1200 pts en Limpia la Pantalla',
+    isUnlocked: (s) => (s.records['limpia-pantalla']?.bestScore ?? 0) >= 1200,
   },
   {
     id: 'saber-master',

@@ -79,6 +79,8 @@ export type ClientRole = 'tv' | 'mobile';
 
 export type GameId =
   | 'speed-run-3d'
+  | 'huida-jurasica'
+  | 'huida-jurasica-jungla'
   | 'pose-dojo-3d'
   | 'pose-dojo-2d'
   | 'ar-blocks'
@@ -88,7 +90,9 @@ export type GameId =
   | 'fruit-saber-libre'
   | 'super-goalkeeper'
   | 'super-goalkeeper-2d'
+  | 'super-goalkeeper-strikers'
   | 'topo-loco'
+  | 'limpia-pantalla'
   | 'dont-get-caught'
   | 'moko-dance'
   | 'moko-disco'
