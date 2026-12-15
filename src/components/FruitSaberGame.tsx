@@ -22,7 +22,7 @@ import {
   type SaberTargetVisual,
   type SlashDirection,
 } from '../three/fruitSaber/saberWorld3d';
-import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
+import type { GameId, GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
@@ -33,6 +33,8 @@ interface FruitSaberGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  variant?: 'arrows' | 'libre';
+  onSwitchVariant?: () => void;
   externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
@@ -168,9 +170,14 @@ export function FruitSaberGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  variant = 'arrows',
+  onSwitchVariant,
   externalPaused = false,
   fullscreenLayout = false,
 }: FruitSaberGameProps) {
+  const isFreeSlice = variant === 'libre';
+  const gameId: GameId = isFreeSlice ? 'fruit-saber-libre' : 'fruit-saber';
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<FruitSaberWorld3D | null>(null);
 
@@ -183,10 +190,11 @@ export function FruitSaberGame({
   const [maxCombo, setMaxCombo] = useState(0);
   const [perfectCount, setPerfectCount] = useState(0);
   const [bestScore, setBestScore] = useState(
-    () => loadMokoProgress().records['fruit-saber']?.bestScore ?? 0,
+    () => loadMokoProgress().records[gameId]?.bestScore ?? 0,
   );
   const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
   const [cueBanner, setCueBanner] = useState<CueBannerState | null>(null);
+  const [explosionFlash, setExplosionFlash] = useState(false);
   const [nextTargetCue, setNextTargetCue] = useState<{
     kind: FruitTargetKind;
     direction: SlashDirection;
@@ -197,10 +205,14 @@ export function FruitSaberGame({
 
   const phaseRef = useRef<Phase>('READY');
   const saberModeRef = useRef<SaberMode>('match');
+  const isFreeSliceRef = useRef(isFreeSlice);
+  const gameIdRef = useRef<GameId>(gameId);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const externalPausedRef = useRef(externalPaused);
   const onGameStateRef = useRef(onGameStateChange);
 
+  isFreeSliceRef.current = isFreeSlice;
+  gameIdRef.current = gameId;
   playerCountRef.current = playerCount;
   externalPausedRef.current = externalPaused;
   onGameStateRef.current = onGameStateChange;
@@ -248,9 +260,18 @@ export function FruitSaberGame({
   const spawnTimerRef = useRef(0.5);
   const elapsedPlayRef = useRef(0);
   const bannerTimerRef = useRef<number | null>(null);
+  const explosionFlashTimerRef = useRef<number | null>(null);
   const bannerSeqRef = useRef(0);
   const recordedFinishRef = useRef(false);
   const nextCueKeyRef = useRef('');
+
+  const triggerExplosionFlash = useCallback(() => {
+    setExplosionFlash(true);
+    if (explosionFlashTimerRef.current) window.clearTimeout(explosionFlashTimerRef.current);
+    explosionFlashTimerRef.current = window.setTimeout(() => {
+      setExplosionFlash(false);
+    }, 280);
+  }, []);
 
   const showBanner = useCallback(
     (
@@ -303,12 +324,13 @@ export function FruitSaberGame({
         score1Ref.current,
         playerCountRef.current === 2 ? score2Ref.current : 0,
       );
+      const activeGameId = gameIdRef.current;
       const res = recordMokoGameResult({
-        game: 'fruit-saber',
+        game: activeGameId,
         score: topScore,
         playerCount: playerCountRef.current,
       });
-      setBestScore(res.progress.records['fruit-saber']?.bestScore ?? topScore);
+      setBestScore(res.progress.records[activeGameId]?.bestScore ?? topScore);
       if (res.newlyUnlocked.length > 0) {
         setUnlockedBadge(res.newlyUnlocked[0].title);
         soundFx.playAchievementUnlock();
@@ -349,9 +371,15 @@ export function FruitSaberGame({
       setNextTargetCue(null);
 
       showBanner(
-        nextMode === 'training' ? '¡ENTRENO SABLE MÁGICO!' : '¡CORTA EN LA DIRECCIÓN!',
+        nextMode === 'training'
+          ? '¡ENTRENO SABLE MÁGICO!'
+          : isFreeSliceRef.current
+            ? '¡CORTA LAS FRUTAS!'
+            : '¡CORTA EN LA DIRECCIÓN!',
         'combo',
-        'Mueve tus manos rápido para encadenar combos',
+        isFreeSliceRef.current
+          ? 'Corta rápido en cualquier dirección y esquiva las bombas'
+          : 'Mueve tus manos rápido para encadenar combos',
         1250,
       );
       soundFx.playBoostPad();
@@ -411,10 +439,22 @@ export function FruitSaberGame({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [startRound]);
 
+  // Sync variant changes (arrows vs sin flechas) cleanly
+  useEffect(() => {
+    worldRef.current?.setShowDirectionalHints(!isFreeSlice);
+    for (const t of targetsRef.current) {
+      t.active = false;
+    }
+    phaseRef.current = 'READY';
+    setPhase('READY');
+    setNextTargetCue(null);
+    setBestScore(loadMokoProgress().records[gameId]?.bestScore ?? 0);
+  }, [isFreeSlice, gameId]);
+
   // Report game state snapshots to TV Room & Torneos
   useEffect(() => {
     onGameStateRef.current?.({
-      game: 'fruit-saber',
+      game: gameId,
       status: phase === 'PAUSED' ? 'PLAYING' : phase,
       jumps: scoreP1,
       jumpsP2: playerCount === 2 ? scoreP2 : undefined,
@@ -422,11 +462,12 @@ export function FruitSaberGame({
       durationSec: ROUND_DURATION_SEC,
       playerCount,
     });
-  }, [phase, scoreP1, scoreP2, remainingSec, playerCount, saberMode]);
+  }, [gameId, phase, scoreP1, scoreP2, remainingSec, playerCount, saberMode]);
 
   useEffect(() => {
     return () => {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      if (explosionFlashTimerRef.current) window.clearTimeout(explosionFlashTimerRef.current);
     };
   }, []);
 
@@ -442,6 +483,7 @@ export function FruitSaberGame({
       setWebglError(true);
       return;
     }
+    world.setShowDirectionalHints(!isFreeSliceRef.current);
     worldRef.current = world;
 
     const canvas = world.renderer.domElement;
@@ -483,7 +525,9 @@ export function FruitSaberGame({
         direction = 'any';
       } else {
         kind = FRUIT_KINDS[Math.floor(Math.random() * FRUIT_KINDS.length)];
-        direction = CARDINAL_DIRS[Math.floor(Math.random() * CARDINAL_DIRS.length)];
+        direction = isFreeSliceRef.current
+          ? 'any'
+          : CARDINAL_DIRS[Math.floor(Math.random() * CARDINAL_DIRS.length)];
       }
 
       const startX = (Math.random() - 0.5) * 3.2;
@@ -535,12 +579,13 @@ export function FruitSaberGame({
           score2Ref.current = Math.max(0, score2Ref.current - 2);
           setScoreP2(score2Ref.current);
         }
-        soundFx.playObstacleBonk();
-        showBanner('¡UPS, BOMBA! -2 💥', 'bomb', 'Esquiva las bombas con pinchos', 950);
+        soundFx.playBombExplosion();
+        triggerExplosionFlash();
+        showBanner('¡BOOM! ¡BOMBA! -2 💥', 'bomb', 'Esquiva las bombas con mecha', 950);
         return;
       }
 
-      if (target.kind === 'star' || target.direction === 'any') {
+      if (target.kind === 'star') {
         comboRef.current += 1;
         maxComboRef.current = Math.max(maxComboRef.current, comboRef.current);
         perfectRef.current += 1;
@@ -566,7 +611,37 @@ export function FruitSaberGame({
         return;
       }
 
-      // Check directional slash accuracy
+      if (isFreeSliceRef.current || target.direction === 'any') {
+        comboRef.current += 1;
+        maxComboRef.current = Math.max(maxComboRef.current, comboRef.current);
+        perfectRef.current += 1;
+        setCombo(comboRef.current);
+        setMaxCombo(maxComboRef.current);
+        setPerfectCount(perfectRef.current);
+
+        const bonus = comboRef.current >= 6 ? 2 : comboRef.current >= 3 ? 1 : 0;
+        const pts = 2 + bonus;
+
+        if (playerSlot === 1) {
+          score1Ref.current += pts;
+          setScoreP1(score1Ref.current);
+        } else {
+          score2Ref.current += pts;
+          setScoreP2(score2Ref.current);
+        }
+
+        soundFx.playPerfectSlice(comboRef.current);
+        if (comboRef.current >= 6) {
+          showBanner(`¡MEGA SABLE x${comboRef.current}! +${pts} 🔥`, 'combo', '¡Racha Ninja Imparable!');
+        } else if (comboRef.current >= 3) {
+          showBanner(`¡COMBO x${comboRef.current}! +${pts} ⚡`, 'combo');
+        } else {
+          showBanner(`¡CORTE! +${pts} ⚔️`, 'perfect', undefined, 700);
+        }
+        return;
+      }
+
+      // Check directional slash accuracy (arrow mode)
       const speed = Math.hypot(saber.vx, saber.vy);
       const { dx, dy } = dirUnitVec(target.direction);
       const dot = speed > 0.25 ? (saber.vx * dx + saber.vy * dy) / speed : 0;
@@ -854,7 +929,7 @@ export function FruitSaberGame({
       world.dispose();
       worldRef.current = null;
     };
-  }, [finishGame, showBanner]);
+  }, [finishGame, showBanner, triggerExplosionFlash]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -895,8 +970,16 @@ export function FruitSaberGame({
         className="pointer-events-none absolute inset-0 w-full h-full object-cover"
       />
 
-      {/* Transparent Three.js WebGL Stage: 3D Flying Fruits + Directional Arrows + Magic Sabers */}
+      {/* Transparent Three.js WebGL Stage: 3D Flying Fruits + Lottie Bombs & Explosions + Magic Sabers */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+
+      {/* Brief Warm Explosion Screen Flash when a Bomb is sliced */}
+      {explosionFlash && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 bg-[radial-gradient(circle_at_center,rgba(253,224,71,0.45)_0%,rgba(249,115,22,0.38)_48%,rgba(220,38,38,0.48)_100%)]"
+        />
+      )}
 
       {/* TOP HUD ROW (Cartoon Arcade Style matching PoseDojo2D & SuperPortero) */}
       <div
@@ -1098,8 +1181,8 @@ export function FruitSaberGame({
         </div>
       )}
 
-      {/* NEXT TARGET DIRECTION CUE PILL (Bottom-Center) */}
-      {phase === 'PLAYING' && nextTargetCue && (
+      {/* NEXT TARGET DIRECTION CUE PILL (Bottom-Center, only in Arrows mode) */}
+      {!isFreeSlice && phase === 'PLAYING' && nextTargetCue && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[92vw]">
           <div
             className={`bg-[#FFFDF8] border-[4px] rounded-full px-5 sm:px-7 py-2 shadow-[0_6px_0_#002A80] flex items-center gap-3 ${
@@ -1188,17 +1271,29 @@ export function FruitSaberGame({
           <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-5 sm:p-7 max-w-lg w-full text-center shadow-[0_12px_0_#002A80] space-y-4">
             <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#FACC15] border-2 border-[#CA8A04] text-[#0F172A] font-cartoon text-xs font-bold tracking-wide">
               <Sparkles className="w-3.5 h-3.5" />
-              NINJA DE FRUTAS · SABLE MÁGICO · RÉCORD: {bestScore} PTS
+              {isFreeSlice
+                ? `NINJA SIN FLECHAS · RÉCORD: ${bestScore} PTS`
+                : `NINJA CON FLECHAS · RÉCORD: ${bestScore} PTS`}
             </div>
 
             <h2 className="font-cartoon text-3xl sm:text-4xl font-bold text-[#0044CC] leading-tight">
-              ¡Corta Frutas al Vuelo!
+              {isFreeSlice ? '¡Corta Frutas Libre!' : '¡Corta Frutas al Vuelo!'}
             </h2>
 
             <p className="text-xs sm:text-sm text-slate-700 font-semibold leading-relaxed">
-              Las frutas vuelan desde el dojo con una flecha brillante. Mueve tus manos como{' '}
-              <strong>Sables Mágicos</strong> en la dirección de la flecha para sumar{' '}
-              <strong>¡Cortes Perfectos y Combos!</strong> y esquiva las bombas.
+              {isFreeSlice ? (
+                <>
+                  Las frutas vuelan limpias <strong>sin círculos ni flechas</strong>. Mueve tus{' '}
+                  <strong>Sables Mágicos</strong> en cualquier dirección para cortarlas y esquiva las{' '}
+                  <strong>bombas explosivas</strong>.
+                </>
+              ) : (
+                <>
+                  Las frutas vuelan desde el dojo con una flecha brillante. Mueve tus manos como{' '}
+                  <strong>Sables Mágicos</strong> en la dirección de la flecha para sumar{' '}
+                  <strong>¡Cortes Perfectos y Combos!</strong> y esquiva las bombas.
+                </>
+              )}
             </p>
 
             {/* 1P / 2P Toggle */}
@@ -1269,6 +1364,18 @@ export function FruitSaberGame({
             >
               ¡ACTIVAR SABLE MÁGICO! ⚔️
             </button>
+
+            {onSwitchVariant && (
+              <button
+                type="button"
+                onClick={onSwitchVariant}
+                className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                {isFreeSlice
+                  ? 'Cambiar a versión Con Círculos y Flechas →'
+                  : 'Probar versión Sin Círculos ni Flechas (Libre) →'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1334,6 +1441,18 @@ export function FruitSaberGame({
               <RotateCcw className="w-5 h-5" />
               ¡CORTAR OTRA VEZ!
             </button>
+
+            {onSwitchVariant && (
+              <button
+                type="button"
+                onClick={onSwitchVariant}
+                className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                {isFreeSlice
+                  ? 'Cambiar a versión Con Círculos y Flechas →'
+                  : 'Probar versión Sin Círculos ni Flechas (Libre) →'}
+              </button>
+            )}
           </div>
         </div>
       )}

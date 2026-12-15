@@ -8,6 +8,10 @@ import {
   getPerformanceTier,
   getThreeRenderConfig,
 } from '../../utils/tvPerformance';
+import {
+  type BombAndExplosionSpriteBundle,
+  createBombAndExplosionSpriteBundle,
+} from './lottieSpriteAtlas';
 
 export type FruitTargetKind =
   | 'watermelon'
@@ -46,12 +50,23 @@ export interface SaberInputState {
 interface TargetSlot {
   root: THREE.Group;
   modelGroups: Record<FruitTargetKind, THREE.Group>;
+  bombSprite: THREE.Sprite;
+  bombMat: THREE.SpriteMaterial;
   arrowGroup: THREE.Group;
   arrowMesh: THREE.Mesh;
   arrowMat: THREE.MeshBasicMaterial;
   ringMesh: THREE.Mesh;
   ringMat: THREE.MeshBasicMaterial;
   bombWarnMesh: THREE.Mesh;
+}
+
+interface ExplosionSlot {
+  active: boolean;
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  elapsed: number;
+  duration: number;
+  baseScale: number;
 }
 
 interface SlicedHalfSlot {
@@ -108,6 +123,7 @@ interface FruitTextureBundle {
 const TARGET_POOL_SIZE = 10;
 const HALF_POOL_SIZE = 14;
 const SPLASH_POOL_SIZE = 36;
+const EXPLOSION_POOL_SIZE = 5;
 const TRAIL_SEGMENTS = 5;
 
 const JUICE_COLORS: Record<FruitTargetKind, number> = {
@@ -768,6 +784,7 @@ export class FruitSaberWorld3D {
   private readonly targetSlots: TargetSlot[] = [];
   private readonly halfSlots: SlicedHalfSlot[] = [];
   private readonly splashSlots: SplashDropSlot[] = [];
+  private readonly explosionSlots: ExplosionSlot[] = [];
   private readonly sabers: SaberRig[] = [];
   private readonly petals: {
     mesh: THREE.Mesh;
@@ -777,6 +794,12 @@ export class FruitSaberWorld3D {
     fallRate: number;
   }[] = [];
 
+  private readonly spriteBundle: BombAndExplosionSpriteBundle;
+  private bombFrames: THREE.CanvasTexture[] = [];
+  private bombFps = 25;
+  private explosionFrames: THREE.CanvasTexture[] = [];
+  private explosionFps = 30;
+  private showDirectionalHints = true;
   private disposed = false;
 
   constructor(container: HTMLElement) {
@@ -855,12 +878,56 @@ export class FruitSaberWorld3D {
       this.textures.leafTex,
     );
 
+    const isLowPower = this.cfg.isTv || this.cfg.isSoftwareGl || getPerformanceTier() === 'tv-low';
+    this.spriteBundle = createBombAndExplosionSpriteBundle(
+      isLowPower ? 112 : 144,
+      isLowPower ? 144 : 192,
+    );
+    this.bombFrames = [this.spriteBundle.bombFallback];
+    this.explosionFrames = this.spriteBundle.explosionFallback;
+    this.trackedTex.push(this.spriteBundle.bombFallback, ...this.spriteBundle.explosionFallback);
+
     this.buildTargetPool();
     this.buildHalfPool();
     this.buildSplashPool();
+    this.buildExplosionPool();
     this.buildSabers();
     this.buildPetals();
     this.resize();
+
+    void this.spriteBundle
+      .loadLottieSequences(
+        isLowPower ? 128 : 176,
+        isLowPower ? 176 : 240,
+        () => this.disposed,
+      )
+      .then(({ bomb, explosion }) => {
+        if (this.disposed) return;
+        if (bomb && bomb.frames.length > 0) {
+          this.bombFrames = bomb.frames;
+          this.bombFps = bomb.fps;
+          this.trackedTex.push(...bomb.frames);
+          for (const slot of this.targetSlots) {
+            slot.bombMat.map = bomb.frames[0];
+            slot.bombMat.needsUpdate = true;
+          }
+        }
+        if (explosion && explosion.frames.length > 0) {
+          this.explosionFrames = explosion.frames;
+          this.explosionFps = explosion.fps;
+          this.trackedTex.push(...explosion.frames);
+          for (const ex of this.explosionSlots) {
+            if (!ex.active) {
+              ex.mat.map = explosion.frames[0];
+              ex.mat.needsUpdate = true;
+            }
+          }
+        }
+      });
+  }
+
+  public setShowDirectionalHints(show: boolean): void {
+    this.showDirectionalHints = show;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -889,16 +956,6 @@ export class FruitSaberWorld3D {
     const calyxGeo = this.trackGeo(new THREE.CylinderGeometry(0.09, 0.03, 0.035, 5));
     const pineLeafGeo = this.trackGeo(new THREE.ConeGeometry(0.09, 0.48, 5));
     pineLeafGeo.translate(0, 0.22, 0);
-
-    const bombGeo = this.trackGeo(new THREE.SphereGeometry(0.45, 22, 18));
-    const collarGeo = this.trackGeo(new THREE.CylinderGeometry(0.13, 0.15, 0.1, 14));
-    const fuseCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.48, 0),
-      new THREE.Vector3(0.07, 0.62, 0.04),
-      new THREE.Vector3(0.17, 0.69, 0.08),
-    ]);
-    const fuseGeo = this.trackGeo(new THREE.TubeGeometry(fuseCurve, 8, 0.026, 6, false));
-    const sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.08, 0));
 
     const ringGeo = this.trackGeo(new THREE.RingGeometry(0.58, 0.71, 30));
     const arrowGeo = this.trackGeo(createBoldArrowGeometry());
@@ -963,16 +1020,6 @@ export class FruitSaberWorld3D {
         metalness: 0.35,
       }),
     );
-    const bombMat = this.trackMat(
-      createCartoonMaterial({ color: 0x1e293b, roughness: 0.32, metalness: 0.55 }),
-    );
-    const redWarningBandMat = this.trackMat(
-      createCartoonMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.35, roughness: 0.35 }),
-    );
-    const fuseMat = this.trackMat(
-      createCartoonMaterial({ color: 0xd6b588, roughness: 0.85 }),
-    );
-    const sparkMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
 
     for (let i = 0; i < TARGET_POOL_SIZE; i++) {
       const root = new THREE.Group();
@@ -1036,16 +1083,18 @@ export class FruitSaberWorld3D {
       star.add(new THREE.Mesh(starGeo, starMat));
       root.add(star);
 
-      // 6. Iron Bomb
+      // 6. Animated Lottie Bomb Sprite
       const bomb = new THREE.Group();
-      bomb.add(new THREE.Mesh(bombGeo, bombMat));
-      const collar = new THREE.Mesh(collarGeo, redWarningBandMat);
-      collar.position.set(0, 0.44, 0);
-      bomb.add(collar);
-      bomb.add(new THREE.Mesh(fuseGeo, fuseMat));
-      const spark = new THREE.Mesh(sparkGeo, sparkMat);
-      spark.position.set(0.18, 0.7, 0.09);
-      bomb.add(spark);
+      const bombMat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: this.bombFrames[0],
+          transparent: true,
+          depthWrite: false,
+        }),
+      );
+      const bombSprite = new THREE.Sprite(bombMat);
+      bombSprite.scale.set(1.85, 1.85, 1);
+      bomb.add(bombSprite);
       root.add(bomb);
 
       // Directional Cut Halo Ring + Arrow
@@ -1088,6 +1137,8 @@ export class FruitSaberWorld3D {
       this.targetSlots.push({
         root,
         modelGroups: { watermelon, apple, orange, pineapple, star, bomb },
+        bombSprite,
+        bombMat,
         arrowGroup,
         arrowMesh,
         arrowMat,
@@ -1170,6 +1221,30 @@ export class FruitSaberWorld3D {
         vz: 0,
         life: 0,
         maxLife: 0.55,
+      });
+    }
+  }
+
+  private buildExplosionPool(): void {
+    for (let i = 0; i < EXPLOSION_POOL_SIZE; i++) {
+      const mat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: this.explosionFrames[0],
+          transparent: true,
+          opacity: 1,
+          depthWrite: false,
+        }),
+      );
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      this.scene.add(sprite);
+      this.explosionSlots.push({
+        active: false,
+        sprite,
+        mat,
+        elapsed: 0,
+        duration: 0.78,
+        baseScale: 3.3,
       });
     }
   }
@@ -1300,6 +1375,34 @@ export class FruitSaberWorld3D {
     }
   }
 
+  public spawnBombExplosion(x: number, y: number, z: number): void {
+    let chosen: ExplosionSlot | null = null;
+    for (const ex of this.explosionSlots) {
+      if (!ex.active) {
+        chosen = ex;
+        break;
+      }
+    }
+    if (!chosen) {
+      chosen = this.explosionSlots[0];
+    }
+    if (!chosen) return;
+
+    const frameDur =
+      this.explosionFrames.length > 0 ? this.explosionFrames.length / Math.max(12, this.explosionFps) : 0.68;
+
+    chosen.active = true;
+    chosen.elapsed = 0;
+    chosen.duration = frameDur + 0.14;
+    chosen.baseScale = 3.25;
+    chosen.mat.opacity = 1;
+    chosen.mat.map = this.explosionFrames[0];
+    chosen.mat.needsUpdate = true;
+    chosen.sprite.position.set(x, y, Math.min(2.35, z + 0.35));
+    chosen.sprite.scale.set(chosen.baseScale, chosen.baseScale, 1);
+    chosen.sprite.visible = true;
+  }
+
   public spawnSliceBurst(
     kind: FruitTargetKind,
     x: number,
@@ -1310,7 +1413,9 @@ export class FruitSaberWorld3D {
   ): void {
     const juiceHex = JUICE_COLORS[kind];
 
-    if (kind !== 'bomb' && kind !== 'star') {
+    if (kind === 'bomb') {
+      this.spawnBombExplosion(x, y, z);
+    } else if (kind !== 'star') {
       const len = Math.hypot(slashVx, slashVy) || 1;
       const nx = -slashVy / len;
       const ny = slashVx / len;
@@ -1349,20 +1454,22 @@ export class FruitSaberWorld3D {
     }
 
     let dropsSpawned = 0;
-    const needed = kind === 'star' ? 12 : 9;
+    const needed = kind === 'bomb' ? 16 : kind === 'star' ? 12 : 9;
     for (let i = 0; i < this.splashSlots.length && dropsSpawned < needed; i++) {
       const s = this.splashSlots[i];
       if (s.active) continue;
       s.active = true;
-      s.life = 0.55;
-      s.maxLife = 0.55;
-      s.mat.color.setHex(juiceHex);
+      s.life = kind === 'bomb' ? 0.65 : 0.55;
+      s.maxLife = s.life;
+      s.mat.color.setHex(
+        kind === 'bomb' ? (dropsSpawned % 2 === 0 ? 0xfacc15 : 0xf97316) : juiceHex,
+      );
       s.mat.opacity = 0.95;
       s.mesh.position.set(x, y, z);
-      s.mesh.scale.setScalar(kind === 'bomb' ? 1.5 : 0.8 + Math.random() * 0.65);
+      s.mesh.scale.setScalar(kind === 'bomb' ? 1.35 + Math.random() * 0.65 : 0.8 + Math.random() * 0.65);
       s.mesh.visible = true;
       const ang = Math.random() * Math.PI * 2;
-      const spd = 2.0 + Math.random() * 3.4;
+      const spd = (kind === 'bomb' ? 2.8 : 2.0) + Math.random() * 3.8;
       s.vx = Math.cos(ang) * spd + slashVx * 0.12;
       s.vy = Math.sin(ang) * spd + 1.8;
       s.vz = (Math.random() - 0.3) * 2.5;
@@ -1420,33 +1527,46 @@ export class FruitSaberWorld3D {
         const g = slot.modelGroups[k];
         if (k === data.kind) {
           g.visible = true;
-          g.rotation.set(data.rotX, data.rotY, data.rotZ);
+          if (k === 'bomb') {
+            g.rotation.set(0, 0, 0);
+          } else {
+            g.rotation.set(data.rotX, data.rotY, data.rotZ);
+          }
         } else {
           g.visible = false;
         }
       }
 
-      const pulse = 1 + data.highlight * 0.16 + Math.sin(elapsedSec * 7 + i) * 0.04;
-      slot.arrowGroup.scale.setScalar(pulse);
-      if (data.kind === 'bomb') {
-        slot.ringMat.color.setHex(0xef4444);
-        slot.arrowMat.color.setHex(0xfca5a5);
-        slot.arrowMesh.visible = false;
-        slot.bombWarnMesh.visible = true;
-        slot.bombWarnMesh.rotation.z = elapsedSec * 2.5;
-      } else if (data.direction === 'any') {
-        slot.ringMat.color.setHex(0xfacc15);
-        slot.arrowMat.color.setHex(0xffffff);
-        slot.arrowMesh.visible = false;
-        slot.bombWarnMesh.visible = true;
-        slot.bombWarnMesh.rotation.z = elapsedSec * 3.5;
+      if (data.kind === 'bomb' && this.bombFrames.length > 0) {
+        const bombIdx =
+          Math.floor(elapsedSec * this.bombFps + i * 3) % this.bombFrames.length;
+        const nextTex = this.bombFrames[bombIdx];
+        if (slot.bombMat.map !== nextTex) {
+          slot.bombMat.map = nextTex;
+        }
+        slot.bombMat.rotation = Math.sin(elapsedSec * 5 + i) * 0.1;
+      }
+
+      if (!this.showDirectionalHints || data.kind === 'bomb') {
+        slot.arrowGroup.visible = false;
       } else {
-        const isHoriz = data.direction === 'left' || data.direction === 'right';
-        slot.ringMat.color.setHex(isHoriz ? 0x38bdf8 : 0xfacc15);
-        slot.arrowMat.color.setHex(0xffffff);
-        slot.arrowMesh.visible = true;
-        slot.bombWarnMesh.visible = false;
-        slot.arrowMesh.rotation.z = directionToAngleZ(data.direction);
+        slot.arrowGroup.visible = true;
+        const pulse = 1 + data.highlight * 0.16 + Math.sin(elapsedSec * 7 + i) * 0.04;
+        slot.arrowGroup.scale.setScalar(pulse);
+        if (data.direction === 'any') {
+          slot.ringMat.color.setHex(0xfacc15);
+          slot.arrowMat.color.setHex(0xffffff);
+          slot.arrowMesh.visible = false;
+          slot.bombWarnMesh.visible = true;
+          slot.bombWarnMesh.rotation.z = elapsedSec * 3.5;
+        } else {
+          const isHoriz = data.direction === 'left' || data.direction === 'right';
+          slot.ringMat.color.setHex(isHoriz ? 0x38bdf8 : 0xfacc15);
+          slot.arrowMat.color.setHex(0xffffff);
+          slot.arrowMesh.visible = true;
+          slot.bombWarnMesh.visible = false;
+          slot.arrowMesh.rotation.z = directionToAngleZ(data.direction);
+        }
       }
     }
 
@@ -1527,6 +1647,38 @@ export class FruitSaberWorld3D {
       s.mesh.position.y += s.vy * dt;
       s.mesh.position.z += s.vz * dt;
       s.mat.opacity = (s.life / s.maxLife) * 0.95;
+    }
+
+    for (const ex of this.explosionSlots) {
+      if (!ex.active) continue;
+      ex.elapsed += dt;
+      if (ex.elapsed >= ex.duration) {
+        ex.active = false;
+        ex.sprite.visible = false;
+        continue;
+      }
+      const totalFrames = this.explosionFrames.length;
+      if (totalFrames > 0) {
+        const frameIdx = Math.min(
+          totalFrames - 1,
+          Math.floor(ex.elapsed * this.explosionFps),
+        );
+        const nextTex = this.explosionFrames[frameIdx];
+        if (ex.mat.map !== nextTex) {
+          ex.mat.map = nextTex;
+        }
+      }
+      const tailRemain = ex.duration - ex.elapsed;
+      if (tailRemain < 0.16) {
+        const fade = Math.max(0, tailRemain / 0.16);
+        ex.mat.opacity = fade;
+        const sc = ex.baseScale * (0.9 + fade * 0.15);
+        ex.sprite.scale.set(sc, sc, 1);
+      } else {
+        ex.mat.opacity = 1;
+        const pop = ex.baseScale * Math.min(1.08, 0.85 + ex.elapsed * 0.65);
+        ex.sprite.scale.set(pop, pop, 1);
+      }
     }
 
     for (const p of this.petals) {

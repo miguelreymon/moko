@@ -203,6 +203,7 @@ export function SingleScreenMode({
     (activeGame === 'fruit-catcher' ||
       activeGame === 'fruit-catcher-3d' ||
       activeGame === 'fruit-saber' ||
+      activeGame === 'fruit-saber-libre' ||
       activeGame === 'super-goalkeeper' ||
       activeGame === 'super-goalkeeper-2d' ||
       activeGame === 'topo-loco' ||
@@ -477,6 +478,17 @@ export function SingleScreenMode({
               }`}
             >
               Sable Mágico
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('fruit-saber-libre')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'fruit-saber-libre'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Sable Sin Flechas
             </button>
             <button
               type="button"
@@ -788,6 +800,17 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  variant="arrows"
+                  onSwitchVariant={() => switchGameClean('fruit-saber-libre')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'fruit-saber-libre' ? (
+                <FruitSaberGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  variant="libre"
+                  onSwitchVariant={() => switchGameClean('fruit-saber')}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'super-goalkeeper' ? (

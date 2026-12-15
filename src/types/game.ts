@@ -85,6 +85,7 @@ export type GameId =
   | 'fruit-catcher'
   | 'fruit-catcher-3d'
   | 'fruit-saber'
+  | 'fruit-saber-libre'
   | 'super-goalkeeper'
   | 'super-goalkeeper-2d'
   | 'topo-loco'

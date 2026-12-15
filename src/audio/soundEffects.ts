@@ -326,6 +326,52 @@ class SoundEffectsEngine {
     this.playTone(base * 1.498, 0.12, 'sine', 0.18, 0.045);
   }
 
+  public playBombExplosion(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Deep boom sub-oscillator
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(150, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.28, now + 0.015);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.44);
+
+    // Filtered noise burst for cartoon explosion crackle
+    const sampleRate = ctx.sampleRate;
+    const len = Math.floor(sampleRate * 0.36);
+    const buffer = ctx.createBuffer(1, len, sampleRate);
+    const ch = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.4);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.35);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.26, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.38);
+  }
+
   public playAchievementUnlock(): void {
     this.playTone(523.25, 0.09, 'triangle', 0.15, 0);
     this.playTone(659.25, 0.09, 'triangle', 0.15, 0.08);

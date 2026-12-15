@@ -851,6 +851,20 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                variant="arrows"
+                onSwitchVariant={() => handleLaunchGame('fruit-saber-libre')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'fruit-saber-libre' ? (
+              <FruitSaberGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                variant="libre"
+                onSwitchVariant={() => handleLaunchGame('fruit-saber')}
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />

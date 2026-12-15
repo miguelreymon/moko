@@ -478,6 +478,7 @@ export function MobileControllerMode({
             (tvGameState.game === 'fruit-catcher' ||
               tvGameState.game === 'fruit-catcher-3d' ||
               tvGameState.game === 'fruit-saber' ||
+              tvGameState.game === 'fruit-saber-libre' ||
               tvGameState.game === 'pose-dojo-3d' ||
               tvGameState.game === 'ar-blocks' ||
               tvGameState.game === 'super-goalkeeper' ||
@@ -499,7 +500,7 @@ export function MobileControllerMode({
                     ? `🥋 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
                     : tvGameState.game === 'floor-is-lava-3d'
                       ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                      : tvGameState.game === 'fruit-saber'
+                      : tvGameState.game === 'fruit-saber' || tvGameState.game === 'fruit-saber-libre'
                         ? `⚔️ 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
                         : tvGameState.game === 'fruit-catcher' || tvGameState.game === 'fruit-catcher-3d'
                           ? `🍎 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`

@@ -43,8 +43,14 @@ const EXTRA_GAMES: {
   colorClass: string;
 }[] = [
   {
+    id: 'fruit-saber-libre',
+    title: '⚔️ Ninja de Frutas (Sin Flechas)',
+    subtitle: 'Corta frutas al vuelo en cualquier dirección sin círculos ni flechas y esquiva las bombas explosivas.',
+    colorClass: 'bg-emerald-500 text-slate-950',
+  },
+  {
     id: 'fruit-saber',
-    title: '⚔️ Ninja de Frutas / Sable Mágico',
+    title: '⚔️ Ninja de Frutas (Con Flechas)',
     subtitle: 'Vuelan frutas hacia ti en el dojo: córtalas en la dirección de la flecha para encadenar combos.',
     colorClass: 'bg-[#0055FF] text-white',
   },
@@ -121,6 +127,7 @@ export function TorneosHubGame({
 
   const handleRandomPlay = () => {
     const pool: GameId[] = [
+      'fruit-saber-libre',
       'fruit-saber',
       'topo-loco',
       'pose-dojo-3d',

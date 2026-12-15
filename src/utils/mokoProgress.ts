@@ -34,7 +34,8 @@ export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> =
   'ar-blocks': { title: '¡No Toques los Bloques! (Cámara)', unit: 'rondas' },
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
-  'fruit-saber': { title: 'Ninja de Frutas · Sable Mágico', unit: 'pts' },
+  'fruit-saber': { title: 'Ninja de Frutas · Con Flechas', unit: 'pts' },
+  'fruit-saber-libre': { title: 'Ninja de Frutas · Sin Flechas', unit: 'pts' },
   'super-goalkeeper': { title: 'Súper Portero 3D', unit: 'paradas' },
   'super-goalkeeper-2d': { title: 'Súper Portero (Estadio + Público)', unit: 'paradas' },
   'topo-loco': { title: '¡Topo Loco!', unit: 'topos' },
@@ -152,7 +153,11 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     description: 'Consigue 25 puntos o más cortando frutas en Ninja de Frutas / Sable Mágico.',
     badgeColor: '#0EA5E9',
     targetText: '25 pts en Sable Mágico',
-    isUnlocked: (s) => (s.records['fruit-saber']?.bestScore ?? 0) >= 25,
+    isUnlocked: (s) =>
+      Math.max(
+        s.records['fruit-saber']?.bestScore ?? 0,
+        s.records['fruit-saber-libre']?.bestScore ?? 0,
+      ) >= 25,
   },
   {
     id: 'duo-party',

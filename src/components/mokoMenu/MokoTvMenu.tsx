@@ -834,6 +834,7 @@ export function MokoTvMenu({
                   progress.records['fruit-catcher']?.bestScore ?? 0,
                   progress.records['fruit-catcher-3d']?.bestScore ?? 0,
                   progress.records['fruit-saber']?.bestScore ?? 0,
+                  progress.records['fruit-saber-libre']?.bestScore ?? 0,
                 )
               : item.gameId === 'moko-dance'
                 ? Math.max(
@@ -1248,14 +1249,14 @@ export function MokoTvMenu({
       {/* CAZAFRUTAS 2D / 3D / SABLE MÁGICO PICKER MODAL */}
       {modal === 'fruit-picker' && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-3xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-4xl w-full shadow-[0_12px_0_#002B80] space-y-5 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
                   🍎 Elige Juego de Frutas
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
-                  Atrapa frutas o córtalas al vuelo con el nuevo Sable Mágico
+                  Atrapa frutas o córtalas al vuelo con el Sable Mágico (con o sin flechas)
                 </p>
               </div>
               <button
@@ -1268,7 +1269,29 @@ export function MokoTvMenu({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('fruit-saber-libre');
+                }}
+                className="text-left rounded-3xl border-4 border-emerald-500 bg-gradient-to-b from-emerald-100 to-lime-100 hover:brightness-105 p-5 shadow-[0_6px_0_#15803D] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold">
+                  NUEVO · SIN FLECHAS
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  ⚔️ Ninja Libre
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Sin círculos ni flechas: corta cualquier fruta al vuelo y esquiva las bombas explosivas.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-emerald-800">
+                  Jugar Sin Flechas →
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1278,16 +1301,16 @@ export function MokoTvMenu({
                 className="text-left rounded-3xl border-4 border-[#FACC15] bg-gradient-to-b from-sky-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#B45309] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
-                  NUEVO · SABLE MÁGICO
+                  CON FLECHAS
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
-                  ⚔️ Ninja de Frutas
+                  ⚔️ Ninja Flechas
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
                   Vuelan hacia la cámara: córtalas en la dirección de la flecha para sumar combos.
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
-                  Jugar Sable Mágico →
+                  Jugar Con Flechas →
                 </div>
               </button>
 
