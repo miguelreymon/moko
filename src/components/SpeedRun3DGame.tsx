@@ -799,7 +799,7 @@ export function SpeedRun3DGame({
         racer.laneCooldown = Math.max(0, racer.laneCooldown - dt);
         racer.jumpEdgeCooldown = Math.max(0, racer.jumpEdgeCooldown - dt);
 
-        if (laneHint && playerCountRef.current === 1) {
+        if (laneHint) {
           racer.laneIdx = laneHint === 'MOVE_LEFT' ? 0 : laneHint === 'MOVE_RIGHT' ? 2 : 1;
         } else if (racer.laneCooldown <= 0) {
           if (actions.includes('MOVE_LEFT')) {
@@ -826,14 +826,18 @@ export function SpeedRun3DGame({
       };
 
       if (t1) {
-        processMotion(r1, t1.activeActions, playerCountRef.current === 1 ? t1.lane : null);
+        processMotion(r1, t1.activeActions, t1.calibrated ? t1.lane : null);
       }
 
       if (playerCountRef.current === 2) {
         if (t2) {
-          processMotion(r2, t2.activeActions, null);
+          processMotion(r2, t2.activeActions, t2.calibrated ? t2.lane : null);
         } else if (t1?.p2) {
-          processMotion(r2, t1.p2.activeActions, null);
+          processMotion(
+            r2,
+            t1.p2.activeActions,
+            t1.p2.calibrated ? (t1.p2.lane ?? null) : null,
+          );
         }
       }
     };
@@ -848,13 +852,25 @@ export function SpeedRun3DGame({
       spawnSmoke(racer.x, racer.y + 0.6, racer.z, 5);
     };
 
-    const stepRacerPhysics = (racer: RacerRuntime, rig: Character3DRig, dt: number, elapsedSec: number) => {
+    const stepRacerPhysics = (
+      racer: RacerRuntime,
+      otherRacer: RacerRuntime | null,
+      rig: Character3DRig,
+      dt: number,
+      elapsedSec: number,
+    ) => {
       racer.boostTimer = Math.max(0, racer.boostTimer - dt);
       racer.duckTimer = Math.max(0, racer.duckTimer - dt);
       racer.bonkTimer = Math.max(0, racer.bonkTimer - dt);
       racer.invulnTimer = Math.max(0, racer.invulnTimer - dt);
 
-      const targetX = LANE_X[racer.laneIdx];
+      const sameLaneOffset =
+        otherRacer && otherRacer.laneIdx === racer.laneIdx
+          ? racer.id === 1
+            ? -0.56
+            : 0.56
+          : 0;
+      const targetX = LANE_X[racer.laneIdx] + sameLaneOffset;
       racer.x = THREE.MathUtils.damp(racer.x, targetX, 11, dt);
 
       if (phaseRef.current === 'PLAYING' && !racer.finished) {
@@ -1126,18 +1142,36 @@ export function SpeedRun3DGame({
         applyPlayerInputs(r1, r2, dt);
       }
 
-      stepRacerPhysics(r1, blueRig, dt, elapsedSec);
+      stepRacerPhysics(r1, isSolo ? null : r2, blueRig, dt, elapsedSec);
       if (isSolo) {
         redRig.root.visible = false;
       } else {
         redRig.root.visible = true;
-        stepRacerPhysics(r2, redRig, dt, elapsedSec);
+        stepRacerPhysics(r2, r1, redRig, dt, elapsedSec);
+
+        // Keep trailing kid comfortably in view during 2-player races
+        if (phaseRef.current === 'PLAYING' && !r1.finished && !r2.finished) {
+          const leader = r1.z <= r2.z ? r1 : r2;
+          const trailer = r1.z <= r2.z ? r2 : r1;
+          if (trailer.z - leader.z > 14.5) {
+            trailer.z = leader.z + 9.0;
+            const safeFloor = findGroundUnder(world, trailer.x, trailer.z, 6);
+            if (safeFloor !== null) {
+              trailer.y = safeFloor;
+              trailer.vy = 0;
+              trailer.grounded = true;
+            }
+            trailer.invulnTimer = Math.max(trailer.invulnTimer, 0.9);
+            spawnSmoke(trailer.x, trailer.y + 0.4, trailer.z, 3);
+          }
+        }
       }
 
       // Distance-cull & animate world elements around leadZ so fogged/passed meshes skip GPU draw calls
       const cullZ = isSolo ? r1.z : Math.min(r1.z, r2.z);
+      const trailCullZ = isSolo ? r1.z : Math.max(r1.z, r2.z);
       const minVisZ = cullZ - 175;
-      const maxVisZ = cullZ + 14;
+      const maxVisZ = trailCullZ + 16;
 
       for (const obs of world.obstacles) {
         const inRange = obs.z <= maxVisZ && obs.z >= minVisZ;
@@ -1224,12 +1258,15 @@ export function SpeedRun3DGame({
         }
       }
 
-      // Straight-ahead frontal chase camera (no side offset!)
+      // Straight-ahead frontal chase camera (keeps both kids framed in 2P mode)
       const leadZ = isSolo ? r1.z : Math.min(r1.z, r2.z);
+      const trailZ = isSolo ? r1.z : Math.max(r1.z, r2.z);
+      const zGap = Math.max(0, trailZ - leadZ);
+      const extraBack = isSolo ? 0 : Math.min(4.8, zGap * 0.46);
       const avgX = isSolo ? r1.x : (r1.x + r2.x) * 0.5;
       const leadY = Math.max(0, Math.min(4.5, isSolo ? r1.y : (r1.y + r2.y) * 0.5));
 
-      _camDesiredPos.set(avgX * 0.5, leadY + 4.2, leadZ + 8.0);
+      _camDesiredPos.set(avgX * 0.5, leadY + 4.2 + extraBack * 0.2, leadZ + 8.0 + extraBack);
       camera.position.lerp(_camDesiredPos, 1 - Math.exp(-6.0 * dt));
 
       _camTarget.set(avgX * 0.35, leadY + 1.35, leadZ - 14.0);

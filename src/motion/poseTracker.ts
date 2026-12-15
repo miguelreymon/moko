@@ -47,9 +47,9 @@ async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
         },
         runningMode: 'VIDEO',
         numPoses,
-        minPoseDetectionConfidence: 0.42,
-        minPosePresenceConfidence: 0.42,
-        minTrackingConfidence: 0.42,
+        minPoseDetectionConfidence: numPoses === 2 ? 0.36 : 0.42,
+        minPosePresenceConfidence: numPoses === 2 ? 0.36 : 0.42,
+        minTrackingConfidence: numPoses === 2 ? 0.38 : 0.42,
       });
 
     try {
@@ -88,6 +88,7 @@ function drawSkeletonOnCtx(
   landmarks: NormalizedLandmark[] | undefined,
   activeColor: string,
   headColor: string,
+  badgeLabel?: string,
 ): void {
   if (!landmarks || landmarks.length < 27) return;
 
@@ -98,7 +99,7 @@ function drawSkeletonOnCtx(
   for (const [a, b] of SKELETON_CONNECTIONS) {
     const p1 = landmarks[a];
     const p2 = landmarks[b];
-    if ((p1?.visibility ?? 0) < 0.25 || (p2?.visibility ?? 0) < 0.25) continue;
+    if ((p1?.visibility ?? 0) < 0.22 || (p2?.visibility ?? 0) < 0.22) continue;
     ctx.beginPath();
     ctx.moveTo(p1.x * width, p1.y * height);
     ctx.lineTo(p2.x * width, p2.y * height);
@@ -107,19 +108,76 @@ function drawSkeletonOnCtx(
 
   for (const idx of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26]) {
     const p = landmarks[idx];
-    if ((p?.visibility ?? 0) < 0.25) continue;
+    if ((p?.visibility ?? 0) < 0.22) continue;
     ctx.fillStyle = idx === 0 ? headColor : '#ffffff';
     ctx.beginPath();
     ctx.arc(p.x * width, p.y * height, idx === 0 ? 7 : 5, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  if (badgeLabel && landmarks[0] && (landmarks[0].visibility ?? 0) >= 0.2) {
+    const bx = landmarks[0].x * width;
+    const by = Math.max(18, landmarks[0].y * height - 24);
+    ctx.save();
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const w = 30;
+    const h = 20;
+    ctx.fillStyle = headColor;
+    ctx.beginPath();
+    ctx.roundRect(bx - w / 2, by - h / 2, w, h, 8);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText(badgeLabel, bx, by + 0.5);
+    ctx.restore();
+  }
 }
 
-function getPoseCenterX(landmarks: NormalizedLandmark[]): number {
+interface StickyPoseAnchor {
+  x: number;
+  y: number;
+  width: number;
+  at: number;
+}
+
+const STICKY_IDENTITY_TTL_MS = 4500;
+
+function extractPoseAnchor(landmarks: NormalizedLandmark[]): {
+  x: number;
+  y: number;
+  width: number;
+} {
   const ls = landmarks[11];
   const rs = landmarks[12];
-  if (ls && rs) return (ls.x + rs.x) / 2;
-  return landmarks[0]?.x ?? 0.5;
+  const lh = landmarks[23];
+  const rh = landmarks[24];
+  const nose = landmarks[0];
+
+  const hasShoulders = Boolean(ls && rs && (ls.visibility ?? 0) >= 0.2 && (rs.visibility ?? 0) >= 0.2);
+  const hasHips = Boolean(lh && rh && (lh.visibility ?? 0) >= 0.2 && (rh.visibility ?? 0) >= 0.2);
+
+  const sx = hasShoulders ? (ls.x + rs.x) * 0.5 : (nose?.x ?? 0.5);
+  const sy = hasShoulders ? (ls.y + rs.y) * 0.5 : (nose?.y ?? 0.35) + 0.1;
+
+  const x = hasHips ? (sx + (lh.x + rh.x) * 0.5) * 0.5 : sx;
+  const y = hasHips ? (sy + (lh.y + rh.y) * 0.5) * 0.5 : sy + 0.08;
+  const width = hasShoulders ? Math.max(0.06, Math.abs(ls.x - rs.x)) : 0.14;
+
+  return { x, y, width };
+}
+
+function anchorDistance(
+  pose: { x: number; y: number; width: number },
+  anchor: StickyPoseAnchor,
+): number {
+  const dx = (pose.x - anchor.x) * 1.2;
+  const dy = pose.y - anchor.y;
+  const dw = Math.abs(pose.width - anchor.width) * 0.45;
+  return Math.hypot(dx, dy) + dw;
 }
 
 export interface PoseSessionController {
@@ -166,6 +224,8 @@ export async function startPoseTrackingSession(options: {
 
   const detectorP1 = new FullBodyMotionDetector();
   const detectorP2 = new FullBodyMotionDetector();
+  let stickyP1: StickyPoseAnchor | null = null;
+  let stickyP2: StickyPoseAnchor | null = null;
 
   try {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -218,6 +278,7 @@ export async function startPoseTrackingSession(options: {
     let fpsWindowStart = performance.now();
     let prevEmitSig = '';
     let prevSkel: Array<{ x: number; y: number }> | undefined;
+    let prevSkelP2: Array<{ x: number; y: number }> | undefined;
 
     const previewCanvas = document.createElement('canvas');
     previewCanvas.width = 128;
@@ -248,14 +309,129 @@ export async function startPoseTrackingSession(options: {
         if (maxPoses === 1) {
           p1Landmarks = rawPoses[0];
         } else {
-          // Split left (< 0.5) = P1 Blue, right (>= 0.5) = P2 Red
-          for (const pose of rawPoses) {
-            const cx = getPoseCenterX(pose);
-            if (cx < 0.5 && !p1Landmarks) {
-              p1Landmarks = pose;
-            } else if (cx >= 0.5 && !p2Landmarks) {
-              p2Landmarks = pose;
+          // Sticky identity tracking so P1 (left/blue) and P2 (right/red) stay locked per child
+          const p1Fresh =
+            stickyP1 !== null && tsNow - stickyP1.at <= STICKY_IDENTITY_TTL_MS ? stickyP1 : null;
+          const p2Fresh =
+            stickyP2 !== null && tsNow - stickyP2.at <= STICKY_IDENTITY_TTL_MS ? stickyP2 : null;
+
+          const candidates = rawPoses.map((pose) => ({
+            pose,
+            anchor: extractPoseAnchor(pose),
+          }));
+
+          // If extra background bodies ever appear, keep the 2 closest to known anchors / largest in foreground
+          if (candidates.length > 2) {
+            candidates.sort((a, b) => {
+              const scoreA =
+                (p1Fresh ? Math.min(anchorDistance(a.anchor, p1Fresh), 1) : 0) +
+                (p2Fresh ? Math.min(anchorDistance(a.anchor, p2Fresh), 1) : 0) -
+                a.anchor.width * 1.5;
+              const scoreB =
+                (p1Fresh ? Math.min(anchorDistance(b.anchor, p1Fresh), 1) : 0) +
+                (p2Fresh ? Math.min(anchorDistance(b.anchor, p2Fresh), 1) : 0) -
+                b.anchor.width * 1.5;
+              return scoreA - scoreB;
+            });
+            candidates.length = 2;
+          }
+
+          if (candidates.length === 2) {
+            const [c0, c1] = candidates;
+            if (p1Fresh && p2Fresh) {
+              const cost01 =
+                anchorDistance(c0.anchor, p1Fresh) + anchorDistance(c1.anchor, p2Fresh);
+              const cost10 =
+                anchorDistance(c1.anchor, p1Fresh) + anchorDistance(c0.anchor, p2Fresh);
+              if (cost01 <= cost10) {
+                p1Landmarks = c0.pose;
+                p2Landmarks = c1.pose;
+              } else {
+                p1Landmarks = c1.pose;
+                p2Landmarks = c0.pose;
+              }
+            } else if (p1Fresh) {
+              const d0 = anchorDistance(c0.anchor, p1Fresh);
+              const d1 = anchorDistance(c1.anchor, p1Fresh);
+              if (d0 <= d1) {
+                p1Landmarks = c0.pose;
+                p2Landmarks = c1.pose;
+              } else {
+                p1Landmarks = c1.pose;
+                p2Landmarks = c0.pose;
+              }
+            } else if (p2Fresh) {
+              const d0 = anchorDistance(c0.anchor, p2Fresh);
+              const d1 = anchorDistance(c1.anchor, p2Fresh);
+              if (d0 <= d1) {
+                p2Landmarks = c0.pose;
+                p1Landmarks = c1.pose;
+              } else {
+                p2Landmarks = c1.pose;
+                p1Landmarks = c0.pose;
+              }
+            } else {
+              // Fresh start: always pair leftmost -> P1, rightmost -> P2 (never drop either pose)
+              if (c0.anchor.x <= c1.anchor.x) {
+                p1Landmarks = c0.pose;
+                p2Landmarks = c1.pose;
+              } else {
+                p1Landmarks = c1.pose;
+                p2Landmarks = c0.pose;
+              }
             }
+          } else if (candidates.length === 1) {
+            const [c0] = candidates;
+            if (p1Fresh && p2Fresh) {
+              const d1 = anchorDistance(c0.anchor, p1Fresh);
+              const d2 = anchorDistance(c0.anchor, p2Fresh);
+              if (Math.min(d1, d2) < 0.48) {
+                if (d1 <= d2) p1Landmarks = c0.pose;
+                else p2Landmarks = c0.pose;
+              } else if (c0.anchor.x < 0.5) {
+                p1Landmarks = c0.pose;
+              } else {
+                p2Landmarks = c0.pose;
+              }
+            } else if (p1Fresh) {
+              if (anchorDistance(c0.anchor, p1Fresh) < 0.46 || c0.anchor.x < 0.55) {
+                p1Landmarks = c0.pose;
+              } else {
+                p2Landmarks = c0.pose;
+              }
+            } else if (p2Fresh) {
+              if (anchorDistance(c0.anchor, p2Fresh) < 0.46 || c0.anchor.x > 0.45) {
+                p2Landmarks = c0.pose;
+              } else {
+                p1Landmarks = c0.pose;
+              }
+            } else {
+              if (c0.anchor.x < 0.5) p1Landmarks = c0.pose;
+              else p2Landmarks = c0.pose;
+            }
+          }
+
+          if (p1Landmarks) {
+            const a1 = extractPoseAnchor(p1Landmarks);
+            stickyP1 = stickyP1
+              ? {
+                  x: stickyP1.x * 0.45 + a1.x * 0.55,
+                  y: stickyP1.y * 0.45 + a1.y * 0.55,
+                  width: stickyP1.width * 0.65 + a1.width * 0.35,
+                  at: tsNow,
+                }
+              : { ...a1, at: tsNow };
+          }
+          if (p2Landmarks) {
+            const a2 = extractPoseAnchor(p2Landmarks);
+            stickyP2 = stickyP2
+              ? {
+                  x: stickyP2.x * 0.45 + a2.x * 0.55,
+                  y: stickyP2.y * 0.45 + a2.y * 0.55,
+                  width: stickyP2.width * 0.65 + a2.width * 0.35,
+                  at: tsNow,
+                }
+              : { ...a2, at: tsNow };
           }
         }
 
@@ -267,6 +443,8 @@ export async function startPoseTrackingSession(options: {
           p1Packet.p2 = {
             calibrated: p2Packet.calibrated,
             calibrationProgress: p2Packet.calibrationProgress,
+            calibrationStatus: p2Packet.calibrationStatus,
+            lane: p2Packet.lane,
             activeActions: p2Packet.activeActions,
             primaryAction: p2Packet.primaryAction,
             jumpSeq: p2Packet.jumpSeq,
@@ -284,19 +462,21 @@ export async function startPoseTrackingSession(options: {
           }
           skeletonCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
           if (maxPoses === 2) {
-            // Subtle center split guide
+            // Subtle center guide ticks (kids stay tracked by sticky identity even if arms cross center)
             skeletonCtx.save();
-            skeletonCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            skeletonCtx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
             skeletonCtx.lineWidth = 2;
-            skeletonCtx.setLineDash([8, 8]);
+            skeletonCtx.setLineDash([6, 8]);
             skeletonCtx.beginPath();
-            skeletonCtx.moveTo(canvasEl.width / 2, 0);
-            skeletonCtx.lineTo(canvasEl.width / 2, canvasEl.height);
+            skeletonCtx.moveTo(canvasEl.width / 2, 12);
+            skeletonCtx.lineTo(canvasEl.width / 2, 54);
+            skeletonCtx.moveTo(canvasEl.width / 2, canvasEl.height - 54);
+            skeletonCtx.lineTo(canvasEl.width / 2, canvasEl.height - 12);
             skeletonCtx.stroke();
             skeletonCtx.restore();
 
-            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p1Landmarks, '#38bdf8', '#60a5fa');
-            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p2Landmarks, '#fb7185', '#f87171');
+            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p1Landmarks, '#38bdf8', '#60a5fa', 'J1');
+            drawSkeletonOnCtx(skeletonCtx, canvasEl.width, canvasEl.height, p2Landmarks, '#fb7185', '#f87171', 'J2');
           } else {
             const color =
               playerSlot === 2
@@ -310,24 +490,35 @@ export async function startPoseTrackingSession(options: {
           }
         }
 
-        // Skip redundant telemetry packets when user is completely stationary (send >= 5.5Hz heartbeat)
-        const sig = `${p1Packet.calibrated ? 1 : 0}:${p1Packet.primaryAction}:${p1Packet.lane ?? ''}:${p1Packet.jumpSeq}:${p1Packet.p2?.primaryAction ?? ''}:${p1Packet.p2?.jumpSeq ?? ''}:${p1Packet.p2?.calibrated ? 1 : 0}`;
-        let maxSkelDelta = 1;
+        // Skip redundant telemetry packets when ALL tracked players are stationary (send >= 10Hz heartbeat)
+        const sig = `${p1Packet.calibrated ? 1 : 0}:${p1Packet.primaryAction}:${p1Packet.lane ?? ''}:${p1Packet.jumpSeq}:${p1Packet.p2?.primaryAction ?? ''}:${p1Packet.p2?.lane ?? ''}:${p1Packet.p2?.jumpSeq ?? ''}:${p1Packet.p2?.calibrated ? 1 : 0}`;
+        let maxSkelDelta = p1Packet.skeleton || p1Packet.p2?.skeleton ? 0 : 1;
         if (p1Packet.skeleton && prevSkel && p1Packet.skeleton.length === prevSkel.length) {
-          maxSkelDelta = 0;
           for (let i = 0; i < p1Packet.skeleton.length; i++) {
             const dx = Math.abs(p1Packet.skeleton[i].x - prevSkel[i].x);
             const dy = Math.abs(p1Packet.skeleton[i].y - prevSkel[i].y);
             if (dx > maxSkelDelta) maxSkelDelta = dx;
             if (dy > maxSkelDelta) maxSkelDelta = dy;
           }
+        } else if (Boolean(p1Packet.skeleton) !== Boolean(prevSkel)) {
+          maxSkelDelta = 1;
+        }
+        if (p1Packet.p2?.skeleton && prevSkelP2 && p1Packet.p2.skeleton.length === prevSkelP2.length) {
+          for (let i = 0; i < p1Packet.p2.skeleton.length; i++) {
+            const dx = Math.abs(p1Packet.p2.skeleton[i].x - prevSkelP2[i].x);
+            const dy = Math.abs(p1Packet.p2.skeleton[i].y - prevSkelP2[i].y);
+            if (dx > maxSkelDelta) maxSkelDelta = dx;
+            if (dy > maxSkelDelta) maxSkelDelta = dy;
+          }
+        } else if (Boolean(p1Packet.p2?.skeleton) !== Boolean(prevSkelP2)) {
+          maxSkelDelta = 1;
         }
         const isStationary =
           sig === prevEmitSig &&
           maxSkelDelta < 0.002 &&
           p1Packet.calibrated &&
           p1Packet.primaryAction === 'IDLE' &&
-          (!p1Packet.p2 || p1Packet.p2.primaryAction === 'IDLE');
+          (!p1Packet.p2 || (p1Packet.p2.calibrated && p1Packet.p2.primaryAction === 'IDLE'));
 
         if (!isStationary || now - lastTelemetryEmitMs >= 100) {
           lastTelemetryEmitMs = now;
@@ -343,6 +534,18 @@ export async function startPoseTrackingSession(options: {
             }
           } else {
             prevSkel = undefined;
+          }
+          if (p1Packet.p2?.skeleton) {
+            if (!prevSkelP2 || prevSkelP2.length !== p1Packet.p2.skeleton.length) {
+              prevSkelP2 = p1Packet.p2.skeleton.map((pt) => ({ x: pt.x, y: pt.y }));
+            } else {
+              for (let i = 0; i < p1Packet.p2.skeleton.length; i++) {
+                prevSkelP2[i].x = p1Packet.p2.skeleton[i].x;
+                prevSkelP2[i].y = p1Packet.p2.skeleton[i].y;
+              }
+            }
+          } else {
+            prevSkelP2 = undefined;
           }
           onTelemetry(p1Packet);
         }
@@ -399,6 +602,8 @@ export async function startPoseTrackingSession(options: {
       }
     },
     recalibrate: () => {
+      stickyP1 = null;
+      stickyP2 = null;
       detectorP1.resetCalibration();
       detectorP2.resetCalibration();
     },

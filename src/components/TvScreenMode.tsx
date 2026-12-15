@@ -80,6 +80,9 @@ const FloorIsLava3DGame = lazy(() =>
 const Cazafrutas3DGame = lazy(() =>
   import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
 );
+const FruitSaberGame = lazy(() =>
+  import('./FruitSaberGame').then((m) => ({ default: m.FruitSaberGame })),
+);
 const CartoonJumpGame = lazy(() =>
   import('./CartoonJumpGame').then((m) => ({ default: m.CartoonJumpGame })),
 );
@@ -238,6 +241,21 @@ export function TvScreenMode({
   const setPlayerCount = useCallback((count: 1 | 2) => {
     saveStoredPlayerCount(count);
     setPlayerCountState(count);
+    const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
+      game: activeGameRef.current,
+      status: 'READY',
+      jumps: 0,
+      remainingSec: 0,
+      durationSec: 0,
+      playerCount: count,
+    };
+    const nextSnap: GameStateSnapshot = {
+      ...baseSnap,
+      playerCount: count,
+      previewEnabled: showCameraPreviewRef.current,
+    };
+    lastSnapshotRef.current = nextSnap;
+    wsClientRef.current?.sendGameState(nextSnap);
   }, []);
 
   const sync = useCueSyncEngine({
@@ -823,6 +841,16 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo2D={() => handleLaunchGame('fruit-catcher')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'fruit-saber' ? (
+              <FruitSaberGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />

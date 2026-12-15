@@ -60,6 +60,9 @@ const FloorIsLava3DGame = lazy(() =>
 const Cazafrutas3DGame = lazy(() =>
   import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
 );
+const FruitSaberGame = lazy(() =>
+  import('./FruitSaberGame').then((m) => ({ default: m.FruitSaberGame })),
+);
 const CartoonJumpGame = lazy(() =>
   import('./CartoonJumpGame').then((m) => ({ default: m.CartoonJumpGame })),
 );
@@ -199,6 +202,7 @@ export function SingleScreenMode({
   const maxPoses: 1 | 2 =
     (activeGame === 'fruit-catcher' ||
       activeGame === 'fruit-catcher-3d' ||
+      activeGame === 'fruit-saber' ||
       activeGame === 'super-goalkeeper' ||
       activeGame === 'super-goalkeeper-2d' ||
       activeGame === 'topo-loco' ||
@@ -240,23 +244,28 @@ export function SingleScreenMode({
         if (cancelled) return;
         liveTelemetryBus.publishTelemetry(packet);
 
-        const calChanged = packet.calibrated !== wasCalibratedRef.current;
-        if (packet.calibrated && !wasCalibratedRef.current) {
+        const isCalDone =
+          maxPoses === 2
+            ? Boolean(packet.calibrated && packet.p2?.calibrated)
+            : Boolean(packet.calibrated);
+        const calChanged = isCalDone !== wasCalibratedRef.current;
+        if (isCalDone && !wasCalibratedRef.current) {
           wasCalibratedRef.current = true;
           soundFx.playResumeSuccess();
-        } else if (!packet.calibrated) {
+        } else if (!isCalDone) {
           wasCalibratedRef.current = false;
         }
 
         const now = performance.now();
-        const actionChanged = packet.primaryAction !== lastUiActionRef.current;
+        const actionKey = `${packet.primaryAction}:${packet.p2?.primaryAction ?? ''}:${packet.calibrated ? 1 : 0}:${packet.p2?.calibrated ? 1 : 0}`;
+        const actionChanged = actionKey !== lastUiActionRef.current;
         if (
           calChanged ||
-          (!packet.calibrated && now - lastUiPushMsRef.current >= 160) ||
-          (packet.calibrated && actionChanged)
+          (!isCalDone && now - lastUiPushMsRef.current >= 140) ||
+          (isCalDone && actionChanged)
         ) {
           lastUiPushMsRef.current = now;
-          lastUiActionRef.current = packet.primaryAction;
+          lastUiActionRef.current = actionKey;
           setTelemetry(packet);
         }
       },
@@ -358,7 +367,11 @@ export function SingleScreenMode({
       ? ACTION_META[telemetry.primaryAction]
       : null;
 
-  const showCalibrationGate = !calibrationSkipped && !telemetry?.calibrated;
+  const showCalibrationGate =
+    !calibrationSkipped &&
+    (playerCount === 2
+      ? !(telemetry?.calibrated && telemetry?.p2?.calibrated)
+      : !telemetry?.calibrated);
 
   return (
     <div
@@ -453,6 +466,17 @@ export function SingleScreenMode({
               }`}
             >
               Cazafrutas 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('fruit-saber')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'fruit-saber'
+                  ? 'bg-sky-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Sable Mágico
             </button>
             <button
               type="button"
@@ -757,6 +781,13 @@ export function SingleScreenMode({
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   onSwitchTo2D={() => switchGameClean('fruit-catcher')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'fruit-saber' ? (
+                <FruitSaberGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'super-goalkeeper' ? (

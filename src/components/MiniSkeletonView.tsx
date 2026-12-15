@@ -96,6 +96,8 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
     const minIntervalMs = isTvPerfMode() ? 83 : 40;
     let pendingPkt: TelemetryPacket | null =
       telemetry ?? liveTelemetryBus.getLatest(1);
+    let pendingPkt2: TelemetryPacket | null =
+      liveTelemetryBus.getLatest(2);
     let pendingPreview: string | null =
       previewFrame ?? liveTelemetryBus.getLatestPreviewFrame();
     let dirtyTelemetry = true;
@@ -112,6 +114,7 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
       if (dirtyTelemetry) {
         dirtyTelemetry = false;
         const pkt = pendingPkt;
+        const pkt2 = pendingPkt2;
         const c = canvasRef.current;
         const ctx = ctxRef.current;
         if (c && ctx) {
@@ -119,8 +122,11 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
           const h = c.height;
           ctx.clearRect(0, 0, w, h);
 
-          if (connectedRef.current && pkt) {
-            if (pkt.p2) {
+          if (connectedRef.current && (pkt || pkt2)) {
+            const p2Skel = pkt?.p2?.skeleton ?? pkt2?.skeleton;
+            const p2Action = pkt?.p2?.primaryAction ?? pkt2?.primaryAction ?? 'IDLE';
+
+            if (p2Skel || pkt?.p2) {
               ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
               ctx.lineWidth = 1;
               ctx.beginPath();
@@ -129,15 +135,17 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
               ctx.stroke();
             }
 
-            const p1Color =
-              pkt.primaryAction === 'IDLE'
-                ? '#38bdf8'
-                : ACTION_META[pkt.primaryAction].accentHex;
-            drawCompactSkeleton(ctx, w, h, pkt.skeleton, p1Color, '#fbbf24');
+            if (pkt) {
+              const p1Color =
+                pkt.primaryAction === 'IDLE'
+                  ? '#38bdf8'
+                  : ACTION_META[pkt.primaryAction].accentHex;
+              drawCompactSkeleton(ctx, w, h, pkt.skeleton, p1Color, '#60a5fa');
+            }
 
-            if (pkt.p2?.skeleton) {
-              const p2Color = pkt.p2.primaryAction === 'JUMP' ? '#fbbf24' : '#fb7185';
-              drawCompactSkeleton(ctx, w, h, pkt.p2.skeleton, p2Color, '#fda4af');
+            if (p2Skel) {
+              const p2Color = p2Action === 'JUMP' ? '#fbbf24' : '#fb7185';
+              drawCompactSkeleton(ctx, w, h, p2Skel, p2Color, '#f87171');
             }
           }
         }
@@ -180,11 +188,13 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
     scheduleDraw();
 
     const unsubTel = liveTelemetryBus.subscribeTelemetry((pkt) => {
-      if (pkt.playerSlot !== 2) {
+      if (pkt.playerSlot === 2) {
+        pendingPkt2 = pkt;
+      } else {
         pendingPkt = pkt;
-        dirtyTelemetry = true;
-        scheduleDraw();
       }
+      dirtyTelemetry = true;
+      scheduleDraw();
     });
     const unsubPrev = liveTelemetryBus.subscribePreviewFrame((url) => {
       pendingPreview = url;

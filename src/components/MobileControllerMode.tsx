@@ -43,6 +43,7 @@ export function MobileControllerMode({
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPacket | null>(null);
+  const [dualCalSkipped, setDualCalSkipped] = useState(false);
   const [fps, setFps] = useState(0);
   const cameraLoad = useRealLoadProgress({
     isChunkLoaded: true,
@@ -108,6 +109,8 @@ export function MobileControllerMode({
     let cancelled = false;
     setCameraReady(false);
     setCameraError(null);
+    setDualCalSkipped(false);
+    wasCalibratedRef.current = false;
 
     startPoseTrackingSession({
       videoEl: videoRef.current,
@@ -133,7 +136,10 @@ export function MobileControllerMode({
         if (cancelled) return;
         wsClientRef.current?.sendTelemetry(packet);
 
-        const isCalibrated = Boolean(packet.calibrated || packet.p2?.calibrated);
+        const isCalibrated =
+          camMode === 'dual'
+            ? Boolean(packet.calibrated && packet.p2?.calibrated)
+            : Boolean(packet.calibrated);
         const calChanged = isCalibrated !== wasCalibratedRef.current;
         if (isCalibrated && !wasCalibratedRef.current) {
           wasCalibratedRef.current = true;
@@ -143,10 +149,10 @@ export function MobileControllerMode({
         }
 
         const now = performance.now();
-        const actionKey = `${packet.primaryAction}:${packet.p2?.primaryAction ?? ''}`;
+        const actionKey = `${packet.primaryAction}:${packet.lane ?? ''}:${packet.p2?.primaryAction ?? ''}:${packet.p2?.lane ?? ''}:${packet.calibrated ? 1 : 0}:${packet.p2?.calibrated ? 1 : 0}`;
         if (
           calChanged ||
-          (!isCalibrated && now - lastUiPushMsRef.current >= 160) ||
+          (!isCalibrated && now - lastUiPushMsRef.current >= 140) ||
           (isCalibrated && actionKey !== lastUiActionRef.current)
         ) {
           lastUiPushMsRef.current = now;
@@ -203,6 +209,7 @@ export function MobileControllerMode({
 
   const handleRecalibrate = () => {
     wasCalibratedRef.current = false;
+    setDualCalSkipped(false);
     poseCtrlRef.current?.recalibrate();
   };
 
@@ -213,7 +220,16 @@ export function MobileControllerMode({
         ? ACTION_META[telemetry.p2.primaryAction]
         : null;
 
-  const isAnyCalibrated = Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated);
+  const p2ActionMeta =
+    telemetry?.p2 && telemetry.p2.primaryAction !== 'IDLE'
+      ? ACTION_META[telemetry.p2.primaryAction]
+      : null;
+
+  const isDualComplete = Boolean(telemetry?.calibrated && telemetry?.p2?.calibrated);
+  const isAnyCalibrated =
+    camMode === 'dual'
+      ? isDualComplete || (dualCalSkipped && Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated))
+      : Boolean(telemetry?.calibrated);
 
   // Room entry view (before camera activates)
   if (!joinedRoom) {
@@ -416,12 +432,17 @@ export function MobileControllerMode({
 
       {/* Compact Calibration Card floating neatly at bottom-center so body stays visible */}
       {cameraReady && !cameraError && !isAnyCalibrated && (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,370px)]">
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,390px)]">
           <CalibrationGateOverlay
             cameraReady={cameraReady}
             cameraError={cameraError}
             telemetry={telemetry}
             isDualMode={camMode === 'dual'}
+            onSkip={
+              camMode === 'dual' && (telemetry?.calibrated || telemetry?.p2?.calibrated)
+                ? () => setDualCalSkipped(true)
+                : undefined
+            }
             compact
           />
         </div>
@@ -432,18 +453,31 @@ export function MobileControllerMode({
         <div className="pointer-events-none absolute bottom-2.5 inset-x-2.5 z-20 flex items-end justify-between gap-2">
           <div className="bg-slate-950/78 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl max-w-[65%]">
             <div className="text-[10px] text-slate-300 font-semibold">
-              {camMode === 'dual' ? 'Izq (Azul) · Der (Rojo)' : 'Movimiento detectado'}
+              {camMode === 'dual' ? '🔵 J1 (Izq) · 🔴 J2 (Der)' : 'Movimiento detectado'}
             </div>
-            <div className="font-display text-sm sm:text-base font-extrabold text-white truncate">
-              {currentActionMeta
-                ? `${currentActionMeta.emoji} ${currentActionMeta.label}`
-                : 'Listo · ¡Salta frente a la cámara!'}
-            </div>
+            {camMode === 'dual' ? (
+              <div className="font-display text-xs sm:text-sm font-extrabold text-white truncate flex items-center gap-2">
+                <span className="text-sky-300">
+                  🔵 {telemetry && telemetry.primaryAction !== 'IDLE' ? `${ACTION_META[telemetry.primaryAction].emoji} ${ACTION_META[telemetry.primaryAction].shortLabel}` : 'Listo'}
+                </span>
+                <span className="text-slate-500">·</span>
+                <span className="text-rose-300">
+                  🔴 {p2ActionMeta ? `${p2ActionMeta.emoji} ${p2ActionMeta.shortLabel}` : telemetry?.p2?.calibrated ? 'Listo' : '⏳'}
+                </span>
+              </div>
+            ) : (
+              <div className="font-display text-sm sm:text-base font-extrabold text-white truncate">
+                {currentActionMeta
+                  ? `${currentActionMeta.emoji} ${currentActionMeta.label}`
+                  : 'Listo · ¡Salta frente a la cámara!'}
+              </div>
+            )}
           </div>
 
           {tvGameState &&
             (tvGameState.game === 'fruit-catcher' ||
               tvGameState.game === 'fruit-catcher-3d' ||
+              tvGameState.game === 'fruit-saber' ||
               tvGameState.game === 'pose-dojo-3d' ||
               tvGameState.game === 'ar-blocks' ||
               tvGameState.game === 'super-goalkeeper' ||
@@ -465,8 +499,10 @@ export function MobileControllerMode({
                     ? `🥋 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
                     : tvGameState.game === 'floor-is-lava-3d'
                       ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                      : tvGameState.game === 'fruit-catcher' || tvGameState.game === 'fruit-catcher-3d'
-                        ? `🍎 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                      : tvGameState.game === 'fruit-saber'
+                        ? `⚔️ 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
+                        : tvGameState.game === 'fruit-catcher' || tvGameState.game === 'fruit-catcher-3d'
+                          ? `🍎 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
                         : tvGameState.game === 'super-goalkeeper' ||
                             tvGameState.game === 'super-goalkeeper-2d'
                           ? `⚽ 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`

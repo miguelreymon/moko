@@ -43,6 +43,12 @@ const EXTRA_GAMES: {
   colorClass: string;
 }[] = [
   {
+    id: 'fruit-saber',
+    title: '⚔️ Ninja de Frutas / Sable Mágico',
+    subtitle: 'Vuelan frutas hacia ti en el dojo: córtalas en la dirección de la flecha para encadenar combos.',
+    colorClass: 'bg-[#0055FF] text-white',
+  },
+  {
     id: 'topo-loco',
     title: '🔨 ¡Topo Loco! (Manos 3D)',
     subtitle: 'Golpea con tus manos a los topos Moko en la pradera soleada antes de que se escondan.',
@@ -115,6 +121,7 @@ export function TorneosHubGame({
 
   const handleRandomPlay = () => {
     const pool: GameId[] = [
+      'fruit-saber',
       'topo-loco',
       'pose-dojo-3d',
       'ar-blocks',

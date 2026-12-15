@@ -62,6 +62,7 @@ function handNormToWorldXZ(x: number, y: number): { wx: number; wz: number } {
 
 function extractHandsFromSkeleton(
   pts: MiniSkeletonPoint[] | undefined,
+  isDualMode = false,
 ): {
   left: { x: number; y: number } | null;
   right: { x: number; y: number } | null;
@@ -69,17 +70,20 @@ function extractHandsFromSkeleton(
   if (!pts || pts.length < 7) return { left: null, right: null };
 
   // Prefer wrists [5, 6]; fallback to elbows [3, 4] if temporarily occluded
-  const lw = pts[5]?.v >= 0.18 ? pts[5] : pts[3]?.v >= 0.25 ? pts[3] : null;
-  const rw = pts[6]?.v >= 0.18 ? pts[6] : pts[4]?.v >= 0.25 ? pts[4] : null;
+  const lw = pts[5]?.v >= 0.16 ? pts[5] : pts[3]?.v >= 0.22 ? pts[3] : null;
+  const rw = pts[6]?.v >= 0.16 ? pts[6] : pts[4]?.v >= 0.22 ? pts[4] : null;
 
   const ls = pts[1];
   const rs = pts[2];
-  const shCenterX = ls?.v >= 0.22 && rs?.v >= 0.22 ? (ls.x + rs.x) * 0.5 : 0.5;
-  const shCenterY = ls?.v >= 0.22 && rs?.v >= 0.22 ? (ls.y + rs.y) * 0.5 : 0.45;
+  const shCenterX = ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.x + rs.x) * 0.5 : 0.5;
+  const shCenterY = ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.y + rs.y) * 0.5 : 0.45;
+
+  const armGainX = isDualMode ? 2.7 : 2.15;
+  const offsetGainX = isDualMode ? 0.44 : 0.9;
 
   const mapPoint = (p: MiniSkeletonPoint) => {
-    const nx = clamp((p.x - shCenterX) * 2.15 + (shCenterX - 0.5) * 0.9, -0.95, 0.95);
-    const ny = clamp((shCenterY - 0.04 - p.y) * 2.45, -0.82, 0.98);
+    const nx = clamp((p.x - shCenterX) * armGainX + (shCenterX - 0.5) * offsetGainX, -0.95, 0.95);
+    const ny = clamp((shCenterY - 0.04 - p.y) * 2.55, -0.82, 0.98);
     return { x: nx, y: ny };
   };
 
@@ -87,6 +91,19 @@ function extractHandsFromSkeleton(
     left: lw ? mapPoint(lw) : null,
     right: rw ? mapPoint(rw) : null,
   };
+}
+
+function pickMostActiveHand(
+  hands: { left: { x: number; y: number } | null; right: { x: number; y: number } | null },
+  prev: { x: number; y: number },
+): { x: number; y: number } | null {
+  if (!hands.left) return hands.right;
+  if (!hands.right) return hands.left;
+  if (hands.left.y > hands.right.y + 0.11) return hands.left;
+  if (hands.right.y > hands.left.y + 0.11) return hands.right;
+  const moveL = Math.hypot(hands.left.x - prev.x, hands.left.y - prev.y);
+  const moveR = Math.hypot(hands.right.x - prev.x, hands.right.y - prev.y);
+  return moveL > moveR + 0.04 ? hands.left : moveR > moveL + 0.04 ? hands.right : hands.right.y >= hands.left.y ? hands.right : hands.left;
 }
 
 function TopoLocoLogoSvg() {
@@ -409,13 +426,14 @@ export function TopoLocoGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'topo-loco',
-      status: 'READY',
-      jumps: 0,
-      remainingSec: ROUND_SEC,
+      status: phaseRef.current === 'PAUSED' ? 'PLAYING' : phaseRef.current,
+      jumps: score1Ref.current,
+      jumpsP2: playerCount === 2 ? score2Ref.current : undefined,
+      remainingSec: Math.max(0, Math.ceil(remainingRef.current)),
       durationSec: ROUND_SEC,
-      playerCount: playerCountRef.current,
+      playerCount,
     });
-  }, []);
+  }, [playerCount]);
 
   // Keyboard shortcuts (WASD / Arrows + Space to whack or start, 1-6 quick mole keys)
   useEffect(() => {
@@ -589,42 +607,44 @@ export function TopoLocoGame({
       prevTs = now;
 
       // 1. Update Hand Targets from Mobile Pose Skeleton (or Mouse/Touch/Keyboard fallback)
+      const isDual = playerCountRef.current === 2;
       const p1Fresh =
-        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 420
+        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 680
           ? lastSkelP1Ref.current.pts
           : undefined;
       const p2Fresh =
-        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 420
+        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 680
           ? lastSkelP2Ref.current.pts
           : undefined;
 
-      const hands1 = extractHandsFromSkeleton(p1Fresh);
-      const hands2 = extractHandsFromSkeleton(p2Fresh);
+      const hands1 = extractHandsFromSkeleton(p1Fresh, isDual);
+      const hands2 = extractHandsFromSkeleton(p2Fresh, isDual);
       const hasCamHands = Boolean(
         hands1.left ||
           hands1.right ||
-          (playerCountRef.current === 2 && (hands2.left || hands2.right)),
+          (isDual && (hands2.left || hands2.right)),
       );
 
-      if (playerCountRef.current === 2) {
-        const h1 = hands1.right ?? hands1.left;
-        const h2 = hands2.left ?? hands2.right;
+      const smooth = 1 - Math.exp(-22 * dt);
+      if (isDual) {
+        const h1 = pickMostActiveHand(hands1, leftHandRef.current);
+        const h2 = pickMostActiveHand(hands2, rightHandRef.current);
         if (h1) {
-          leftHandRef.current.x = h1.x;
-          leftHandRef.current.y = h1.y;
+          leftHandRef.current.x += (h1.x - leftHandRef.current.x) * smooth;
+          leftHandRef.current.y += (h1.y - leftHandRef.current.y) * smooth;
         }
         if (h2) {
-          rightHandRef.current.x = h2.x;
-          rightHandRef.current.y = h2.y;
+          rightHandRef.current.x += (h2.x - rightHandRef.current.x) * smooth;
+          rightHandRef.current.y += (h2.y - rightHandRef.current.y) * smooth;
         }
       } else if (hands1.left || hands1.right) {
         if (hands1.left) {
-          leftHandRef.current.x = hands1.left.x;
-          leftHandRef.current.y = hands1.left.y;
+          leftHandRef.current.x += (hands1.left.x - leftHandRef.current.x) * smooth;
+          leftHandRef.current.y += (hands1.left.y - leftHandRef.current.y) * smooth;
         }
         if (hands1.right) {
-          rightHandRef.current.x = hands1.right.x;
-          rightHandRef.current.y = hands1.right.y;
+          rightHandRef.current.x += (hands1.right.x - rightHandRef.current.x) * smooth;
+          rightHandRef.current.y += (hands1.right.y - rightHandRef.current.y) * smooth;
         }
       } else if (now - pointerStateRef.current.activeAt < 3500) {
         // Pointer projects to the exact hole anchor nearest cursor or smooth screen mapping
@@ -777,11 +797,12 @@ export function TopoLocoGame({
           }
         }
       } else {
-        // Preview gentle idle hover ring while in READY state
+        // Preview gentle idle hover ring while in READY state for both mallets
         for (let i = 0; i < holes.length; i++) {
           const pos = TOPO_HOLE_POSITIONS[i];
+          const distL = Math.hypot(leftWorld.wx - pos.x, leftWorld.wz - pos.z);
           const distR = Math.hypot(rightWorld.wx - pos.x, rightWorld.wz - pos.z);
-          holes[i].hovered = distR < 1.05;
+          holes[i].hovered = (hasCamHands && distL < 1.05) || distR < 1.05;
         }
       }
 

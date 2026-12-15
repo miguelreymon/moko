@@ -9,11 +9,32 @@ interface CalibrationGateOverlayProps {
   compact?: boolean;
 }
 
-function getGuidance(status: CalibrationStatus | undefined, isDualMode: boolean): {
+function getGuidance(
+  status: CalibrationStatus | undefined,
+  isDualMode: boolean,
+  p1Ready: boolean,
+  p2Ready: boolean,
+): {
   title: string;
   subtitle: string;
   accent: string;
 } {
+  if (isDualMode) {
+    if (p1Ready && !p2Ready) {
+      return {
+        title: '🔵 J1 listo · ¡Falta 🔴 J2!',
+        subtitle: 'El jugador rojo debe ponerse recto a la derecha.',
+        accent: 'text-rose-300',
+      };
+    }
+    if (!p1Ready && p2Ready) {
+      return {
+        title: '🔴 J2 listo · ¡Falta 🔵 J1!',
+        subtitle: 'El jugador azul debe ponerse recto a la izquierda.',
+        accent: 'text-sky-300',
+      };
+    }
+  }
   if (status === 'NOT_VERTICAL') {
     return {
       title: '¡Ponte derechito de pie!',
@@ -29,8 +50,10 @@ function getGuidance(status: CalibrationStatus | undefined, isDualMode: boolean)
     };
   }
   return {
-    title: isDualMode ? 'Poneos de pie frente a la cámara' : 'Ponte de pie frente a la cámara',
-    subtitle: 'Aléjate un pasito para que se vea tu cabeza y tus hombros.',
+    title: isDualMode ? 'Poneos los 2 de pie frente a la cámara' : 'Ponte de pie frente a la cámara',
+    subtitle: isDualMode
+      ? '🔵 Azul a la izquierda · 🔴 Rojo a la derecha, mirando de frente.'
+      : 'Aléjate un pasito para que se vea tu cabeza y tus hombros.',
     accent: 'text-sky-300',
   };
 }
@@ -43,8 +66,15 @@ export function CalibrationGateOverlay({
   onSkip,
   compact = false,
 }: CalibrationGateOverlayProps) {
-  const progressPct = Math.min(100, Math.round((telemetry?.calibrationProgress ?? 0) * 100));
-  const guidance = getGuidance(telemetry?.calibrationStatus, isDualMode);
+  const p1Ready = Boolean(telemetry?.calibrated);
+  const p2Ready = Boolean(telemetry?.p2?.calibrated);
+  const p1Pct = p1Ready ? 100 : Math.min(100, Math.round((telemetry?.calibrationProgress ?? 0) * 100));
+  const p2Pct = p2Ready ? 100 : Math.min(100, Math.round((telemetry?.p2?.calibrationProgress ?? 0) * 100));
+  const activeStatus =
+    isDualMode && p1Ready && !p2Ready
+      ? telemetry?.p2?.calibrationStatus
+      : telemetry?.calibrationStatus;
+  const guidance = getGuidance(activeStatus, isDualMode, p1Ready, p2Ready);
 
   if (cameraError) {
     return (
@@ -82,7 +112,7 @@ export function CalibrationGateOverlay({
 
         <div className="text-left">
           <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-            Calibración inicial
+            {isDualMode ? 'Calibración 2 jugadores' : 'Calibración inicial'}
           </div>
           <h3 className={`font-display text-base sm:text-lg font-extrabold leading-tight ${guidance.accent}`}>
             {cameraReady ? guidance.title : 'Activando cámara...'}
@@ -95,27 +125,61 @@ export function CalibrationGateOverlay({
         </div>
       </div>
 
-      {/* Progress Bar */}
-      <div className="space-y-1">
-        <div className="h-3.5 w-full bg-slate-800 rounded-full overflow-hidden border border-slate-700 p-0.5">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-100"
-            style={{ width: `${Math.max(4, progressPct)}%` }}
-          />
+      {/* Progress Bar(s) */}
+      {isDualMode ? (
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-1 text-left">
+            <div className="flex items-center justify-between text-[11px] font-bold">
+              <span className="text-sky-300">🔵 J1 (Izq)</span>
+              <span className="font-mono tabular-nums text-slate-200">
+                {p1Ready ? 'Listo ✅' : `${p1Pct}%`}
+              </span>
+            </div>
+            <div className="h-3 w-full bg-slate-800 rounded-full overflow-hidden border border-slate-700 p-0.5">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width] duration-100"
+                style={{ width: `${Math.max(4, p1Pct)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1 text-left">
+            <div className="flex items-center justify-between text-[11px] font-bold">
+              <span className="text-rose-300">🔴 J2 (Der)</span>
+              <span className="font-mono tabular-nums text-slate-200">
+                {p2Ready ? 'Listo ✅' : `${p2Pct}%`}
+              </span>
+            </div>
+            <div className="h-3 w-full bg-slate-800 rounded-full overflow-hidden border border-slate-700 p-0.5">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-rose-400 to-amber-400 transition-[width] duration-100"
+                style={{ width: `${Math.max(4, p2Pct)}%` }}
+              />
+            </div>
+          </div>
         </div>
-        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-300">
-          <span>De pie y recto frente a la cámara</span>
-          <span>{progressPct}%</span>
+      ) : (
+        <div className="space-y-1">
+          <div className="h-3.5 w-full bg-slate-800 rounded-full overflow-hidden border border-slate-700 p-0.5">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-100"
+              style={{ width: `${Math.max(4, p1Pct)}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-300">
+            <span>De pie y recto frente a la cámara</span>
+            <span>{p1Pct}%</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {onSkip && (
         <button
           type="button"
           onClick={onSkip}
-          className="text-xs font-semibold text-slate-300 hover:text-white underline cursor-pointer"
+          className="pointer-events-auto text-xs font-semibold text-slate-300 hover:text-white underline cursor-pointer"
         >
-          Omitir calibración y jugar con botones
+          {isDualMode ? 'Continuar ya' : 'Omitir calibración y jugar con botones'}
         </button>
       )}
     </div>

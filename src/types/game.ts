@@ -43,6 +43,8 @@ export interface MiniSkeletonPoint {
 export interface Player2Telemetry {
   calibrated: boolean;
   calibrationProgress: number;
+  calibrationStatus?: CalibrationStatus;
+  lane?: LanePosition;
   activeActions: MotionAction[];
   primaryAction: MotionAction | 'IDLE';
   jumpSeq?: number;
@@ -82,6 +84,7 @@ export type GameId =
   | 'ar-blocks'
   | 'fruit-catcher'
   | 'fruit-catcher-3d'
+  | 'fruit-saber'
   | 'super-goalkeeper'
   | 'super-goalkeeper-2d'
   | 'topo-loco'

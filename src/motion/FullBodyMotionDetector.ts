@@ -152,7 +152,7 @@ export class FullBodyMotionDetector {
         const uprightHeadAboveShoulders = shoulderY > nose.y + 0.025;
         const shouldersLevel =
           Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.14, shoulderWidth * 0.72);
-        const insideFrame = centerX >= 0.14 && centerX <= 0.86;
+        const insideFrame = centerX >= 0.08 && centerX <= 0.92;
 
         if (!uprightHeadAboveShoulders || !shouldersLevel || !insideFrame) {
           calStatus = 'NOT_VERTICAL';
@@ -244,7 +244,7 @@ export class FullBodyMotionDetector {
 
     // 1. Lateral lane (MOVE_LEFT, CENTER, MOVE_RIGHT)
     const deltaX = centerX - ref.centerX;
-    const laneThreshold = clamp(ref.shoulderWidth * 0.42, 0.065, 0.14);
+    const laneThreshold = clamp(ref.shoulderWidth * 0.42, 0.06, 0.135);
     let lane: LanePosition = 'CENTER';
     if (deltaX < -laneThreshold) lane = 'MOVE_LEFT';
     else if (deltaX > laneThreshold) lane = 'MOVE_RIGHT';

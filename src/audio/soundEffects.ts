@@ -301,6 +301,31 @@ class SoundEffectsEngine {
     }
   }
 
+  public playSaberSlash(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, start);
+    osc.frequency.exponentialRampToValueAtTime(190, start + 0.09);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.08, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.11);
+  }
+
+  public playPerfectSlice(combo = 1): void {
+    const semitoneBoost = Math.min(10, Math.max(0, combo - 1));
+    const base = 523.25 * Math.pow(1.059463, semitoneBoost);
+    this.playTone(base, 0.075, 'triangle', 0.16, 0);
+    this.playTone(base * 1.498, 0.12, 'sine', 0.18, 0.045);
+  }
+
   public playAchievementUnlock(): void {
     this.playTone(523.25, 0.09, 'triangle', 0.15, 0);
     this.playTone(659.25, 0.09, 'triangle', 0.15, 0.08);
