@@ -6,6 +6,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  freezeStaticHierarchy,
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
@@ -153,6 +154,11 @@ export class MokoDanceWorld3D {
   private hemiLight!: THREE.HemisphereLight;
   private keyLight!: THREE.DirectionalLight;
 
+  private lastFloorBeat = -1;
+  private lastFloorMode: 'dance' | 'freeze' | 'alarm' | '' = '';
+  private lastRingMode: 'dance' | 'freeze' | 'alarm' | '' = '';
+  private lastSpotlightMode: 'dance' | 'freeze' | 'alarm' | '' = '';
+
   private disposed = false;
   private onContextLost: ((ev: Event) => void) | null = null;
 
@@ -269,10 +275,11 @@ export class MokoDanceWorld3D {
   }
 
   private setupLights(): void {
+    const isTvLow = this.renderCfg.tier === 'tv-low';
     this.hemiLight = new THREE.HemisphereLight(
       0xe0e7ff,
       0x312e81,
-      this.renderCfg.useEnvMap ? 1.15 : 1.48,
+      (this.renderCfg.useEnvMap ? 1.15 : 1.48) + (isTvLow ? 0.32 : 0),
     );
     this.scene.add(this.hemiLight);
 
@@ -292,13 +299,15 @@ export class MokoDanceWorld3D {
     }
     this.scene.add(this.keyLight);
 
-    const pinkRim = new THREE.DirectionalLight(0xf472b6, 0.85);
-    pinkRim.position.set(-5, 4, -4);
-    this.scene.add(pinkRim);
+    if (!isTvLow) {
+      const pinkRim = new THREE.DirectionalLight(0xf472b6, 0.85);
+      pinkRim.position.set(-5, 4, -4);
+      this.scene.add(pinkRim);
 
-    const cyanRim = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    cyanRim.position.set(5, 4, -4);
-    this.scene.add(cyanRim);
+      const cyanRim = new THREE.DirectionalLight(0x38bdf8, 0.85);
+      cyanRim.position.set(5, 4, -4);
+      this.scene.add(cyanRim);
+    }
   }
 
   private buildStage(): void {
@@ -311,6 +320,7 @@ export class MokoDanceWorld3D {
     const bgFloor = new THREE.Mesh(bgFloorGeo, bgFloorMat);
     bgFloor.position.y = -0.02;
     this.scene.add(bgFloor);
+    freezeStaticHierarchy(bgFloor);
 
     // 2. Elevated Circular Moko Dance Platform
     const stageBaseGeo = this.trackGeo(new THREE.CylinderGeometry(4.4, 4.7, 0.24, 40));
@@ -321,6 +331,7 @@ export class MokoDanceWorld3D {
     stageBase.position.y = -0.12;
     stageBase.receiveShadow = this.shadowsEnabled;
     this.scene.add(stageBase);
+    freezeStaticHierarchy(stageBase);
 
     const ringGeo = this.trackGeo(new THREE.TorusGeometry(4.45, 0.08, 12, 48));
     ringGeo.rotateX(Math.PI / 2);
@@ -335,6 +346,7 @@ export class MokoDanceWorld3D {
     const stageRing = new THREE.Mesh(ringGeo, this.stageRingMat);
     stageRing.position.y = 0.01;
     this.scene.add(stageRing);
+    freezeStaticHierarchy(stageRing);
 
     // 3. Glowing LED Dance Floor Grid
     const tilePalette = [0x38bdf8, 0xec4899, 0xa855f7, 0xfacc15, 0x22c55e];
@@ -358,6 +370,7 @@ export class MokoDanceWorld3D {
         tile.position.set(x, 0.005, z);
         tile.receiveShadow = this.shadowsEnabled;
         this.scene.add(tile);
+        freezeStaticHierarchy(tile);
         this.floorTiles.push({ mesh: tile, mat, baseColorHex, row: r, col: c });
       }
     }
@@ -375,6 +388,7 @@ export class MokoDanceWorld3D {
     const arch = new THREE.Mesh(archGeo, archMat);
     arch.position.set(0, 0.1, -3.5);
     this.scene.add(arch);
+    freezeStaticHierarchy(arch);
 
     const crownTex = this.trackTex(makeCrownTexture());
     const crownMat = this.trackMat(
@@ -383,6 +397,7 @@ export class MokoDanceWorld3D {
     const crownPlane = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.5, 1.1)), crownMat);
     crownPlane.position.set(0, 4.15, -3.45);
     this.scene.add(crownPlane);
+    freezeStaticHierarchy(crownPlane);
 
     // 5. Speaker Towers Left & Right
     const cabMat = this.trackMat(
@@ -405,6 +420,7 @@ export class MokoDanceWorld3D {
       cab.position.set(sx, 1.25, -2.5);
       cab.lookAt(0, 1.25, 2);
       this.scene.add(cab);
+      freezeStaticHierarchy(cab);
 
       for (const wy of [0.85, 1.8]) {
         const w = new THREE.Mesh(wooferGeo, wooferMat);
@@ -1017,51 +1033,70 @@ export class MokoDanceWorld3D {
       this.discoBall.rotation.y += dtSec * 1.45;
     }
 
+    const mode: 'alarm' | 'freeze' | 'dance' =
+      caughtFlash > 0.05 ? 'alarm' : freezeIntensity > 0.35 ? 'freeze' : 'dance';
     const beatEnergy = beatPulse % 2 === 0 ? 1 : 0.45;
-    for (let i = 0; i < this.floorTiles.length; i++) {
-      const tile = this.floorTiles[i];
-      if (caughtFlash > 0.05) {
-        tile.mat.color.setHex(0xef4444);
-        tile.mat.emissive.setHex(0xef4444);
-        tile.mat.emissiveIntensity = 0.65 * caughtFlash + 0.25;
-      } else if (freezeIntensity > 0.35) {
-        tile.mat.color.setHex(0xbae6fd);
-        tile.mat.emissive.setHex(0x38bdf8);
-        tile.mat.emissiveIntensity = 0.55;
-      } else {
-        tile.mat.color.setHex(tile.baseColorHex);
-        tile.mat.emissive.setHex(tile.baseColorHex);
-        const wave = ((tile.row + tile.col + beatPulse) % 3 === 0 ? 0.85 : 0.28) * beatEnergy;
-        tile.mat.emissiveIntensity = 0.22 + wave;
+
+    if (
+      mode === 'alarm' ||
+      mode !== this.lastFloorMode ||
+      (mode === 'dance' && beatPulse !== this.lastFloorBeat)
+    ) {
+      this.lastFloorMode = mode;
+      this.lastFloorBeat = beatPulse;
+      for (let i = 0; i < this.floorTiles.length; i++) {
+        const tile = this.floorTiles[i];
+        if (mode === 'alarm') {
+          tile.mat.color.setHex(0xef4444);
+          tile.mat.emissive.setHex(0xef4444);
+          tile.mat.emissiveIntensity = 0.65 * caughtFlash + 0.25;
+        } else if (mode === 'freeze') {
+          tile.mat.color.setHex(0xbae6fd);
+          tile.mat.emissive.setHex(0x38bdf8);
+          tile.mat.emissiveIntensity = 0.55;
+        } else {
+          tile.mat.color.setHex(tile.baseColorHex);
+          tile.mat.emissive.setHex(tile.baseColorHex);
+          const wave = ((tile.row + tile.col + beatPulse) % 3 === 0 ? 0.85 : 0.28) * beatEnergy;
+          tile.mat.emissiveIntensity = 0.22 + wave;
+        }
       }
     }
 
-    if (caughtFlash > 0.05) {
-      this.stageRingMat.color.setHex(0xef4444);
-      this.stageRingMat.emissive.setHex(0xef4444);
-    } else if (freezeIntensity > 0.35) {
-      this.stageRingMat.color.setHex(0x7dd3fc);
-      this.stageRingMat.emissive.setHex(0x38bdf8);
-    } else {
-      this.stageRingMat.color.setHex(0xfacc15);
-      this.stageRingMat.emissive.setHex(0xfacc15);
+    if (mode !== this.lastRingMode) {
+      this.lastRingMode = mode;
+      if (mode === 'alarm') {
+        this.stageRingMat.color.setHex(0xef4444);
+        this.stageRingMat.emissive.setHex(0xef4444);
+      } else if (mode === 'freeze') {
+        this.stageRingMat.color.setHex(0x7dd3fc);
+        this.stageRingMat.emissive.setHex(0x38bdf8);
+      } else {
+        this.stageRingMat.color.setHex(0xfacc15);
+        this.stageRingMat.emissive.setHex(0xfacc15);
+      }
     }
 
     // Spotlight cones sway with music, lock onto icy white-blue on freeze
-    for (let i = 0; i < this.spotlightCones.length; i++) {
-      const cone = this.spotlightCones[i];
-      const mat = this.spotlightMats[i];
-      if (freezeIntensity < 0.35 && caughtFlash < 0.1) {
-        const base = i === 0 ? 0.32 : i === 1 ? -0.32 : 0;
-        cone.rotation.z = base + Math.sin(nowSec * 2.4 + i * 2) * 0.18;
-        mat.opacity = 0.12 + beatEnergy * 0.06;
-        mat.color.setHex(i === 0 ? 0x38bdf8 : i === 1 ? 0xf472b6 : 0xfacc15);
-      } else if (caughtFlash >= 0.1) {
-        mat.color.setHex(0xef4444);
-        mat.opacity = 0.28;
-      } else {
-        mat.color.setHex(0xe0f2fe);
-        mat.opacity = 0.2;
+    const spotMode: 'alarm' | 'freeze' | 'dance' =
+      caughtFlash >= 0.1 ? 'alarm' : freezeIntensity >= 0.35 ? 'freeze' : 'dance';
+    if (spotMode === 'dance' || spotMode !== this.lastSpotlightMode) {
+      this.lastSpotlightMode = spotMode;
+      for (let i = 0; i < this.spotlightCones.length; i++) {
+        const cone = this.spotlightCones[i];
+        const mat = this.spotlightMats[i];
+        if (spotMode === 'dance') {
+          const base = i === 0 ? 0.32 : i === 1 ? -0.32 : 0;
+          cone.rotation.z = base + Math.sin(nowSec * 2.4 + i * 2) * 0.18;
+          mat.opacity = 0.12 + beatEnergy * 0.06;
+          mat.color.setHex(i === 0 ? 0x38bdf8 : i === 1 ? 0xf472b6 : 0xfacc15);
+        } else if (spotMode === 'alarm') {
+          mat.color.setHex(0xef4444);
+          mat.opacity = 0.28;
+        } else {
+          mat.color.setHex(0xe0f2fe);
+          mat.opacity = 0.2;
+        }
       }
     }
 

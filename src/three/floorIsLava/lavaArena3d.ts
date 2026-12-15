@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { type CartoonMaterial, createCartoonMaterial } from '../../utils/tvPerformance';
+import {
+  type CartoonMaterial,
+  createCartoonMaterial,
+  freezeStaticHierarchy,
+} from '../../utils/tvPerformance';
 
 export const LAVA_LANE_X = [-2.9, 0, 2.9] as const;
 
@@ -194,6 +198,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
     ringMesh.position.y = 1.14;
     pGroup.add(ringMesh);
 
+    freezeStaticHierarchy(pGroup, true);
     group.add(pGroup);
     return {
       laneIdx,
@@ -255,6 +260,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
     glow.position.y = 14.3;
     volcano.add(glow);
 
+    freezeStaticHierarchy(volcano);
     group.add(volcano);
   }
 
@@ -278,6 +284,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
   }
   rockInst.instanceMatrix.needsUpdate = true;
   rockInst.computeBoundingSphere();
+  freezeStaticHierarchy(rockInst);
   group.add(rockInst);
 
   // 4. Sweeping Molten Wave Wall ("¡Salta la ola de lava!")
@@ -305,6 +312,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
   }
   waveGroup.visible = false;
   waveGroup.position.set(0, 0, -28);
+  freezeStaticHierarchy(waveGroup, true);
   group.add(waveGroup);
 
   const wave: LavaWaveHazard = {

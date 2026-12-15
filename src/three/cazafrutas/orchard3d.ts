@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createCartoonMaterial } from '../../utils/tvPerformance';
+import { createCartoonMaterial, freezeStaticHierarchy } from '../../utils/tvPerformance';
 import type { Character3DRig } from '../speedRun/characters3d';
 import type { SpeedRunMaterials } from '../speedRun/materials';
 
@@ -103,6 +103,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
   cliff.receiveShadow = true;
   cliff.castShadow = true;
   group.add(cliff);
+  freezeStaticHierarchy(cliff);
 
   const grassGeo = trackGeo(new THREE.BoxGeometry(11.8, 0.52, 7.8));
   const grass = new THREE.Mesh(grassGeo, mats.grassTop);
@@ -110,6 +111,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
   grass.receiveShadow = true;
   grass.castShadow = true;
   group.add(grass);
+  freezeStaticHierarchy(grass);
 
   // Glowing Lane Target Pads (Left / Center / Right)
   const lanePadGeo = trackGeo(new THREE.RingGeometry(0.75, 1.02, 28));
@@ -127,6 +129,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
     const ring = new THREE.Mesh(lanePadGeo, lanePadMat);
     ring.position.set(lx, 0.02, 0.25);
     group.add(ring);
+    freezeStaticHierarchy(ring);
     laneRings.push(ring);
   }
 
@@ -199,6 +202,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
     }
 
     group.add(tree);
+    freezeStaticHierarchy(tree);
   }
 
   // Distant Floating Island + Fairytale Castle (matching Speed Run 3D backdrop)
@@ -236,6 +240,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
     castleIsland.add(rf);
   }
   group.add(castleIsland);
+  freezeStaticHierarchy(castleIsland);
 
   // Left Floating Island
   const leftIsland = new THREE.Group();
@@ -248,6 +253,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
   leftTop.scale.setScalar(0.72);
   leftIsland.add(leftTop);
   group.add(leftIsland);
+  freezeStaticHierarchy(leftIsland);
 
   // Fluffy 3D Clouds
   const cloudPuffGeo = trackGeo(new THREE.SphereGeometry(2.4, 12, 10));
@@ -261,6 +267,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
   for (const [cx, cy, cz] of cloudPlacements) {
     const cg = new THREE.Group();
     cg.position.set(cx, cy, cz);
+    cg.userData.baseY = cy;
     for (const [px, py, s] of [
       [0, 0, 1],
       [-1.9, -0.35, 0.78],
@@ -272,6 +279,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
       cg.add(m);
     }
     group.add(cg);
+    freezeStaticHierarchy(cg, true);
     clouds.push(cg);
   }
 

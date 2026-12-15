@@ -34,7 +34,8 @@ export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> =
   'ar-blocks': { title: '¡No Toques los Bloques! (Cámara)', unit: 'rondas' },
   'fruit-catcher': { title: 'Cazafrutas 2D', unit: 'pts' },
   'fruit-catcher-3d': { title: 'Cazafrutas 3D', unit: 'pts' },
-  'super-goalkeeper': { title: 'Súper Portero', unit: 'paradas' },
+  'super-goalkeeper': { title: 'Súper Portero 3D', unit: 'paradas' },
+  'super-goalkeeper-2d': { title: 'Súper Portero (Estadio + Público)', unit: 'paradas' },
   'topo-loco': { title: '¡Topo Loco!', unit: 'topos' },
   'dont-get-caught': { title: 'Que no te pille', unit: 'pts' },
   'moko-dance': { title: 'Moko Dance 3D', unit: 'pts' },
@@ -82,7 +83,11 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
     description: 'Consigue 8 o más paradas en Súper Portero.',
     badgeColor: '#22C55E',
     targetText: '8 paradas en Portero',
-    isUnlocked: (s) => (s.records['super-goalkeeper']?.bestScore ?? 0) >= 8,
+    isUnlocked: (s) =>
+      Math.max(
+        s.records['super-goalkeeper']?.bestScore ?? 0,
+        s.records['super-goalkeeper-2d']?.bestScore ?? 0,
+      ) >= 8,
   },
   {
     id: 'boulder-dodger',

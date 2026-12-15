@@ -522,10 +522,13 @@ export function PoseDojo3DGame({
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    // Hologram Cyan Portal Glow Light
-    const holoLight = new THREE.PointLight(0x38bdf8, 2.4, 7.5, 1.6);
-    holoLight.position.set(0, 1.8, -1.3);
-    scene.add(holoLight);
+    // Hologram Cyan Portal Glow Light (skip per-pixel PointLight math on low-end Smart TV GPUs)
+    let holoLight: THREE.PointLight | null = null;
+    if (cfg.tier !== 'tv-low') {
+      holoLight = new THREE.PointLight(0x38bdf8, 2.4, 7.5, 1.6);
+      holoLight.position.set(0, 1.8, -1.3);
+      scene.add(holoLight);
+    }
 
     // Build Dojo Courtyard & Mascots
     const world: DojoWorld3D = buildDojoWorld3D(renderer);
@@ -725,7 +728,9 @@ export function PoseDojo3DGame({
       // 4) Animate Ambient Dojo Props (Lanterns, Banners, Portal Ring Glow, Clouds, Sakura Petals)
       const pulse = 1 + Math.sin(elapsedSec * 3.5) * 0.025;
       world.hologramOuterRing.scale.setScalar(pulse);
-      holoLight.intensity = 2.2 + Math.sin(elapsedSec * 3.5) * 0.35;
+      if (holoLight) {
+        holoLight.intensity = 2.2 + Math.sin(elapsedSec * 3.5) * 0.35;
+      }
 
       world.lanternPivots.forEach((pivot, i) => {
         pivot.rotation.z = Math.sin(elapsedSec * 1.6 + i * 1.4) * 0.06;
@@ -734,7 +739,9 @@ export function PoseDojo3DGame({
         pivot.rotation.x = Math.sin(elapsedSec * 1.4 + i * 1.1) * 0.04;
       });
       world.cloudGroups.forEach((cg, i) => {
-        cg.position.x += Math.sin(elapsedSec * 0.25 + i) * 0.002;
+        const baseX = (cg.userData.baseX as number | undefined) ?? cg.position.x;
+        cg.userData.baseX = baseX;
+        cg.position.x = baseX + Math.sin(elapsedSec * 0.25 + i) * 0.65;
       });
       for (const petal of world.sakuraPetals) {
         petal.mesh.position.y -= petal.fallRate * dt;
@@ -860,7 +867,7 @@ export function PoseDojo3DGame({
           <div className="relative flex items-center bg-gradient-to-b from-[#1E3A8A] to-[#0F2461] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1 shadow-[0_4px_0_rgba(15,23,42,0.5)]">
             <svg
               viewBox="0 0 44 44"
-              className="w-11 h-11 absolute -left-2 -top-1 drop-shadow"
+              className="w-11 h-11 absolute -left-2 -top-1"
               aria-hidden="true"
             >
               <rect x="17" y="1" width="10" height="5" rx="2" fill="#2563EB" stroke="#FFFFFF" strokeWidth="1.5" />

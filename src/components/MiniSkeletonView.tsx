@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { ACTION_META, type MiniSkeletonPoint, type TelemetryPacket } from '../types/game';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { isTvPerfMode } from '../utils/tvPerformance';
 
 interface MiniSkeletonViewProps {
   connected: boolean;
@@ -35,38 +36,41 @@ function drawCompactSkeleton(
 ) {
   if (!pts || pts.length < 11) return;
 
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-  ctx.lineWidth = 4.5;
   ctx.lineCap = 'round';
-  for (const [a, b] of COMPACT_LINKS) {
+  ctx.beginPath();
+  for (let i = 0; i < COMPACT_LINKS.length; i++) {
+    const [a, b] = COMPACT_LINKS[i];
     const p1 = pts[a];
     const p2 = pts[b];
     if (!p1 || !p2 || p1.v < 0.2 || p2.v < 0.2) continue;
-    ctx.beginPath();
     ctx.moveTo(p1.x * w, p1.y * h);
     ctx.lineTo(p2.x * w, p2.y * h);
-    ctx.stroke();
   }
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
 
   ctx.strokeStyle = strokeColor;
   ctx.lineWidth = 2.6;
-  ctx.lineCap = 'round';
-  for (const [a, b] of COMPACT_LINKS) {
-    const p1 = pts[a];
-    const p2 = pts[b];
-    if (!p1 || !p2 || p1.v < 0.2 || p2.v < 0.2) continue;
-    ctx.beginPath();
-    ctx.moveTo(p1.x * w, p1.y * h);
-    ctx.lineTo(p2.x * w, p2.y * h);
-    ctx.stroke();
-  }
+  ctx.stroke();
 
-  for (let i = 0; i < pts.length; i++) {
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  for (let i = 1; i < pts.length; i++) {
     const p = pts[i];
     if (!p || p.v < 0.2) continue;
-    ctx.fillStyle = i === 0 ? headColor : '#ffffff';
+    const x = p.x * w;
+    const y = p.y * h;
+    ctx.moveTo(x + 2.5, y);
+    ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  const nose = pts[0];
+  if (nose && nose.v >= 0.2) {
+    ctx.fillStyle = headColor;
     ctx.beginPath();
-    ctx.arc(p.x * w, p.y * h, i === 0 ? 4.2 : 2.5, 0, Math.PI * 2);
+    ctx.arc(nose.x * w, nose.y * h, 4.2, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -89,6 +93,7 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
       ctxRef.current = canvas.getContext('2d');
     }
 
+    const minIntervalMs = isTvPerfMode() ? 83 : 40;
     let pendingPkt: TelemetryPacket | null =
       telemetry ?? liveTelemetryBus.getLatest(1);
     let pendingPreview: string | null =
@@ -96,10 +101,13 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
     let dirtyTelemetry = true;
     let dirtyPreview = true;
     let rafId = 0;
+    let delayTimer = 0;
+    let lastDrawMs = 0;
     let lastAppliedPreview = '';
 
-    const flushDraw = () => {
+    const flushDraw = (nowMs: number) => {
       rafId = 0;
+      lastDrawMs = nowMs;
 
       if (dirtyTelemetry) {
         dirtyTelemetry = false;
@@ -157,8 +165,15 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
     };
 
     const scheduleDraw = () => {
-      if (!rafId) {
+      if (rafId || delayTimer) return;
+      const elapsed = performance.now() - lastDrawMs;
+      if (elapsed >= minIntervalMs) {
         rafId = window.requestAnimationFrame(flushDraw);
+      } else {
+        delayTimer = window.setTimeout(() => {
+          delayTimer = 0;
+          rafId = window.requestAnimationFrame(flushDraw);
+        }, Math.max(4, minIntervalMs - elapsed));
       }
     };
 
@@ -179,6 +194,7 @@ export const MiniSkeletonView = memo(function MiniSkeletonView({
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (delayTimer) window.clearTimeout(delayTimer);
       unsubTel();
       unsubPrev();
     };

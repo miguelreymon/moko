@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { createCartoonMaterial, getMaxTextureAnisotropy } from '../../utils/tvPerformance';
+import {
+  createCartoonMaterial,
+  freezeStaticHierarchy,
+  getMaxTextureAnisotropy,
+} from '../../utils/tvPerformance';
 
 export interface DojoWorld3D {
   root: THREE.Group;
@@ -273,6 +277,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   deck.position.set(0, -0.35, 0.6);
   deck.receiveShadow = true;
   root.add(deck);
+  freezeStaticHierarchy(deck);
 
   // Back Raised Step Trim
   const backStepGeo = trackGeo(new THREE.BoxGeometry(24, 0.24, 0.55));
@@ -280,6 +285,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   backStep.position.set(0, 0.12, -4.45);
   backStep.receiveShadow = true;
   root.add(backStep);
+  freezeStaticHierarchy(backStep);
 
   // Back Wooden Railing Fence (exact match behind hologram)
   const railGeo = trackGeo(new THREE.BoxGeometry(15.5, 0.11, 0.14));
@@ -287,10 +293,12 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   topRail.position.set(0, 0.96, -4.48);
   topRail.castShadow = true;
   root.add(topRail);
+  freezeStaticHierarchy(topRail);
 
   const midRail = new THREE.Mesh(railGeo, warmBeamMat);
   midRail.position.set(0, 0.54, -4.48);
   root.add(midRail);
+  freezeStaticHierarchy(midRail);
 
   const fencePostGeo = trackGeo(new THREE.BoxGeometry(0.18, 1.15, 0.18));
   const fenceCapGeo = trackGeo(new THREE.SphereGeometry(0.11, 12, 10));
@@ -299,10 +307,12 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     post.position.set(px, 0.58, -4.48);
     post.castShadow = true;
     root.add(post);
+    freezeStaticHierarchy(post);
 
     const cap = new THREE.Mesh(fenceCapGeo, goldCapMat);
     cap.position.set(px, 1.2, -4.48);
     root.add(cap);
+    freezeStaticHierarchy(cap);
   }
 
   // 2) Floor Target Rings under P1 & P2
@@ -341,6 +351,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     grp.add(innerRing);
 
     root.add(grp);
+    freezeStaticHierarchy(grp, true);
     return { grp, outerMat };
   };
 
@@ -350,6 +361,8 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   // 3) Center Holographic Pose Portal (pedestal disc + luminous cyan portal rings)
   const hologramAnchor = new THREE.Group();
   hologramAnchor.position.set(0, 0, -1.78);
+  hologramAnchor.updateMatrix();
+  hologramAnchor.matrixAutoUpdate = false;
   root.add(hologramAnchor);
 
   const hologramPadMat = trackMat(
@@ -363,6 +376,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   padDisc.rotation.x = -Math.PI / 2;
   padDisc.position.y = 0.025;
   hologramAnchor.add(padDisc);
+  freezeStaticHierarchy(padDisc);
 
   const baseRingMat = trackMat(
     createCartoonMaterial({
@@ -376,6 +390,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   baseTorus.rotation.x = Math.PI / 2;
   baseTorus.position.y = 0.05;
   hologramAnchor.add(baseTorus);
+  freezeStaticHierarchy(baseTorus);
 
   // Vertical glowing circular portal frame
   const ringMat = trackMat(
@@ -389,6 +404,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   const hologramRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.56, 0.055, 14, 60)), ringMat);
   hologramRing.position.y = 1.55;
   hologramAnchor.add(hologramRing);
+  freezeStaticHierarchy(hologramRing);
 
   const outerAuraMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -415,6 +431,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     tick.position.set(tx, ty, 0.03);
     tick.rotation.z = rz;
     hologramAnchor.add(tick);
+    freezeStaticHierarchy(tick);
   }
 
   // 4) Left & Right Dojo Timber Frames with Hanging Paper Lanterns & Blue Crown Banners
@@ -472,6 +489,13 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     const bannerBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.05, 0.14, 0.18)), darkCedarMat);
     bannerBar.position.set(0, 3.65, 0);
     frameGroup.add(bannerBar);
+
+    frameGroup.updateMatrix();
+    frameGroup.matrixAutoUpdate = false;
+    freezeStaticHierarchy(outerPost);
+    freezeStaticHierarchy(innerPost);
+    freezeStaticHierarchy(crossBeam);
+    freezeStaticHierarchy(bannerBar);
 
     // Hanging glowing orange paper lantern (on outer arm)
     const lPivot = new THREE.Group();
@@ -554,6 +578,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     rock.castShadow = true;
     rock.receiveShadow = true;
     root.add(rock);
+    freezeStaticHierarchy(rock);
   }
 
   const bushSphereGeo = trackGeo(new THREE.SphereGeometry(0.62, 14, 12));
@@ -574,6 +599,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     b.scale.set(bs * 1.15, bs * 0.85, bs);
     b.castShadow = true;
     root.add(b);
+    freezeStaticHierarchy(b);
   }
 
   // Lush Sakura Trees on left & right backdrop
@@ -608,6 +634,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     }
 
     root.add(tg);
+    freezeStaticHierarchy(tg);
   };
 
   makeSakuraTree(-8.3, -4.6, 1.25);
@@ -629,6 +656,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     hill.position.set(hx, hy, hz);
     hill.scale.set(sx, sy, 0.9);
     root.add(hill);
+    freezeStaticHierarchy(hill);
   }
 
   const pagodaWallMat = trackMat(createCartoonMaterial({ color: 0xfff7ed, roughness: 0.82 }));
@@ -680,6 +708,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     pg.add(spire);
 
     root.add(pg);
+    freezeStaticHierarchy(pg);
   };
 
   makePagoda(8.6, 0.2, -13.8, 0.92);
@@ -699,6 +728,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   ] as const) {
     const cg = new THREE.Group();
     cg.position.set(cx, cy, cz);
+    cg.userData.baseX = cx;
     cg.scale.setScalar(cs);
     for (const [ox, oy, os] of [
       [-1.0, -0.1, 0.78],
@@ -711,6 +741,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
       cg.add(m);
     }
     root.add(cg);
+    freezeStaticHierarchy(cg, true);
     cloudGroups.push(cg);
   }
 

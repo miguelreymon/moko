@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Hand, MousePointer, Pause, Play, RotateCcw, Trophy, User, Users } from 'lucide-react';
+import { Flag, Hand, MousePointer, Pause, Play, RotateCcw, Trophy, User, Users } from 'lucide-react';
 import { BlueHudHead, RedHudHead } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import {
@@ -7,7 +7,7 @@ import {
   type BallVisualState,
   type GloveTargetState,
 } from '../three/superPortero/porteroWorld3d';
-import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
+import type { GameId, GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
@@ -18,11 +18,14 @@ interface SuperPorteroGameProps {
   playerCount: 1 | 2;
   onPlayerCountChange: (count: 1 | 2) => void;
   onGameStateChange?: (snapshot: GameStateSnapshot) => void;
+  variant?: '3d' | '2d';
+  onSwitchVariant?: () => void;
   externalPaused?: boolean;
   fullscreenLayout?: boolean;
 }
 
 type Phase = 'READY' | 'PLAYING' | 'PAUSED' | 'FINISHED';
+type PorteroMode = 'match' | 'training';
 
 interface ActiveBall extends BallVisualState {
   resolved: boolean;
@@ -39,8 +42,8 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function formatClock(sec: number): string {
-  const s = Math.max(0, Math.ceil(sec));
+function formatClock(sec: number, countUp = false): string {
+  const s = Math.max(0, countUp ? Math.floor(sec) : Math.ceil(sec));
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
@@ -85,7 +88,7 @@ function SuperPorteroLogoSvg() {
   return (
     <svg
       viewBox="0 0 380 112"
-      className="w-44 sm:w-64 md:w-72 h-auto drop-shadow-[0_4px_0_rgba(0,34,128,0.65)]"
+      className="w-44 sm:w-64 md:w-72 h-auto"
       role="img"
       aria-label="Súper Portero"
     >
@@ -160,7 +163,7 @@ function SoccerBallIcon({ lost }: { lost: boolean }) {
         lost ? 'opacity-25 scale-90 grayscale' : 'opacity-100 scale-100'
       }`}
     >
-      <svg viewBox="0 0 40 40" className="w-full h-full drop-shadow-sm" aria-hidden="true">
+      <svg viewBox="0 0 40 40" className="w-full h-full" aria-hidden="true">
         <circle cx="20" cy="20" r="17" fill="#FFFFFF" stroke="#0033AA" strokeWidth="2.5" />
         <polygon points="20,11 28,17 25,26 15,26 12,17" fill="#0F172A" />
         <polygon points="20,3 25,7 15,7" fill="#0F172A" />
@@ -184,29 +187,38 @@ export function SuperPorteroGame({
   playerCount,
   onPlayerCountChange,
   onGameStateChange,
+  variant = '3d',
+  onSwitchVariant,
   externalPaused = false,
   fullscreenLayout = false,
 }: SuperPorteroGameProps) {
+  const gameId: GameId = variant === '2d' ? 'super-goalkeeper-2d' : 'super-goalkeeper';
   const mountRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<PorteroWorld3D | null>(null);
 
   const [phase, setPhase] = useState<Phase>('READY');
+  const [porteroMode, setPorteroMode] = useState<PorteroMode>('match');
   const [remainingSec, setRemainingSec] = useState(ROUND_SEC);
   const [savesP1, setSavesP1] = useState(0);
   const [savesP2, setSavesP2] = useState(0);
   const [livesLeft, setLivesLeft] = useState(MAX_LIVES);
+  const [goalsConceded, setGoalsConceded] = useState(0);
   const [combo, setCombo] = useState(0);
   const [bestScore, setBestScore] = useState(
-    () => loadMokoProgress().records['super-goalkeeper']?.bestScore ?? 0,
+    () => loadMokoProgress().records[gameId]?.bestScore ?? 0,
   );
   const [cueBanner, setCueBanner] = useState<{ text: string; tone: 'save' | 'gold' | 'goal' } | null>(null);
   const [handsConnected, setHandsConnected] = useState(false);
   const [webglError, setWebglError] = useState(false);
 
   const phaseRef = useRef<Phase>('READY');
+  const porteroModeRef = useRef<PorteroMode>('match');
+  const gameIdRef = useRef<GameId>(gameId);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
   const externalPausedRef = useRef<boolean>(externalPaused);
+  porteroModeRef.current = porteroMode;
+  gameIdRef.current = gameId;
   playerCountRef.current = playerCount;
   onGameStateRef.current = onGameStateChange;
   externalPausedRef.current = externalPaused;
@@ -264,6 +276,7 @@ export function SuperPorteroGame({
   const saves1Ref = useRef(0);
   const saves2Ref = useRef(0);
   const livesRef = useRef(MAX_LIVES);
+  const goalsConcededRef = useRef(0);
   const comboRef = useRef(0);
   const cueTimerRef = useRef<number | null>(null);
   const recordedFinishRef = useRef(false);
@@ -315,39 +328,45 @@ export function SuperPorteroGame({
     if (!recordedFinishRef.current) {
       recordedFinishRef.current = true;
       const totalScore = saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
+      const activeId = gameIdRef.current;
+      const isTraining = porteroModeRef.current === 'training';
       const res = recordMokoGameResult({
-        game: 'super-goalkeeper',
+        game: activeId,
         score: totalScore,
         playerCount: playerCountRef.current,
       });
-      setBestScore(res.progress.records['super-goalkeeper']?.bestScore ?? totalScore);
+      setBestScore(res.progress.records[activeId]?.bestScore ?? totalScore);
       soundFx.playRoundFinish();
       onGameStateRef.current?.({
-        game: 'super-goalkeeper',
+        game: activeId,
         status: 'FINISHED',
         jumps: saves1Ref.current,
         jumpsP2: saves2Ref.current,
-        remainingSec: 0,
-        durationSec: ROUND_SEC,
+        remainingSec: isTraining ? Math.floor(remainingRef.current) : 0,
+        durationSec: isTraining ? 0 : ROUND_SEC,
         playerCount: playerCountRef.current,
       });
     }
   }, []);
 
   const startGame = useCallback(() => {
+    const isTraining = porteroModeRef.current === 'training';
+    const initialSec = isTraining ? 0 : ROUND_SEC;
     ballsRef.current = [];
     spawnTimerRef.current = 0.65;
-    remainingRef.current = ROUND_SEC;
+    remainingRef.current = initialSec;
     saves1Ref.current = 0;
     saves2Ref.current = 0;
     livesRef.current = MAX_LIVES;
+    goalsConcededRef.current = 0;
     comboRef.current = 0;
     recordedFinishRef.current = false;
 
-    setRemainingSec(ROUND_SEC);
+    setRemainingSec(initialSec);
     setSavesP1(0);
     setSavesP2(0);
     setLivesLeft(MAX_LIVES);
+    setGoalsConceded(0);
     setCombo(0);
     setCueBanner(null);
 
@@ -356,12 +375,12 @@ export function SuperPorteroGame({
     soundFx.playCountdownTick();
 
     onGameStateRef.current?.({
-      game: 'super-goalkeeper',
+      game: gameIdRef.current,
       status: 'PLAYING',
       jumps: 0,
       jumpsP2: 0,
-      remainingSec: ROUND_SEC,
-      durationSec: ROUND_SEC,
+      remainingSec: initialSec,
+      durationSec: isTraining ? 0 : ROUND_SEC,
       playerCount: playerCountRef.current,
     });
   }, []);
@@ -378,7 +397,7 @@ export function SuperPorteroGame({
 
   useEffect(() => {
     onGameStateRef.current?.({
-      game: 'super-goalkeeper',
+      game: gameIdRef.current,
       status: 'READY',
       jumps: 0,
       remainingSec: ROUND_SEC,
@@ -437,9 +456,14 @@ export function SuperPorteroGame({
 
     let world: PorteroWorld3D;
     try {
-      world = new PorteroWorld3D(mount, playerCountRef.current, () => {
-        setWebglError(true);
-      });
+      world = new PorteroWorld3D(
+        mount,
+        playerCountRef.current,
+        () => {
+          setWebglError(true);
+        },
+        variant === '2d' ? 'image-backdrop' : 'full-3d',
+      );
       worldRef.current = world;
     } catch {
       setWebglError(true);
@@ -567,11 +591,20 @@ export function SuperPorteroGame({
 
       // 2. Gameplay Timer, Ball Spawning & Save/Goal Detection
       if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
-        remainingRef.current = Math.max(0, remainingRef.current - dt);
-        if (remainingRef.current <= 0) {
-          setRemainingSec(0);
-          finishGame();
+        const isTraining = porteroModeRef.current === 'training';
+        let roundActive = true;
+        if (isTraining) {
+          remainingRef.current += dt;
         } else {
+          remainingRef.current = Math.max(0, remainingRef.current - dt);
+          if (remainingRef.current <= 0) {
+            setRemainingSec(0);
+            finishGame();
+            roundActive = false;
+          }
+        }
+
+        if (roundActive) {
           spawnTimerRef.current -= dt;
           if (spawnTimerRef.current <= 0) {
             spawnBall();
@@ -649,15 +682,22 @@ export function SuperPorteroGame({
                 b.fadeTimer = 0.25;
                 comboRef.current = 0;
                 setCombo(0);
+                goalsConcededRef.current += 1;
+                setGoalsConceded(goalsConcededRef.current);
 
-                livesRef.current = Math.max(0, livesRef.current - 1);
-                setLivesLeft(livesRef.current);
                 world.triggerGoalFlash();
                 soundFx.playObstacleBonk();
-                showBanner('¡GOL EN CONTRA!', 'goal');
 
-                if (livesRef.current <= 0) {
-                  finishGame();
+                if (isTraining) {
+                  showBanner('¡GOL! · Sigue entrenando ∞', 'goal');
+                } else {
+                  livesRef.current = Math.max(0, livesRef.current - 1);
+                  setLivesLeft(livesRef.current);
+                  showBanner('¡GOL EN CONTRA!', 'goal');
+
+                  if (livesRef.current <= 0) {
+                    finishGame();
+                  }
                 }
               }
             } else {
@@ -678,15 +718,18 @@ export function SuperPorteroGame({
         uiSyncAccum = 0;
         setHandsConnected(hasCamHands);
         if (phaseRef.current === 'PLAYING') {
-          const ceilSec = Math.max(0, Math.ceil(remainingRef.current));
-          setRemainingSec(ceilSec);
+          const isTraining = porteroModeRef.current === 'training';
+          const displaySec = isTraining
+            ? Math.floor(remainingRef.current)
+            : Math.max(0, Math.ceil(remainingRef.current));
+          setRemainingSec(displaySec);
           onGameStateRef.current?.({
-            game: 'super-goalkeeper',
+            game: gameIdRef.current,
             status: 'PLAYING',
             jumps: saves1Ref.current,
             jumpsP2: saves2Ref.current,
-            remainingSec: ceilSec,
-            durationSec: ROUND_SEC,
+            remainingSec: displaySec,
+            durationSec: isTraining ? 0 : ROUND_SEC,
             playerCount: playerCountRef.current,
           });
         }
@@ -711,7 +754,7 @@ export function SuperPorteroGame({
       world.dispose();
       worldRef.current = null;
     };
-  }, [finishGame, showBanner]);
+  }, [finishGame, showBanner, variant]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -736,7 +779,18 @@ export function SuperPorteroGame({
           : 'relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-[#93C5FD]/60 bg-[#38BDF8] shadow-2xl select-none touch-none'
       }
     >
-      {/* Full-bleed First-Person 3D Moko Stadium + Balls + Transparent Gloves */}
+      {/* Illustrated Stadium Backdrop (Version 2) */}
+      {variant === '2d' && (
+        <img
+          src="/assets/aistudio/Estadio_de_f_tbol_colorido_bajo_cielo_azul_12316cd4.png"
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center"
+        />
+      )}
+
+      {/* Full-bleed First-Person 3D Moko Stadium + Crowd + Balls + Transparent Gloves */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* WebGL fallback notice if unavailable */}
@@ -803,12 +857,12 @@ export function SuperPorteroGame({
           <SuperPorteroLogoSvg />
         </div>
 
-        {/* Top-Right: Yellow Stopwatch + 00:45 Capsule + Yellow Pause Button */}
+        {/* Top-Right: Yellow Stopwatch + Training Finish / Pause Button */}
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="relative flex items-center bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1.5 shadow-[0_5px_0_#002280]">
             <svg
               viewBox="0 0 44 48"
-              className="w-11 h-12 absolute -left-2 -top-1.5 drop-shadow"
+              className="w-11 h-12 absolute -left-2 -top-1.5"
               aria-hidden="true"
             >
               <rect x="17" y="1" width="10" height="5" rx="2" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1.5" />
@@ -821,9 +875,20 @@ export function SuperPorteroGame({
               className="font-cartoon tabular-nums text-2xl sm:text-3xl font-bold text-white tracking-wider leading-none"
               style={{ textShadow: '0 2px 0 #002280' }}
             >
-              {formatClock(remainingSec)}
+              {formatClock(remainingSec, porteroMode === 'training')}
             </span>
           </div>
+
+          {porteroMode === 'training' && (phase === 'PLAYING' || phase === 'PAUSED') && (
+            <button
+              type="button"
+              onClick={finishGame}
+              className="pointer-events-auto h-10 sm:h-11 px-3.5 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] inline-flex items-center gap-1.5 text-[#0033AA] font-cartoon text-xs sm:text-sm font-bold hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+            >
+              <Flag className="w-4 h-4" />
+              Terminar
+            </button>
+          )}
 
           {!fullscreenLayout && (phase === 'PLAYING' || phase === 'PAUSED') && (
             <button
@@ -842,12 +907,31 @@ export function SuperPorteroGame({
         </div>
       </div>
 
-      {/* LEFT VERTICAL LIVES BAR (Exact match to diseño1: 3 Soccer Balls in White Pill) */}
+      {/* LEFT VERTICAL LIVES BAR (3 Soccer Balls in Match Mode, Infinite Training Badge in Training Mode) */}
       <div className="pointer-events-none absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 bg-[#FFFDF8] border-[4px] border-[#0055FF] rounded-full px-2 py-3 shadow-[0_6px_0_#002280]">
-        {[0, 1, 2].map((idx) => (
-          <SoccerBallIcon key={idx} lost={idx >= livesLeft} />
-        ))}
-        <div className="w-8 h-3.5 rounded-b-full bg-sky-200 border-t-2 border-[#0055FF]/30 mt-0.5" />
+        {porteroMode === 'training' ? (
+          <>
+            <span className="font-cartoon text-2xl sm:text-3xl font-extrabold text-[#0055FF] leading-none">
+              ∞
+            </span>
+            <span className="font-cartoon text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-[#0044CC]">
+              Entreno
+            </span>
+            <div className="w-9 rounded-full bg-rose-100 border-2 border-rose-300 py-1 text-center">
+              <div className="text-[8px] font-bold uppercase text-rose-600 leading-none">Goles</div>
+              <div className="font-cartoon text-sm font-extrabold text-rose-700 tabular-nums leading-tight">
+                {goalsConceded}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            {[0, 1, 2].map((idx) => (
+              <SoccerBallIcon key={idx} lost={idx >= livesLeft} />
+            ))}
+            <div className="w-8 h-3.5 rounded-b-full bg-sky-200 border-t-2 border-[#0055FF]/30 mt-0.5" />
+          </>
+        )}
       </div>
 
       {/* Center Live Save / Goal Pop Cue */}
@@ -907,6 +991,15 @@ export function SuperPorteroGame({
               >
                 Reiniciar partido
               </button>
+              {porteroMode === 'training' && (
+                <button
+                  type="button"
+                  onClick={finishGame}
+                  className="w-full h-11 rounded-2xl bg-amber-100 hover:bg-amber-200 text-[#92400E] font-cartoon text-base font-bold border-2 border-amber-300 cursor-pointer"
+                >
+                  Terminar entrenamiento
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -922,7 +1015,10 @@ export function SuperPorteroGame({
 
             <div className="space-y-1.5">
               <div className="text-xs font-extrabold uppercase tracking-wider text-[#0055FF]">
-                Primera Persona 3D · Récord: {bestScore} paradas
+                {variant === '2d'
+                  ? 'Estadio Imagen + Público Animado · Récord: '
+                  : 'Primera Persona 100% 3D · Récord: '}
+                {bestScore} paradas
               </div>
               <p className="text-sm text-slate-700 font-semibold leading-relaxed">
                 ¡Ponte bajo los palos! Mueve tus <strong>dos manos</strong> frente a la cámara del
@@ -977,14 +1073,60 @@ export function SuperPorteroGame({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={startGame}
-              className="w-full h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#15803D] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
-            >
-              <Play className="w-6 h-6 fill-white" />
-              ¡A PARAR BALONES!
-            </button>
+            {/* Match vs Unlimited Training Mode Toggle */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 bg-amber-50 border-2 border-amber-300 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setPorteroMode('match');
+                  setRemainingSec(ROUND_SEC);
+                }}
+                className={`h-10 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  porteroMode === 'match'
+                    ? 'bg-[#0055FF] text-white shadow-[0_3px_0_#002280]'
+                    : 'text-[#0044CC] hover:bg-white/70'
+                }`}
+              >
+                Partido (3 Goles)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPorteroMode('training');
+                  setRemainingSec(0);
+                }}
+                className={`h-10 rounded-xl font-cartoon font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  porteroMode === 'training'
+                    ? 'bg-emerald-600 text-white shadow-[0_3px_0_#065f46]'
+                    : 'text-emerald-800 hover:bg-white/70'
+                }`}
+              >
+                Entreno (Sin límite ∞)
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={startGame}
+                className="w-full h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#15803D] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
+              >
+                <Play className="w-6 h-6 fill-white" />
+                {porteroMode === 'training' ? '¡EMPEZAR ENTRENO! ∞' : '¡A PARAR BALONES!'}
+              </button>
+
+              {onSwitchVariant && (
+                <button
+                  type="button"
+                  onClick={onSwitchVariant}
+                  className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  {variant === '2d'
+                    ? 'Comparar con versión estadio 100% 3D →'
+                    : 'Probar versión Estadio Imagen + Público animado →'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -998,12 +1140,18 @@ export function SuperPorteroGame({
                 <Trophy className="w-9 h-9 text-[#78350F]" />
               </div>
               <h2 className="font-cartoon text-3xl sm:text-4xl font-bold text-[#0044CC] mt-3">
-                {livesLeft === 0 ? '¡Fin de los 3 Balones!' : '¡Final del Partido!'}
+                {porteroMode === 'training'
+                  ? '¡Fin del Entrenamiento!'
+                  : livesLeft === 0
+                    ? '¡Fin de los 3 Balones!'
+                    : '¡Final del Partido!'}
               </h2>
               <p className="text-sm text-slate-600 font-semibold mt-1">
-                {totalSaves >= 10
-                  ? '¡Reflejos de muro profesional en la portería!'
-                  : '¡Buen calentamiento bajo los palos!'}
+                {porteroMode === 'training'
+                  ? `Tiempo: ${formatClock(remainingSec, true)} · Goles encajados: ${goalsConceded}`
+                  : totalSaves >= 10
+                    ? '¡Reflejos de muro profesional en la portería!'
+                    : '¡Buen calentamiento bajo los palos!'}
               </p>
             </div>
 
@@ -1026,14 +1174,28 @@ export function SuperPorteroGame({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={startGame}
-              className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#002280] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
-            >
-              <RotateCcw className="w-6 h-6" />
-              ¡JUGAR OTRA VEZ!
-            </button>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={startGame}
+                className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white font-cartoon text-2xl font-bold shadow-[0_6px_0_#002280] border-[3px] border-white inline-flex items-center justify-center gap-2 transition-transform active:translate-y-0.5 cursor-pointer"
+              >
+                <RotateCcw className="w-6 h-6" />
+                ¡JUGAR OTRA VEZ!
+              </button>
+
+              {onSwitchVariant && (
+                <button
+                  type="button"
+                  onClick={onSwitchVariant}
+                  className="w-full h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  {variant === '2d'
+                    ? 'Comparar con versión estadio 100% 3D →'
+                    : 'Probar versión Estadio Imagen + Público animado →'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

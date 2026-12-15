@@ -511,9 +511,12 @@ export function PoseDojo2DGame({
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const holoLight = new THREE.PointLight(0x38bdf8, 2.4, 7.5, 1.6);
-    holoLight.position.set(0, 1.8, -1.3);
-    scene.add(holoLight);
+    let holoLight: THREE.PointLight | null = null;
+    if (cfg.tier !== 'tv-low') {
+      holoLight = new THREE.PointLight(0x38bdf8, 2.4, 7.5, 1.6);
+      holoLight.position.set(0, 1.8, -1.3);
+      scene.add(holoLight);
+    }
 
     // Lightweight 3D foreground props (rings, hologram portal, sakura petals) + full 3D karate mascots
     const fg: DojoForeground3D = buildDojoForeground3D();
@@ -707,7 +710,9 @@ export function PoseDojo2DGame({
       // 4) Portal Glow & Sakura Petals
       const pulse = 1 + Math.sin(elapsedSec * 3.5) * 0.025;
       fg.hologramOuterRing.scale.setScalar(pulse);
-      holoLight.intensity = 2.2 + Math.sin(elapsedSec * 3.5) * 0.35;
+      if (holoLight) {
+        holoLight.intensity = 2.2 + Math.sin(elapsedSec * 3.5) * 0.35;
+      }
 
       for (const petal of fg.sakuraPetals) {
         petal.mesh.position.y -= petal.fallRate * dt;
@@ -838,7 +843,7 @@ export function PoseDojo2DGame({
 
         <div className="flex flex-col items-center gap-1.5">
           <div className="relative flex items-center bg-gradient-to-b from-[#1E3A8A] to-[#0F2461] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1 shadow-[0_4px_0_rgba(15,23,42,0.5)]">
-            <svg viewBox="0 0 44 44" className="w-11 h-11 absolute -left-2 -top-1 drop-shadow" aria-hidden="true">
+            <svg viewBox="0 0 44 44" className="w-11 h-11 absolute -left-2 -top-1" aria-hidden="true">
               <rect x="17" y="1" width="10" height="5" rx="2" fill="#2563EB" stroke="#FFFFFF" strokeWidth="1.5" />
               <circle cx="22" cy="24" r="16" fill="#2563EB" stroke="#FFFFFF" strokeWidth="2.5" />
               <circle cx="22" cy="24" r="12" fill="#FFFFFF" />

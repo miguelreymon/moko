@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freezeStaticHierarchy } from '../../utils/tvPerformance';
 import type { SpeedRunMaterials } from './materials';
 
 export type SpeedRunLevel = 1 | 2 | 3;
@@ -167,6 +168,7 @@ export function buildSkyCourseWorld(
     cliff.position.set(cx, topY - cliffH / 2 - grassH + 0.05, cz);
     cliff.receiveShadow = true;
     cliff.castShadow = true;
+    freezeStaticHierarchy(cliff);
     group.add(cliff);
 
     const grassGeo = trackGeo(new THREE.BoxGeometry(w, grassH, d));
@@ -174,6 +176,7 @@ export function buildSkyCourseWorld(
     grass.position.set(cx, topY - grassH / 2, cz);
     grass.receiveShadow = true;
     grass.castShadow = true;
+    freezeStaticHierarchy(grass);
     group.add(grass);
 
     const zStart = cz + d / 2;
@@ -215,6 +218,7 @@ export function buildSkyCourseWorld(
       pad.add(r);
     }
 
+    freezeStaticHierarchy(pad);
     group.add(pad);
     boostPads.push({ x, z, radius: 1.35, mesh: pad });
   };
@@ -227,11 +231,13 @@ export function buildSkyCourseWorld(
     springGroup.position.set(x, topY + 0.06, z);
 
     const base = new THREE.Mesh(springBaseGeo, mats.springMetal);
+    freezeStaticHierarchy(base);
     springGroup.add(base);
 
     const coil = new THREE.Mesh(springCoilGeo, mats.springMetal);
     coil.rotation.x = Math.PI / 2;
     coil.position.y = 0.22;
+    freezeStaticHierarchy(coil);
     springGroup.add(coil);
 
     const cap = new THREE.Mesh(springCapGeo, mats.springRedCap);
@@ -239,6 +245,8 @@ export function buildSkyCourseWorld(
     cap.castShadow = true;
     springGroup.add(cap);
 
+    springGroup.updateMatrix();
+    springGroup.matrixAutoUpdate = false;
     group.add(springGroup);
     springPads.push({ x, z, radius: 1.25, capMesh: cap, pressTimer: 0 });
   };
@@ -268,6 +276,7 @@ export function buildSkyCourseWorld(
       g.add(stripe);
     }
 
+    freezeStaticHierarchy(g);
     group.add(g);
     trackHazards.push({
       id,
@@ -306,6 +315,7 @@ export function buildSkyCourseWorld(
       g.add(arrow);
     }
 
+    freezeStaticHierarchy(g);
     group.add(g);
     trackHazards.push({
       id,
@@ -332,13 +342,18 @@ export function buildSkyCourseWorld(
       block.position.set(lx, 1.18, 0);
       block.castShadow = true;
       block.receiveShadow = true;
+      freezeStaticHierarchy(block);
       g.add(block);
 
       const cap = new THREE.Mesh(blockerCapGeo, mats.obstacleTrim);
       cap.position.set(lx, 2.45, 0);
       cap.castShadow = true;
+      if (!spinnerMesh) {
+        spinnerMesh = cap;
+      } else {
+        freezeStaticHierarchy(cap);
+      }
       g.add(cap);
-      if (!spinnerMesh) spinnerMesh = cap;
 
       for (const [sx, sy] of [
         [-0.55, 1.55],
@@ -348,10 +363,13 @@ export function buildSkyCourseWorld(
         const spike = new THREE.Mesh(blockerSpikeGeo, mats.cloudWhite);
         spike.rotation.x = Math.PI / 2;
         spike.position.set(lx + sx, sy, 0.78);
+        freezeStaticHierarchy(spike);
         g.add(spike);
       }
     }
 
+    g.updateMatrix();
+    g.matrixAutoUpdate = false;
     group.add(g);
     trackHazards.push({
       id,
@@ -422,6 +440,7 @@ export function buildSkyCourseWorld(
     const banner = new THREE.Mesh(cpBannerGeo, mats.checkpointPole);
     banner.position.set(0, 3.55, 0);
     cg.add(banner);
+    freezeStaticHierarchy(cg);
     group.add(cg);
     checkpoints.push({ z, y: topY, bannerMesh: banner });
   };
@@ -617,6 +636,7 @@ export function buildSkyCourseWorld(
     const pole = new THREE.Mesh(poleGeo, mats.finishPole);
     pole.position.set(side, 2.6, 0);
     pole.castShadow = true;
+    freezeStaticHierarchy(pole);
     finishGroup.add(pole);
   }
 
@@ -624,6 +644,7 @@ export function buildSkyCourseWorld(
   const banner = new THREE.Mesh(bannerGeo, mats.finishChecker);
   banner.position.set(0, 4.4, 0);
   banner.castShadow = true;
+  freezeStaticHierarchy(banner);
   finishGroup.add(banner);
 
   const bigStarShape = createStarShape(1.05, 0.45);
@@ -639,6 +660,8 @@ export function buildSkyCourseWorld(
   const finishStar = new THREE.Mesh(bigStarGeo, mats.goldCoin);
   finishStar.position.set(0, 5.65, 0.15);
   finishGroup.add(finishStar);
+  finishGroup.updateMatrix();
+  finishGroup.matrixAutoUpdate = false;
   group.add(finishGroup);
 
   // Distant Floating Sky Islands + Castle
@@ -693,6 +716,7 @@ export function buildSkyCourseWorld(
       }
     }
 
+    freezeStaticHierarchy(isl);
     group.add(isl);
   };
 
@@ -720,6 +744,7 @@ export function buildSkyCourseWorld(
       m.scale.setScalar(s);
       cg.add(m);
     }
+    freezeStaticHierarchy(cg);
     group.add(cg);
     clouds.push(cg);
   }
@@ -736,6 +761,7 @@ export function buildSkyCourseWorld(
     }
     dashInst.instanceMatrix.needsUpdate = true;
     dashInst.computeBoundingSphere();
+    freezeStaticHierarchy(dashInst);
     group.add(dashInst);
   }
 

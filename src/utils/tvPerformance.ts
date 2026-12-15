@@ -10,15 +10,23 @@ let cachedIsSoftwareGl: boolean | null = null;
 let cachedIsLowEndTvGpu: boolean | null = null;
 
 const SMART_TV_UA_RE =
-  /SmartTV|SMART-TV|Tizen|Web0S|webOS|WebOS|NetCast|BRAVIA|Android TV|AndroidTV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Google TV|Shield|FireTV|Vizio|LG Browser|NetTV|TCL|Skyworth|WhaleTV|Titan|MStar|Amlogic|Zeasn|Opera TV|Maple|Orsay|Large Screen|TV Safari/i;
+  /SmartTV|SMART-TV|Tizen|Web0S|webOS|WebOS|NetCast|BRAVIA|Android TV|AndroidTV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Google TV|Shield|FireTV|Vizio|LG Browser|NetTV|TCL|Skyworth|WhaleTV|WhaleOS|Coolita|Vestel|Telefunken|Grundig|Panasonic|Titan|MStar|Amlogic|Zeasn|Opera TV|Maple|Orsay|Large Screen|TV Safari|\bTV\b/i;
 
 const SOFTWARE_GL_RE = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
 const LOW_END_TV_GPU_RE =
-  /Mali-4|Mali-T|Mali-G31|Mali-G52|Mali-G57|PowerVR|VideoCore|Adreno \(TM\) [345]/i;
+  /Mali-4|Mali-T|Mali-G31|Mali-G51|Mali-G52|Mali-G57|Mali-G610|PowerVR|VideoCore|Vivante|Imagination|IMG |BXS-|MediaTek|Realtek|Adreno \(TM\) [345]/i;
 
 export function isSmartTvBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return SMART_TV_UA_RE.test(navigator.userAgent || '');
+  const ua = navigator.userAgent || '';
+  if (SMART_TV_UA_RE.test(ua)) return true;
+  // Many embedded TV WebViews report generic Linux/Android without touch & with <=4 CPU cores
+  const noTouch = (navigator.maxTouchPoints ?? 0) === 0;
+  const lowCores =
+    typeof navigator.hardwareConcurrency === 'number' &&
+    navigator.hardwareConcurrency > 0 &&
+    navigator.hardwareConcurrency <= 4;
+  return noTouch && lowCores && /Android|Linux/i.test(ua) && !/Win|Mac|X11.*Ubuntu/i.test(ua);
 }
 
 /**
@@ -79,6 +87,25 @@ export function detectLowEndTvGpu(): boolean {
 export function getPerformanceTier(): PerformanceTier {
   const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
   return isSmartTvBrowser() || isSoftwareGl || isLowEndGpu ? 'tv-low' : 'high';
+}
+
+export function isTvPerfMode(): boolean {
+  return getPerformanceTier() === 'tv-low';
+}
+
+/**
+ * Freezes transform matrices on static 3D world props so Three.js does not
+ * recompute hundreds of unchanged 4x4 matrices on CPU every frame.
+ */
+export function freezeStaticHierarchy(
+  root: THREE.Object3D,
+  keepRootDynamic = false,
+): void {
+  root.traverse((obj) => {
+    if (keepRootDynamic && obj === root) return;
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
+  });
 }
 
 export interface ThreeRenderConfig {

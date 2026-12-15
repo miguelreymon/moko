@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createCartoonMaterial } from '../../utils/tvPerformance';
+import { createCartoonMaterial, freezeStaticHierarchy } from '../../utils/tvPerformance';
 
 export interface DojoForeground3D {
   root: THREE.Group;
@@ -127,6 +127,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
     grp.add(innerRing);
 
     root.add(grp);
+    freezeStaticHierarchy(grp, true);
     return { grp, outerMat };
   };
 
@@ -136,6 +137,8 @@ export function buildDojoForeground3D(): DojoForeground3D {
   // Center Holographic Pose Portal
   const hologramAnchor = new THREE.Group();
   hologramAnchor.position.set(0, 0, -1.78);
+  hologramAnchor.updateMatrix();
+  hologramAnchor.matrixAutoUpdate = false;
   root.add(hologramAnchor);
 
   const hologramPadMat = trackMat(
@@ -149,6 +152,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
   padDisc.rotation.x = -Math.PI / 2;
   padDisc.position.y = 0.025;
   hologramAnchor.add(padDisc);
+  freezeStaticHierarchy(padDisc);
 
   const baseRingMat = trackMat(
     createCartoonMaterial({
@@ -165,6 +169,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
   baseTorus.rotation.x = Math.PI / 2;
   baseTorus.position.y = 0.05;
   hologramAnchor.add(baseTorus);
+  freezeStaticHierarchy(baseTorus);
 
   const ringMat = trackMat(
     createCartoonMaterial({
@@ -180,6 +185,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
   );
   hologramRing.position.y = 1.55;
   hologramAnchor.add(hologramRing);
+  freezeStaticHierarchy(hologramRing);
 
   const outerAuraMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -205,6 +211,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
     tick.position.set(tx, ty, 0.03);
     tick.rotation.z = rz;
     hologramAnchor.add(tick);
+    freezeStaticHierarchy(tick);
   }
 
   // Drifting Pink 3D Sakura Petals

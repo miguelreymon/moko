@@ -6,6 +6,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  freezeStaticHierarchy,
   getMaxTextureAnisotropy,
   getThreeRenderConfig,
   type ThreeRenderConfig,
@@ -15,6 +16,12 @@ const _tmpDir = new THREE.Vector3();
 const _tmpTarget = new THREE.Vector3();
 const _crowdDummy = new THREE.Object3D();
 const _handsDummy = new THREE.Object3D();
+const _burstColor = new THREE.Color();
+
+export type PorteroWorldMode = 'full-3d' | 'image-backdrop';
+
+const BASE_CAMERA_FOV = 58;
+const STADIUM_IMAGE_ASPECT = 1672 / 941;
 
 export interface GloveTargetState {
   x: number; // world X (-3.0 .. +3.0)
@@ -48,6 +55,7 @@ interface BallRig {
 interface BurstParticle {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
+  active: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -433,10 +441,11 @@ export class PorteroWorld3D {
   private renderCfg: ThreeRenderConfig;
   private scaler: AdaptiveResolutionScaler;
   private shadowsEnabled: boolean;
+  private worldMode: PorteroWorldMode;
 
-  private grassTex: THREE.CanvasTexture;
-  private adMokoTex: THREE.CanvasTexture;
-  private adCrownTex: THREE.CanvasTexture;
+  private grassTex: THREE.CanvasTexture | null = null;
+  private adMokoTex: THREE.CanvasTexture | null = null;
+  private adCrownTex: THREE.CanvasTexture | null = null;
   private ballTex: THREE.CanvasTexture;
   private goldBallTex: THREE.CanvasTexture;
   private shadowTex: THREE.CanvasTexture;
@@ -449,11 +458,15 @@ export class PorteroWorld3D {
   private ballMat: CartoonMaterial;
   private goldBallMat: CartoonMaterial;
   private shadowMat: THREE.MeshBasicMaterial;
+  private trailNormalMat: THREE.MeshBasicMaterial;
+  private trailGoldMat: THREE.MeshBasicMaterial;
   private ballRigs = new Map<number, BallRig>();
+  private freeBallRigs: BallRig[] = [];
   private particles: BurstParticle[] = [];
 
   private leftGlove: ReturnType<typeof createGoalkeeperGloveModel>;
   private rightGlove: ReturnType<typeof createGoalkeeperGloveModel>;
+  private goalFrameGroup = new THREE.Group();
   private crowdBodyInst: THREE.InstancedMesh | null = null;
   private crowdEyesInst: THREE.InstancedMesh | null = null;
   private crowdDarkInst: THREE.InstancedMesh | null = null;
@@ -465,6 +478,7 @@ export class PorteroWorld3D {
     rotY: number;
     scale: number;
     phase: number;
+    waveOffset: number;
   }> = [];
   private flagMeshes: Array<{ mesh: THREE.Mesh; baseRotY: number; phase: number }> = [];
   private trackedGeos: THREE.BufferGeometry[] = [];
@@ -474,6 +488,8 @@ export class PorteroWorld3D {
   private screenFlash = 0;
   private screenFlashColor = new THREE.Color('#22C55E');
   private cameraShake = 0;
+  private crowdCheer = 0;
+  private lastCrowdUpdateMs = -1;
   private disposed = false;
   private onContextLost: ((ev: Event) => void) | null = null;
 
@@ -481,14 +497,17 @@ export class PorteroWorld3D {
     container: HTMLElement,
     playerCount: 1 | 2,
     onLost?: () => void,
+    worldMode: PorteroWorldMode = 'full-3d',
   ) {
     this.container = container;
+    this.worldMode = worldMode;
+    const isBackdrop = worldMode === 'image-backdrop';
     const cfg = getThreeRenderConfig();
     this.renderCfg = cfg;
-    this.shadowsEnabled = cfg.shadows;
+    this.shadowsEnabled = isBackdrop ? false : cfg.shadows;
 
     this.renderer = new THREE.WebGLRenderer({
-      alpha: false,
+      alpha: isBackdrop,
       stencil: false,
       antialias: cfg.antialias,
       powerPreference: 'high-performance',
@@ -499,9 +518,12 @@ export class PorteroWorld3D {
       this.renderer.toneMappingExposure = 1.08;
     }
     this.renderer.setPixelRatio(cfg.pixelRatio);
-    this.renderer.shadowMap.enabled = cfg.shadows;
-    if (cfg.shadows) {
+    this.renderer.shadowMap.enabled = this.shadowsEnabled;
+    if (this.shadowsEnabled) {
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    if (isBackdrop) {
+      this.renderer.setClearColor(0x000000, 0);
     }
     this.scaler = new AdaptiveResolutionScaler(
       this.renderer,
@@ -522,13 +544,21 @@ export class PorteroWorld3D {
     }
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#38BDF8');
-    this.scene.fog = new THREE.Fog('#7DD3FC', 30, 74);
+    if (!isBackdrop) {
+      this.scene.background = new THREE.Color('#38BDF8');
+      this.scene.fog = new THREE.Fog('#7DD3FC', 30, 74);
+    }
 
     // First-person camera inside the goal looking out toward the penalty spot & stadium
-    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV, STADIUM_IMAGE_ASPECT, 0.1, 100);
     this.camera.position.set(0, 1.65, 5.6);
-    this.camera.lookAt(0, 1.35, -12);
+    if (isBackdrop) {
+      // Align ground plane (y = 0 at penalty area) with the stadium image's green pitch
+      this.camera.lookAt(0, 2.75, -12);
+    } else {
+      this.camera.lookAt(0, 1.35, -12);
+    }
+    this.camera.updateMatrixWorld(true);
 
     if (cfg.useEnvMap) {
       try {
@@ -544,12 +574,14 @@ export class PorteroWorld3D {
 
     // Procedural Textures
     const maxAniso = getMaxTextureAnisotropy(this.renderer);
-    this.grassTex = makeGrassPitchTexture();
-    this.grassTex.anisotropy = maxAniso;
-    this.adMokoTex = makeMokoAdBoardTexture('moko');
-    this.adMokoTex.anisotropy = maxAniso;
-    this.adCrownTex = makeMokoAdBoardTexture('crown');
-    this.adCrownTex.anisotropy = maxAniso;
+    if (!isBackdrop) {
+      this.grassTex = makeGrassPitchTexture();
+      this.grassTex.anisotropy = maxAniso;
+      this.adMokoTex = makeMokoAdBoardTexture('moko');
+      this.adMokoTex.anisotropy = maxAniso;
+      this.adCrownTex = makeMokoAdBoardTexture('crown');
+      this.adCrownTex.anisotropy = maxAniso;
+    }
     this.ballTex = makeSoccerBallTexture(false);
     this.ballTex.anisotropy = maxAniso;
     this.goldBallTex = makeSoccerBallTexture(true);
@@ -577,6 +609,20 @@ export class PorteroWorld3D {
       depthWrite: false,
       opacity: 0.65,
     });
+    this.trailNormalMat = new THREE.MeshBasicMaterial({
+      color: 0xa78bfa,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.trailGoldMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
 
     this.goalFrameFlashMat = createCartoonMaterial({
       color: 0xffffff,
@@ -584,8 +630,35 @@ export class PorteroWorld3D {
       metalness: 0.08,
     });
 
+    // Pre-allocate burst particle pool so saves trigger zero GPU shader/material allocations
+    for (let i = 0; i < 28; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        mat,
+        active: false,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rotSpeed: 0,
+        life: 0,
+        maxLife: 0.6,
+      });
+    }
+
     this.setupLighting();
-    this.buildMokoStadium();
+    if (isBackdrop) {
+      this.buildBackdropStadiumCrowd();
+    } else {
+      this.buildMokoStadium();
+    }
 
     // Two semi-transparent Goalkeeper Gloves in front of the camera (z = 2.6)
     // In 2P mode, right glove is Moko Red so J1 = Blue Glove, J2 = Red Glove!
@@ -607,10 +680,11 @@ export class PorteroWorld3D {
   }
 
   private setupLighting(): void {
+    const isTvLow = this.renderCfg.tier === 'tv-low';
     const hemi = new THREE.HemisphereLight(
       0xe0f2fe,
       0x4d7c0f,
-      this.renderCfg.useEnvMap ? 1.2 : 1.5,
+      (this.renderCfg.useEnvMap ? 1.2 : 1.5) + (isTvLow ? 0.18 : 0),
     );
     this.scene.add(hemi);
 
@@ -628,9 +702,11 @@ export class PorteroWorld3D {
     }
     this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.72);
-    rim.position.set(-12, 8, -16);
-    this.scene.add(rim);
+    if (!isTvLow) {
+      const rim = new THREE.DirectionalLight(0x60a5fa, 0.72);
+      rim.position.set(-12, 8, -16);
+      this.scene.add(rim);
+    }
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -643,19 +719,250 @@ export class PorteroWorld3D {
     return m;
   }
 
+  private buildGoalFrame(): void {
+    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.55, 14));
+    const leftPost = new THREE.Mesh(postGeo, this.goalFrameFlashMat);
+    leftPost.position.set(-3.85, 1.77, 3.65);
+    const rightPost = new THREE.Mesh(postGeo, this.goalFrameFlashMat);
+    rightPost.position.set(3.85, 1.77, 3.65);
+    const crossbarGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 7.9, 14));
+    crossbarGeo.rotateZ(Math.PI / 2);
+    const crossbar = new THREE.Mesh(crossbarGeo, this.goalFrameFlashMat);
+    crossbar.position.set(0, 3.52, 3.65);
+    this.goalFrameGroup.add(leftPost, rightPost, crossbar);
+    freezeStaticHierarchy(this.goalFrameGroup, true);
+    this.scene.add(this.goalFrameGroup);
+  }
+
+  private projectPhotoToWorld(imgX: number, imgY: number, targetZ: number): THREE.Vector3 {
+    const ndcX = imgX * 2 - 1;
+    const ndcY = 1 - imgY * 2;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(BASE_CAMERA_FOV * 0.5));
+    const ray = new THREE.Vector3(
+      ndcX * STADIUM_IMAGE_ASPECT * tanHalf,
+      ndcY * tanHalf,
+      -1,
+    )
+      .normalize()
+      .transformDirection(this.camera.matrixWorld);
+    const t = (targetZ - this.camera.position.z) / Math.min(-0.05, ray.z);
+    return new THREE.Vector3(
+      this.camera.position.x + ray.x * t,
+      this.camera.position.y + ray.y * t,
+      targetZ,
+    );
+  }
+
+  private buildDepthWallStrip(
+    xMin: number,
+    xMax: number,
+    segments: number,
+    topYAt: (imgX: number) => number,
+    bottomYAt: (imgX: number) => number,
+    zAt: (imgX: number) => number,
+  ): void {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i <= segments; i++) {
+      const u = i / segments;
+      const imgX = xMin + (xMax - xMin) * u;
+      const z = zAt(imgX);
+      const topPt = this.projectPhotoToWorld(imgX, topYAt(imgX), z);
+      const botPt = this.projectPhotoToWorld(imgX, bottomYAt(imgX), z);
+      positions.push(topPt.x, topPt.y, topPt.z, botPt.x, botPt.y, botPt.z);
+      if (i < segments) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = this.trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    const mat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = -10;
+    freezeStaticHierarchy(mesh);
+    this.scene.add(mesh);
+  }
+
+  private buildBackdropStadiumCrowd(): void {
+    this.buildGoalFrame();
+
+    const railTopY = (imgX: number) => {
+      const dx = Math.abs(imgX - 0.5) * 2;
+      return 0.526 - 0.072 * Math.pow(dx, 1.35);
+    };
+    const railZ = (imgX: number) => {
+      const dx = Math.abs(imgX - 0.5) * 2;
+      return -26 + 11 * Math.pow(dx, 1.6);
+    };
+
+    // Invisible curved depth occluders aligned with the stadium photo's bleachers so spectators stand inside the stands
+    this.buildDepthWallStrip(
+      -0.02,
+      1.02,
+      36,
+      (x) => railTopY(x) + 0.008,
+      () => 0.67,
+      (x) => railZ(x) + 0.25,
+    );
+    this.buildDepthWallStrip(
+      -0.02,
+      0.30,
+      14,
+      (x) => 0.486 - 0.072 * Math.max(0, (0.28 - x) / 0.26) + 0.01,
+      (x) => railTopY(x) + 0.02,
+      (x) => railZ(x) - 1.9,
+    );
+    this.buildDepthWallStrip(
+      0.70,
+      1.02,
+      14,
+      (x) => 0.486 - 0.072 * Math.max(0, (x - 0.72) / 0.26) + 0.01,
+      (x) => railTopY(x) + 0.02,
+      (x) => railZ(x) - 1.9,
+    );
+
+    const crowdColors = [
+      0x1166ff, // Moko Blue
+      0xf03a17, // Moko Red
+      0xfacc15, // Sunny Yellow
+      0xec4899, // Pink
+      0x22c55e, // Lime
+      0xf97316, // Orange
+      0x38bdf8, // Sky Blue
+      0xffffff, // Cloud White
+    ];
+    const MAX_CROWD = 220;
+    const crowdBodyGeo = this.trackGeo(buildMokoSpectatorBodyGeo());
+    const crowdEyesGeo = this.trackGeo(buildMokoSpectatorEyesGeo());
+    const crowdDarkGeo = this.trackGeo(buildMokoSpectatorFaceDarkGeo());
+    const crowdHandsGeo = this.trackGeo(buildMokoSpectatorHandsGeo());
+
+    const crowdBodyMat = this.trackMat(
+      createCartoonMaterial({ roughness: 0.42, metalness: 0.04 }),
+    );
+    const crowdEyeWhiteMat = this.trackMat(
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.25 }),
+    );
+    const crowdFaceDarkMat = this.trackMat(
+      new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+    );
+    const crowdHandsMat = this.trackMat(
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.35 }),
+    );
+
+    this.crowdBodyInst = new THREE.InstancedMesh(crowdBodyGeo, crowdBodyMat, MAX_CROWD);
+    this.crowdEyesInst = new THREE.InstancedMesh(crowdEyesGeo, crowdEyeWhiteMat, MAX_CROWD);
+    this.crowdDarkInst = new THREE.InstancedMesh(crowdDarkGeo, crowdFaceDarkMat, MAX_CROWD);
+    this.crowdHandsInst = new THREE.InstancedMesh(crowdHandsGeo, crowdHandsMat, MAX_CROWD);
+
+    const colorObj = new THREE.Color();
+    const pushPhotoSpectator = (
+      imgX: number,
+      imgY: number,
+      targetZ: number,
+      scale: number,
+      idx: number,
+    ) => {
+      if (this.crowdBasePositions.length >= MAX_CROWD) return;
+      const worldPos = this.projectPhotoToWorld(imgX, imgY, targetZ);
+      const rotY = Math.atan2(-worldPos.x, 5.6 - worldPos.z);
+      const phase = ((idx * 53) % 628) / 100;
+      const i = this.crowdBasePositions.length;
+      this.crowdBasePositions.push({
+        x: worldPos.x,
+        y: worldPos.y,
+        z: worldPos.z,
+        rotY,
+        scale,
+        phase,
+        waveOffset: imgX * Math.PI * 2.2,
+      });
+
+      _crowdDummy.position.set(worldPos.x, worldPos.y, worldPos.z);
+      _crowdDummy.rotation.set(0, rotY, 0);
+      _crowdDummy.scale.setScalar(scale);
+      _crowdDummy.updateMatrix();
+
+      this.crowdBodyInst!.setMatrixAt(i, _crowdDummy.matrix);
+      this.crowdEyesInst!.setMatrixAt(i, _crowdDummy.matrix);
+      this.crowdDarkInst!.setMatrixAt(i, _crowdDummy.matrix);
+      this.crowdHandsInst!.setMatrixAt(i, _crowdDummy.matrix);
+
+      colorObj.setHex(crowdColors[idx % crowdColors.length]);
+      this.crowdBodyInst!.setColorAt(i, colorObj);
+    };
+
+    let seedIdx = 0;
+
+    // 1. Front curved stadium row directly behind the yellow top railing (waist-up cheering)
+    for (let x = 0.04; x <= 0.96; x += 0.024) {
+      const dx = Math.abs(x - 0.5) * 2;
+      const jitterX = (((seedIdx * 19) % 7) - 3) * 0.0014;
+      const imgY = railTopY(x) - 0.011;
+      const scale = 1.48 - 0.34 * dx + ((seedIdx * 13) % 5) * 0.04;
+      pushPhotoSpectator(x + jitterX, imgY, railZ(x), scale, seedIdx++);
+    }
+
+    // 2. Left & Right middle bleacher row (yellow & blue tiered seating)
+    for (let x = 0.025; x <= 0.285; x += 0.026) {
+      const t = Math.max(0, (0.285 - x) / 0.26);
+      const yMid = 0.486 - 0.074 * t - 0.012;
+      const scale = 1.18 + t * 0.14;
+      pushPhotoSpectator(x, yMid, railZ(x) - 2.2, scale, seedIdx++);
+      const rx = 1 - x;
+      pushPhotoSpectator(rx, yMid, railZ(rx) - 2.2, scale, seedIdx++);
+    }
+
+    // 3. Left & Right upper bleacher row (top blue & pink seats under the stadium trees)
+    for (let x = 0.03; x <= 0.21; x += 0.028) {
+      const t = Math.max(0, (0.21 - x) / 0.18);
+      const yTop = 0.436 - 0.076 * t - 0.011;
+      const scale = 1.24 + t * 0.14;
+      pushPhotoSpectator(x, yTop, railZ(x) - 4.4, scale, seedIdx++);
+      const rx = 1 - x;
+      pushPhotoSpectator(rx, yTop, railZ(rx) - 4.4, scale, seedIdx++);
+    }
+
+    const totalCount = this.crowdBasePositions.length;
+    [this.crowdBodyInst, this.crowdEyesInst, this.crowdDarkInst, this.crowdHandsInst].forEach(
+      (inst) => {
+        if (!inst) return;
+        inst.count = totalCount;
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        this.scene.add(inst);
+      },
+    );
+    if (this.crowdBodyInst.instanceColor) {
+      this.crowdBodyInst.instanceColor.needsUpdate = true;
+    }
+  }
+
   private buildMokoStadium(): void {
     // 1. Lush Sunny Lime-Emerald Pitch extending well beyond the stands
     const pitchGeo = this.trackGeo(new THREE.PlaneGeometry(76, 86));
     pitchGeo.rotateX(-Math.PI / 2);
     const pitchMat = this.trackMat(
       createCartoonMaterial({
-        map: this.grassTex,
+        map: this.grassTex!,
         roughness: 0.78,
         metalness: 0.02,
       }),
     );
     const pitch = new THREE.Mesh(pitchGeo, pitchMat);
     pitch.receiveShadow = this.shadowsEnabled;
+    freezeStaticHierarchy(pitch);
     this.scene.add(pitch);
 
     // 2. Crisp White Pitch Markings (Goal line, 6-yard box, penalty box, penalty spot)
@@ -673,6 +980,7 @@ export class PorteroWorld3D {
       geo.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(geo, lineMat);
       m.position.set(x, 0.015, z);
+      freezeStaticHierarchy(m);
       this.scene.add(m);
     };
 
@@ -691,6 +999,7 @@ export class PorteroWorld3D {
     spotGeo.rotateX(-Math.PI / 2);
     const spot = new THREE.Mesh(spotGeo, lineMat);
     spot.position.set(0, 0.02, -7.2);
+    freezeStaticHierarchy(spot);
     this.scene.add(spot);
 
     // Penalty arc
@@ -700,31 +1009,23 @@ export class PorteroWorld3D {
     arcGeo.rotateX(-Math.PI / 2);
     const arc = new THREE.Mesh(arcGeo, lineMat);
     arc.position.set(0, 0.02, -10.5);
+    freezeStaticHierarchy(arc);
     this.scene.add(arc);
 
     // 3. Subtle First-Person Goal Posts Framing View (located at z = 3.65)
-    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.55, 14));
-    const leftPost = new THREE.Mesh(postGeo, this.goalFrameFlashMat);
-    leftPost.position.set(-3.85, 1.77, 3.65);
-    const rightPost = new THREE.Mesh(postGeo, this.goalFrameFlashMat);
-    rightPost.position.set(3.85, 1.77, 3.65);
-    const crossbarGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 7.9, 14));
-    crossbarGeo.rotateZ(Math.PI / 2);
-    const crossbar = new THREE.Mesh(crossbarGeo, this.goalFrameFlashMat);
-    crossbar.position.set(0, 3.52, 3.65);
-    this.scene.add(leftPost, rightPost, crossbar);
+    this.buildGoalFrame();
 
     // 4. MOKO Ad Boards lining the far & side perimeter (exact match to diseño1!)
     const mokoBoardMat = this.trackMat(
       createCartoonMaterial({
-        map: this.adMokoTex,
+        map: this.adMokoTex!,
         roughness: 0.4,
         metalness: 0.05,
       }),
     );
     const crownBoardMat = this.trackMat(
       createCartoonMaterial({
-        map: this.adCrownTex,
+        map: this.adCrownTex!,
         roughness: 0.4,
         metalness: 0.05,
       }),
@@ -736,6 +1037,7 @@ export class PorteroWorld3D {
     farPositions.forEach((bx, idx) => {
       const m = new THREE.Mesh(boardGeo, idx % 2 === 0 ? mokoBoardMat : crownBoardMat);
       m.position.set(bx, 0.8, -22.5);
+      freezeStaticHierarchy(m);
       this.scene.add(m);
     });
 
@@ -744,11 +1046,13 @@ export class PorteroWorld3D {
       const leftB = new THREE.Mesh(boardGeo, idx % 2 === 0 ? mokoBoardMat : crownBoardMat);
       leftB.rotation.y = Math.PI / 2;
       leftB.position.set(-15.5, 0.8, bz);
+      freezeStaticHierarchy(leftB);
       this.scene.add(leftB);
 
       const rightB = new THREE.Mesh(boardGeo, idx % 2 === 0 ? crownBoardMat : mokoBoardMat);
       rightB.rotation.y = -Math.PI / 2;
       rightB.position.set(15.5, 0.8, bz);
+      freezeStaticHierarchy(rightB);
       this.scene.add(rightB);
     });
 
@@ -775,6 +1079,9 @@ export class PorteroWorld3D {
       standBlueMat,
     );
     backTier3.position.set(0, 4.2, -30.8);
+    freezeStaticHierarchy(backTier1);
+    freezeStaticHierarchy(backTier2);
+    freezeStaticHierarchy(backTier3);
     this.scene.add(backTier1, backTier2, backTier3);
 
     // Side tiers (multi-row stands on left & right!)
@@ -804,6 +1111,10 @@ export class PorteroWorld3D {
       );
       sideTier3.position.set(sx + dir * 5.6, 4.1, -8);
 
+      freezeStaticHierarchy(sideTier1);
+      freezeStaticHierarchy(sideTrim);
+      freezeStaticHierarchy(sideTier2);
+      freezeStaticHierarchy(sideTier3);
       this.scene.add(sideTier1, sideTrim, sideTier2, sideTier3);
     });
 
@@ -854,7 +1165,15 @@ export class PorteroWorld3D {
       const scale = 0.86 + ((idx * 37) % 10) * 0.025;
       const phase = ((idx * 53) % 628) / 100;
       const i = this.crowdBasePositions.length;
-      this.crowdBasePositions.push({ x, y, z, rotY, scale, phase });
+      this.crowdBasePositions.push({
+        x,
+        y,
+        z,
+        rotY,
+        scale,
+        phase,
+        waveOffset: x * 0.25,
+      });
 
       _crowdDummy.position.set(x, y, z);
       _crowdDummy.rotation.set(0, rotY, 0);
@@ -937,6 +1256,7 @@ export class PorteroWorld3D {
     flagPositions.forEach(([fx, fy, fz], idx) => {
       const pole = new THREE.Mesh(fPoleGeo, flagPoleMat);
       pole.position.set(fx, fy - 0.8, fz);
+      freezeStaticHierarchy(pole);
       const fMat = this.trackMat(
         createCartoonMaterial({
           color: flagColors[idx % flagColors.length],
@@ -978,6 +1298,9 @@ export class PorteroWorld3D {
       const lamps = new THREE.Mesh(towerLampsGeo, lampMat);
       lamps.position.set(tx, 13.2, tz + 0.25);
       lamps.lookAt(0, 1, 0);
+      freezeStaticHierarchy(pole);
+      freezeStaticHierarchy(head);
+      freezeStaticHierarchy(lamps);
       this.scene.add(pole, head, lamps);
     });
 
@@ -1002,6 +1325,7 @@ export class PorteroWorld3D {
       cg.add(c1, c2, c3);
       cg.position.set(cx, cy, cz);
       cg.scale.setScalar(cs);
+      freezeStaticHierarchy(cg);
       this.scene.add(cg);
     }
 
@@ -1024,37 +1348,39 @@ export class PorteroWorld3D {
       trunk.position.set(tx, 1.5, tz);
       const crown = new THREE.Mesh(leafGeo, leafMat);
       crown.position.set(tx, 4.4, tz);
+      freezeStaticHierarchy(trunk);
+      freezeStaticHierarchy(crown);
       this.scene.add(trunk, crown);
     });
   }
 
   public spawnSaveBurst(x: number, y: number, z: number, colorHex: string): void {
     if (this.disposed) return;
-    for (let i = 0; i < 14; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(i % 2 === 0 ? colorHex : '#FACC15'),
-        transparent: true,
-        opacity: 1,
-      });
-      const mesh = new THREE.Mesh(this.particleGeo, mat);
-      mesh.position.set(x, y, z);
-      const angle = (Math.PI * 2 * i) / 14 + Math.random() * 0.3;
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < 14; i++) {
+      const p = this.particles[i];
+      if (p.active) continue;
+      p.active = true;
+      p.life = 0;
+      p.maxLife = 0.55 + Math.random() * 0.25;
+      _burstColor.set(spawned % 2 === 0 ? colorHex : '#FACC15');
+      p.mat.color.copy(_burstColor);
+      p.mat.opacity = 1;
+      p.mesh.position.set(x, y, z);
+      p.mesh.scale.setScalar(1);
+      p.mesh.visible = true;
+      const angle = (Math.PI * 2 * spawned) / 14 + Math.random() * 0.3;
       const spd = 2.4 + Math.random() * 3.2;
-      this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        mat,
-        vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd + 1.5,
-        vz: -1.5 - Math.random() * 2.5,
-        rotSpeed: (Math.random() - 0.5) * 10,
-        life: 0,
-        maxLife: 0.55 + Math.random() * 0.25,
-      });
+      p.vx = Math.cos(angle) * spd;
+      p.vy = Math.sin(angle) * spd + 1.5;
+      p.vz = -1.5 - Math.random() * 2.5;
+      p.rotSpeed = (Math.random() - 0.5) * 10;
+      spawned++;
     }
     this.screenFlash = 0.7;
     this.screenFlashColor.set(colorHex);
     this.cameraShake = 0.08;
+    this.crowdCheer = 1.0;
   }
 
   public triggerGoalFlash(): void {
@@ -1067,6 +1393,17 @@ export class PorteroWorld3D {
     const existing = this.ballRigs.get(ball.id);
     if (existing) return existing;
 
+    const recycled = this.freeBallRigs.pop();
+    if (recycled) {
+      recycled.isGolden = ball.isGolden;
+      recycled.sphere.material = ball.isGolden ? this.goldBallMat : this.ballMat;
+      recycled.trailMesh.material = ball.isGolden ? this.trailGoldMat : this.trailNormalMat;
+      recycled.group.visible = true;
+      recycled.shadowMesh.visible = true;
+      this.ballRigs.set(ball.id, recycled);
+      return recycled;
+    }
+
     const group = new THREE.Group();
     const sphere = new THREE.Mesh(
       this.ballGeo,
@@ -1075,14 +1412,10 @@ export class PorteroWorld3D {
     sphere.castShadow = this.shadowsEnabled;
     group.add(sphere);
 
-    const trailMat = new THREE.MeshBasicMaterial({
-      color: ball.isGolden ? 0xfacc15 : 0xa78bfa,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const trailMesh = new THREE.Mesh(this.trailGeo, trailMat);
+    const trailMesh = new THREE.Mesh(
+      this.trailGeo,
+      ball.isGolden ? this.trailGoldMat : this.trailNormalMat,
+    );
     trailMesh.position.set(0, 0, -1.6);
     group.add(trailMesh);
 
@@ -1104,7 +1437,15 @@ export class PorteroWorld3D {
       this.renderCfg.maxInternalWidth,
       this.renderCfg.maxInternalHeight,
     );
-    this.camera.aspect = rawW / rawH;
+    const viewAspect = rawW / rawH;
+    this.camera.aspect = viewAspect;
+    if (this.worldMode === 'image-backdrop' && viewAspect > STADIUM_IMAGE_ASPECT) {
+      this.camera.fov = THREE.MathUtils.radToDeg(
+        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(BASE_CAMERA_FOV * 0.5)) * (STADIUM_IMAGE_ASPECT / viewAspect)),
+      );
+    } else {
+      this.camera.fov = BASE_CAMERA_FOV;
+    }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
   }
@@ -1120,17 +1461,30 @@ export class PorteroWorld3D {
     const { balls, leftGlove, rightGlove, nowMs, dtSec } = params;
     this.scaler.recordFrame(dtSec * 1000);
 
-    // 1. Update Moko crowd cheering bounce, gentle sway, and waving hands (zero allocations)
+    if (this.crowdCheer > 0) {
+      this.crowdCheer = Math.max(0, this.crowdCheer - dtSec * 0.72);
+    }
+
+    // 1. Update Moko crowd cheering bounce, Mexican wave on saves, sway, and waving hands (zero allocations, throttled on tv-low)
+    const crowdStepMs =
+      this.renderCfg.tier === 'tv-low' ? (this.crowdCheer > 0.05 ? 33 : 42) : 0;
     if (
       this.crowdBodyInst &&
       this.crowdEyesInst &&
       this.crowdDarkInst &&
-      this.crowdHandsInst
+      this.crowdHandsInst &&
+      (crowdStepMs === 0 || this.lastCrowdUpdateMs < 0 || nowMs - this.lastCrowdUpdateMs >= crowdStepMs)
     ) {
+      this.lastCrowdUpdateMs = nowMs;
+      const cheerBoost = this.crowdCheer;
       for (let i = 0; i < this.crowdBasePositions.length; i++) {
         const bp = this.crowdBasePositions[i];
-        const hop = Math.abs(Math.sin(nowMs * 0.0046 + bp.phase)) * 0.24;
-        const swayZ = Math.sin(nowMs * 0.0032 + bp.phase) * 0.08;
+        const waveHop =
+          cheerBoost > 0.01
+            ? Math.max(0, Math.sin(nowMs * 0.011 - bp.waveOffset)) * 0.34 * cheerBoost
+            : 0;
+        const hop = Math.abs(Math.sin(nowMs * 0.0046 + bp.phase)) * (0.24 + cheerBoost * 0.14) + waveHop;
+        const swayZ = Math.sin(nowMs * 0.0032 + bp.phase) * (0.08 + cheerBoost * 0.06);
         _crowdDummy.position.set(bp.x, bp.y + hop, bp.z);
         _crowdDummy.rotation.set(0, bp.rotY, swayZ);
         _crowdDummy.scale.setScalar(bp.scale);
@@ -1140,7 +1494,7 @@ export class PorteroWorld3D {
         this.crowdDarkInst.setMatrixAt(i, _crowdDummy.matrix);
 
         // Cheering hands bob extra high!
-        const handWave = Math.sin(nowMs * 0.009 + bp.phase * 1.4) * 0.12;
+        const handWave = Math.sin(nowMs * (0.009 + cheerBoost * 0.006) + bp.phase * 1.4) * (0.12 + cheerBoost * 0.1);
         _handsDummy.position.set(bp.x, bp.y + hop + handWave, bp.z);
         _handsDummy.rotation.set(0, bp.rotY, swayZ * 1.4);
         _handsDummy.scale.setScalar(bp.scale);
@@ -1187,13 +1541,20 @@ export class PorteroWorld3D {
     updateGloveRig(this.leftGlove, leftGlove);
     updateGloveRig(this.rightGlove, rightGlove);
 
-    // 3. Update active 3D soccer balls & speed trails
-    const activeIds = new Set(balls.map((b) => b.id));
+    // 3. Update active 3D soccer balls & speed trails (zero allocations via rig pool)
     for (const [id, rig] of this.ballRigs.entries()) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(rig.group, rig.shadowMesh);
-        (rig.trailMesh.material as THREE.Material).dispose();
+      let stillActive = false;
+      for (let i = 0; i < balls.length; i++) {
+        if (balls[i].id === id) {
+          stillActive = true;
+          break;
+        }
+      }
+      if (!stillActive) {
+        rig.group.visible = false;
+        rig.shadowMesh.visible = false;
         this.ballRigs.delete(id);
+        this.freeBallRigs.push(rig);
       }
     }
 
@@ -1221,14 +1582,14 @@ export class PorteroWorld3D {
       rig.shadowMesh.scale.setScalar(shadowScale);
     }
 
-    // 4. Update particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
+    // 4. Update pooled particles
+    for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
+      if (!p.active) continue;
       p.life += dtSec;
       if (p.life >= p.maxLife) {
-        this.scene.remove(p.mesh);
-        p.mat.dispose();
-        this.particles.splice(i, 1);
+        p.active = false;
+        p.mesh.visible = false;
         continue;
       }
       const t = p.life / p.maxLife;
@@ -1253,8 +1614,17 @@ export class PorteroWorld3D {
 
     if (this.cameraShake > 0) {
       this.cameraShake = Math.max(0, this.cameraShake - dtSec * 0.45);
-      this.camera.position.x = (Math.random() - 0.5) * this.cameraShake;
-      this.camera.position.y = 1.65 + (Math.random() - 0.5) * this.cameraShake;
+      if (this.worldMode === 'image-backdrop') {
+        // Keep backdrop crowd pixel-locked to stadium image; shake the goal posts instead
+        this.goalFrameGroup.position.x = (Math.random() - 0.5) * this.cameraShake * 0.7;
+        this.goalFrameGroup.position.y = (Math.random() - 0.5) * this.cameraShake * 0.7;
+      } else {
+        this.camera.position.x = (Math.random() - 0.5) * this.cameraShake;
+        this.camera.position.y = 1.65 + (Math.random() - 0.5) * this.cameraShake;
+      }
+    } else if (this.worldMode === 'image-backdrop') {
+      this.goalFrameGroup.position.x = THREE.MathUtils.damp(this.goalFrameGroup.position.x, 0, 14, dtSec);
+      this.goalFrameGroup.position.y = THREE.MathUtils.damp(this.goalFrameGroup.position.y, 0, 14, dtSec);
     } else {
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, 0, 12, dtSec);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.65, 12, dtSec);
@@ -1273,9 +1643,12 @@ export class PorteroWorld3D {
 
     for (const rig of this.ballRigs.values()) {
       this.scene.remove(rig.group, rig.shadowMesh);
-      (rig.trailMesh.material as THREE.Material).dispose();
     }
     this.ballRigs.clear();
+    for (const rig of this.freeBallRigs) {
+      this.scene.remove(rig.group, rig.shadowMesh);
+    }
+    this.freeBallRigs = [];
 
     for (const p of this.particles) {
       this.scene.remove(p.mesh);
@@ -1283,9 +1656,9 @@ export class PorteroWorld3D {
     }
     this.particles = [];
 
-    this.grassTex.dispose();
-    this.adMokoTex.dispose();
-    this.adCrownTex.dispose();
+    this.grassTex?.dispose();
+    this.adMokoTex?.dispose();
+    this.adCrownTex?.dispose();
     this.ballTex.dispose();
     this.goldBallTex.dispose();
     this.shadowTex.dispose();
@@ -1296,6 +1669,8 @@ export class PorteroWorld3D {
     this.ballMat.dispose();
     this.goldBallMat.dispose();
     this.shadowMat.dispose();
+    this.trailNormalMat.dispose();
+    this.trailGoldMat.dispose();
     this.goalFrameFlashMat.dispose();
 
     this.trackedGeos.forEach((g) => g.dispose());

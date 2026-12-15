@@ -200,6 +200,7 @@ export function SingleScreenMode({
     (activeGame === 'fruit-catcher' ||
       activeGame === 'fruit-catcher-3d' ||
       activeGame === 'super-goalkeeper' ||
+      activeGame === 'super-goalkeeper-2d' ||
       activeGame === 'topo-loco' ||
       activeGame === 'dont-get-caught' ||
       activeGame === 'moko-dance' ||
@@ -462,7 +463,18 @@ export function SingleScreenMode({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Súper Portero
+              Súper Portero 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('super-goalkeeper-2d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'super-goalkeeper-2d'
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Portero v2 (Estadio)
             </button>
             <button
               type="button"
@@ -752,6 +764,17 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  variant="3d"
+                  onSwitchVariant={() => switchGameClean('super-goalkeeper-2d')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'super-goalkeeper-2d' ? (
+                <SuperPorteroGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  variant="2d"
+                  onSwitchVariant={() => switchGameClean('super-goalkeeper')}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'topo-loco' ? (

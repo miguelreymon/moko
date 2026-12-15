@@ -37,7 +37,8 @@ type ActiveModal =
   | 'records'
   | 'achievements'
   | 'fruit-picker'
-  | 'dance-picker';
+  | 'dance-picker'
+  | 'goalkeeper-picker';
 
 interface StageItem {
   key: string;
@@ -545,6 +546,10 @@ export function MokoTvMenu({
           setModal('dance-picker');
           return;
         }
+        if (item.gameId === 'super-goalkeeper') {
+          setModal('goalkeeper-picker');
+          return;
+        }
         const targetGame = item.gameId;
         if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
         launchTimerRef.current = window.setTimeout(() => {
@@ -834,9 +839,14 @@ export function MokoTvMenu({
                     progress.records['moko-dance']?.bestScore ?? 0,
                     progress.records['moko-disco']?.bestScore ?? 0,
                   )
-                : item.gameId
-                  ? (progress.records[item.gameId]?.bestScore ?? 0)
-                  : 0;
+                : item.gameId === 'super-goalkeeper'
+                  ? Math.max(
+                      progress.records['super-goalkeeper']?.bestScore ?? 0,
+                      progress.records['super-goalkeeper-2d']?.bestScore ?? 0,
+                    )
+                  : item.gameId
+                    ? (progress.records[item.gameId]?.bestScore ?? 0)
+                    : 0;
 
           const bgWidthPct = (ART_W / item.w) * 100;
           const bgHeightPct = (ART_H / item.h) * 100;
@@ -1368,6 +1378,78 @@ export function MokoTvMenu({
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
                   Versión 3D clásica en la pista de luces respondiendo 1:1 a tus movimientos.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
+                  Jugar en 3D →
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SÚPER PORTERO 3D / ESTADIO IMAGEN + PÚBLICO PICKER MODAL */}
+      {modal === 'goalkeeper-picker' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  🧤 Elige versión de Súper Portero
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
+                  Compara la nueva versión con tu estadio y público animado frente a la 3D original
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal('none')}
+                aria-label="Cerrar selector de Súper Portero"
+                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('super-goalkeeper-2d');
+                }}
+                className="text-left rounded-3xl border-4 border-[#22C55E] bg-gradient-to-b from-lime-100 to-sky-100 hover:brightness-105 p-5 shadow-[0_6px_0_#15803D] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#16A34A] text-white text-[11px] font-extrabold">
+                  2ª VERSIÓN · ESTADIO + PÚBLICO
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Estadio Imagen + Público
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Tu nuevo fondo de estadio con público animado en las gradas, balones y guantes 3D.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#15803D]">
+                  Probar esta versión →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('super-goalkeeper');
+                }}
+                className="text-left rounded-3xl border-4 border-[#0044CC] bg-gradient-to-b from-sky-100 to-indigo-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
+                  VERSIÓN ORIGINAL 3D
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  Estadio 100% 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Escenario completo en Three.js con gradas, focos, banderas y césped 3D.
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
                   Jugar en 3D →

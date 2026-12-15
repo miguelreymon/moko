@@ -5,6 +5,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  freezeStaticHierarchy,
   getMaxTextureAnisotropy,
   getThreeRenderConfig,
   type ThreeRenderConfig,
@@ -38,6 +39,7 @@ export interface HoleScreenAnchor {
 interface BurstParticle {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
+  active: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -266,6 +268,31 @@ export class TopoLocoWorld3D {
     );
     this.scene.add(this.leftHand.group, this.rightHand.group);
 
+    // Pre-allocate pooled whack burst particles (zero runtime Mesh/Material/Shader allocations)
+    for (let i = 0; i < 28; i++) {
+      const mat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xfacc15,
+          transparent: true,
+          opacity: 1,
+        }),
+      );
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        mat,
+        active: false,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rotSpeed: 0,
+        life: 0,
+        maxLife: 0.5,
+      });
+    }
+
     this.resize();
   }
 
@@ -290,10 +317,11 @@ export class TopoLocoWorld3D {
   }
 
   private setupLighting(): void {
+    const isTvLow = this.renderCfg.tier === 'tv-low';
     const hemi = new THREE.HemisphereLight(
       0xe0f2fe,
       0x4d7c0f,
-      this.renderCfg.useEnvMap ? 1.25 : 1.55,
+      (this.renderCfg.useEnvMap ? 1.25 : 1.55) + (isTvLow ? 0.18 : 0),
     );
     this.scene.add(hemi);
 
@@ -310,9 +338,11 @@ export class TopoLocoWorld3D {
     }
     this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.65);
-    rim.position.set(-8, 6, -12);
-    this.scene.add(rim);
+    if (!isTvLow) {
+      const rim = new THREE.DirectionalLight(0x60a5fa, 0.65);
+      rim.position.set(-8, 6, -12);
+      this.scene.add(rim);
+    }
   }
 
   private buildMeadowWorld(): void {
@@ -330,6 +360,7 @@ export class TopoLocoWorld3D {
     mound.position.set(0, -5.75, -0.3);
     mound.receiveShadow = this.shadowsEnabled;
     this.scene.add(mound);
+    freezeStaticHierarchy(mound);
 
     // Distant rolling green hills
     const hillMat = this.trackMat(
@@ -345,6 +376,7 @@ export class TopoLocoWorld3D {
       const h = new THREE.Mesh(hillGeo, hillMat);
       h.position.set(hx, hy, hz);
       this.scene.add(h);
+      freezeStaticHierarchy(h);
     });
 
     // 2. Rustic Wooden Fence along back ridge
@@ -358,12 +390,14 @@ export class TopoLocoWorld3D {
       post.position.set(fx, 0.78, -4.4);
       post.castShadow = this.shadowsEnabled;
       this.scene.add(post);
+      freezeStaticHierarchy(post);
     });
     [-4.6, 4.6].forEach((rx) => {
       for (const ry of [0.68, 1.05]) {
         const rail = new THREE.Mesh(railGeo, woodMat);
         rail.position.set(rx, ry, -4.4);
         this.scene.add(rail);
+        freezeStaticHierarchy(rail);
       }
     });
 
@@ -379,6 +413,8 @@ export class TopoLocoWorld3D {
     );
     signBoard.position.set(0, 2.75, -4.95);
     this.scene.add(signPost, signBoard);
+    freezeStaticHierarchy(signPost);
+    freezeStaticHierarchy(signBoard);
 
     // 4. Rounded Smooth Meadow Rocks on Left & Right edges
     const rockMat = this.trackMat(
@@ -396,6 +432,7 @@ export class TopoLocoWorld3D {
       rock.scale.set(rs * 1.25, rs * 0.78, rs);
       rock.castShadow = this.shadowsEnabled;
       this.scene.add(rock);
+      freezeStaticHierarchy(rock);
     });
 
     // 5. Lush Trees + Storybook Cottage (left) + Fairy-Tale Castle (right)
@@ -423,6 +460,9 @@ export class TopoLocoWorld3D {
       cr2.position.set(tx + 0.7, ty + 2.3, tz + 0.2);
       cr2.scale.setScalar(ts * 0.72);
       this.scene.add(tr, cr1, cr2);
+      freezeStaticHierarchy(tr);
+      freezeStaticHierarchy(cr1);
+      freezeStaticHierarchy(cr2);
     });
 
     // Storybook Cottage on far left hill
@@ -445,6 +485,8 @@ export class TopoLocoWorld3D {
     cottageRoof.position.set(-8.8, 2.7, -13.5);
     cottageRoof.rotation.y = Math.PI / 4 + 0.35;
     this.scene.add(cottageBody, cottageRoof);
+    freezeStaticHierarchy(cottageBody);
+    freezeStaticHierarchy(cottageRoof);
 
     // Fairy-Tale Castle on far right hill
     const castleStoneMat = this.trackMat(
@@ -457,6 +499,7 @@ export class TopoLocoWorld3D {
     castleKeep.position.set(9.2, 1.3, -15.5);
     castleKeep.rotation.y = -0.35;
     this.scene.add(castleKeep);
+    freezeStaticHierarchy(castleKeep);
 
     const spireCylGeo = this.trackGeo(new THREE.CylinderGeometry(0.45, 0.52, 2.8, 10));
     const spireConeGeo = this.trackGeo(new THREE.ConeGeometry(0.62, 1.3, 10));
@@ -470,6 +513,8 @@ export class TopoLocoWorld3D {
       const spire = new THREE.Mesh(spireConeGeo, roofPinkMat);
       spire.position.set(cx, cy + 1.95, cz);
       this.scene.add(tower, spire);
+      freezeStaticHierarchy(tower);
+      freezeStaticHierarchy(spire);
     });
 
     // Fluffy clouds drifting gently
@@ -491,8 +536,10 @@ export class TopoLocoWorld3D {
       c3.position.set(1.05, -0.15, 0);
       cg.add(c1, c2, c3);
       cg.position.set(cx, cy, cz);
+      cg.userData.baseY = cy;
       cg.scale.setScalar(cs);
       this.scene.add(cg);
+      freezeStaticHierarchy(cg, true);
       this.cloudGroups.push(cg);
     });
   }
@@ -556,18 +603,22 @@ export class TopoLocoWorld3D {
     HOLE_LAYOUT.forEach((pos) => {
       const group = new THREE.Group();
       group.position.set(pos.x, pos.y, pos.z);
+      group.updateMatrix();
+      group.matrixAutoUpdate = false;
       this.scene.add(group);
 
       // Dark Pit
       const pit = new THREE.Mesh(pitGeo, pitMat);
       pit.position.y = 0.02;
       group.add(pit);
+      freezeStaticHierarchy(pit);
 
       // Bumpy Dirt Rim
       const rim = new THREE.Mesh(rimTorusGeo, dirtRimMat);
       rim.position.y = 0.05;
       rim.receiveShadow = this.shadowsEnabled;
       group.add(rim);
+      freezeStaticHierarchy(rim);
 
       for (let k = 0; k < 8; k++) {
         const ang = (Math.PI * 2 * k) / 8 + 0.2;
@@ -575,6 +626,7 @@ export class TopoLocoWorld3D {
         peb.position.set(Math.cos(ang) * 0.9, 0.09, Math.sin(ang) * 0.9);
         peb.scale.set(1.2, 0.65, 1.0);
         group.add(peb);
+        freezeStaticHierarchy(peb);
       }
 
       // Hover target highlight ring
@@ -821,27 +873,25 @@ export class TopoLocoWorld3D {
     const oy = rig.moundY + 0.68;
     const oz = rig.moundZ;
 
-    for (let i = 0; i < 14; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(i % 2 === 0 ? '#FACC15' : colorHex),
-        transparent: true,
-        opacity: 1,
-      });
-      const mesh = new THREE.Mesh(this.particleGeo, mat);
-      mesh.position.set(ox, oy, oz);
-      const ang = (Math.PI * 2 * i) / 14 + Math.random() * 0.25;
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < 14; i++) {
+      const p = this.particles[i];
+      if (p.active) continue;
+      p.active = true;
+      p.mat.color.set(spawned % 2 === 0 ? '#FACC15' : colorHex);
+      p.mat.opacity = 1;
+      p.mesh.position.set(ox, oy, oz);
+      p.mesh.scale.setScalar(1);
+      p.mesh.visible = true;
+      const ang = (Math.PI * 2 * spawned) / 14 + Math.random() * 0.25;
       const spd = 2.2 + Math.random() * 2.8;
-      this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        mat,
-        vx: Math.cos(ang) * spd,
-        vy: 2.2 + Math.random() * 2.5,
-        vz: Math.sin(ang) * spd * 0.65,
-        rotSpeed: (Math.random() - 0.5) * 12,
-        life: 0,
-        maxLife: 0.45 + Math.random() * 0.22,
-      });
+      p.vx = Math.cos(ang) * spd;
+      p.vy = 2.2 + Math.random() * 2.5;
+      p.vz = Math.sin(ang) * spd * 0.65;
+      p.rotSpeed = (Math.random() - 0.5) * 12;
+      p.life = 0;
+      p.maxLife = 0.45 + Math.random() * 0.22;
+      spawned++;
     }
     this.cameraShake = 0.09;
   }
@@ -875,7 +925,10 @@ export class TopoLocoWorld3D {
     // Gentle sky cloud drift
     const tSec = nowMs * 0.001;
     for (let i = 0; i < this.cloudGroups.length; i++) {
-      this.cloudGroups[i].position.y += Math.sin(tSec * 0.8 + i) * 0.0015;
+      const cg = this.cloudGroups[i];
+      const baseY = (cg.userData.baseY as number | undefined) ?? cg.position.y;
+      cg.userData.baseY = baseY;
+      cg.position.y = baseY + Math.sin(tSec * 0.8 + i) * 0.22;
     }
 
     // Update 6 Moko Moles
@@ -884,31 +937,41 @@ export class TopoLocoWorld3D {
       const st = holes[i];
       if (!st) continue;
 
-      const isRed = st.variant === 'red';
-      rig.blueGroup.visible = !isRed;
-      rig.redGroup.visible = isRed;
-      rig.goldCrown.visible = st.variant === 'gold';
+      const isHidden = st.popAmount <= 0.001 && st.squish <= 0.001;
+      if (rig.bodyGroup.visible === isHidden) {
+        rig.bodyGroup.visible = !isHidden;
+      }
 
-      const isSquished = st.squish > 0.08;
-      rig.normalEyesGroup.visible = !isSquished;
-      rig.dizzyEyesGroup.visible = isSquished;
+      if (!isHidden) {
+        const isRed = st.variant === 'red';
+        rig.blueGroup.visible = !isRed;
+        rig.redGroup.visible = isRed;
+        rig.goldCrown.visible = st.variant === 'gold';
 
-      // Pop elevation + comical squash & stretch
-      const popY = THREE.MathUtils.lerp(-0.92, 0.48, st.popAmount);
-      rig.bodyGroup.position.y = popY - st.squish * 0.22;
-      const sx = 1 + st.squish * 0.35;
-      const sy = Math.max(0.45, 1 - st.squish * 0.48);
-      rig.bodyGroup.scale.set(sx, sy, sx);
+        const isSquished = st.squish > 0.08;
+        rig.normalEyesGroup.visible = !isSquished;
+        rig.dizzyEyesGroup.visible = isSquished;
 
-      // Gentle cheeky wiggle while popped up
-      rig.bodyGroup.rotation.z =
-        st.popAmount > 0.3 && !isSquished
-          ? Math.sin(nowMs * 0.012 + i * 1.3) * 0.08
-          : 0;
+        // Pop elevation + comical squash & stretch
+        const popY = THREE.MathUtils.lerp(-0.92, 0.48, st.popAmount);
+        rig.bodyGroup.position.y = popY - st.squish * 0.22;
+        const sx = 1 + st.squish * 0.35;
+        const sy = Math.max(0.45, 1 - st.squish * 0.48);
+        rig.bodyGroup.scale.set(sx, sy, sx);
 
-      // Target hover ring glow
-      rig.ringMat.opacity = st.hovered ? 0.85 : 0;
-      rig.ringMesh.scale.setScalar(st.hovered ? 1 + Math.sin(nowMs * 0.015) * 0.06 : 1);
+        // Gentle cheeky wiggle while popped up
+        rig.bodyGroup.rotation.z =
+          st.popAmount > 0.3 && !isSquished
+            ? Math.sin(nowMs * 0.012 + i * 1.3) * 0.08
+            : 0;
+      }
+
+      // Target hover ring glow (toggle visible when hidden to skip draw call)
+      rig.ringMesh.visible = st.hovered;
+      if (st.hovered) {
+        rig.ringMat.opacity = 0.85;
+        rig.ringMesh.scale.setScalar(1 + Math.sin(nowMs * 0.015) * 0.06);
+      }
     }
 
     // Map Normalized Hand Coordinates (-1..+1) onto tilted meadow whack plane
@@ -943,14 +1006,14 @@ export class TopoLocoWorld3D {
     updateHandRig(this.leftHand, leftHand);
     updateHandRig(this.rightHand, rightHand);
 
-    // Update impact particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
+    // Update pooled impact particles
+    for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
+      if (!p.active) continue;
       p.life += dtSec;
       if (p.life >= p.maxLife) {
-        this.scene.remove(p.mesh);
-        p.mat.dispose();
-        this.particles.splice(i, 1);
+        p.active = false;
+        p.mesh.visible = false;
         continue;
       }
       const t = p.life / p.maxLife;
@@ -984,10 +1047,6 @@ export class TopoLocoWorld3D {
       this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     }
 
-    for (const p of this.particles) {
-      this.scene.remove(p.mesh);
-      p.mat.dispose();
-    }
     this.particles = [];
 
     this.particleGeo.dispose();

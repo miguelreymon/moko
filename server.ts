@@ -95,12 +95,14 @@ async function startServer() {
   const wss = new WebSocketServer({ server, path: '/ws' });
   const roomManager = new RoomManager(wss);
 
+  let viteServer: { close: () => Promise<void> } | null = null;
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve('dist');
@@ -120,7 +122,13 @@ async function startServer() {
 
   process.on('SIGTERM', () => {
     roomManager.dispose();
-    server.close();
+    if (viteServer) {
+      void viteServer.close().finally(() => {
+        server.close(() => process.exit(0));
+      });
+    } else {
+      server.close(() => process.exit(0));
+    }
   });
 }
 

@@ -560,8 +560,22 @@ export function TvScreenMode({
         ...snapshot,
         previewEnabled: showCameraPreviewRef.current,
       };
-      lastSnapshotRef.current = enriched;
-      wsClientRef.current?.sendGameState(enriched);
+      const prev = lastSnapshotRef.current;
+      const unchanged =
+        prev !== null &&
+        prev.game === enriched.game &&
+        prev.status === enriched.status &&
+        prev.jumps === enriched.jumps &&
+        prev.jumpsP2 === enriched.jumpsP2 &&
+        prev.remainingSec === enriched.remainingSec &&
+        prev.durationSec === enriched.durationSec &&
+        prev.playerCount === enriched.playerCount &&
+        prev.previewEnabled === enriched.previewEnabled;
+
+      if (!unchanged) {
+        lastSnapshotRef.current = enriched;
+        wsClientRef.current?.sendGameState(enriched);
+      }
 
       // Persist records for games that report FINISHED via snapshot
       if (snapshot.status === 'FINISHED') {
@@ -819,6 +833,20 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                variant="3d"
+                onSwitchVariant={() => handleLaunchGame('super-goalkeeper-2d')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'super-goalkeeper-2d' ? (
+              <SuperPorteroGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                variant="2d"
+                onSwitchVariant={() => handleLaunchGame('super-goalkeeper')}
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />

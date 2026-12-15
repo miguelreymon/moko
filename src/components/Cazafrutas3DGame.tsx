@@ -617,24 +617,16 @@ export function Cazafrutas3DGame({
 
           // Camera telemetry P2 (only in 2-player mode)
           if (playerCountRef.current === 2) {
-            const t2 =
-              telemetryP2Ref.current ??
-              (telemetryP1Ref.current?.p2
-                ? ({
-                    ...telemetryP1Ref.current,
-                    calibrated: telemetryP1Ref.current.p2.calibrated,
-                    activeActions: telemetryP1Ref.current.p2.activeActions,
-                    primaryAction: telemetryP1Ref.current.p2.primaryAction,
-                    jumpSeq: telemetryP1Ref.current.p2.jumpSeq,
-                  } as TelemetryPacket)
-                : null);
-            if (t2) {
-              if (t2.activeActions.includes('MOVE_LEFT')) p2.lane = 0;
-              else if (t2.activeActions.includes('MOVE_RIGHT')) p2.lane = 2;
-              if (typeof t2.jumpSeq === 'number' && t2.jumpSeq !== p2.lastJumpSeq) {
-                p2.lastJumpSeq = t2.jumpSeq;
+            const p2Src = telemetryP2Ref.current ?? telemetryP1Ref.current?.p2;
+            if (p2Src) {
+              const p2Actions = p2Src.activeActions;
+              const p2JumpSeq = p2Src.jumpSeq;
+              if (p2Actions.includes('MOVE_LEFT')) p2.lane = 0;
+              else if (p2Actions.includes('MOVE_RIGHT')) p2.lane = 2;
+              if (typeof p2JumpSeq === 'number' && p2JumpSeq !== p2.lastJumpSeq) {
+                p2.lastJumpSeq = p2JumpSeq;
                 triggerJump3D(p2);
-              } else if (t2.activeActions.includes('JUMP') && p2.grounded) {
+              } else if (p2Actions.includes('JUMP') && p2.grounded) {
                 triggerJump3D(p2);
               }
             }
@@ -687,9 +679,10 @@ export function Cazafrutas3DGame({
             });
           }
 
-          // Update falling fruits & check 3D catches
-          const keptFruits: FallingFruit3D[] = [];
-          for (const fruit of fruitsRef.current) {
+          // Update falling fruits & check 3D catches (in-place to avoid per-frame array GC)
+          const fruits = fruitsRef.current;
+          for (let i = fruits.length - 1; i >= 0; i--) {
+            const fruit = fruits[i];
             fruit.y -= fruit.vy * dt;
             fruit.mesh.position.y = fruit.y;
             fruit.mesh.rotation.y += fruit.rotSpeed * dt;
@@ -734,11 +727,9 @@ export function Cazafrutas3DGame({
               fruit.ringMesh.visible = false;
               fruitMeshPoolRef.current[fruit.kind].push(fruit.mesh);
               ringPoolRef.current[fruit.kind].push(fruit.ringMesh);
-            } else {
-              keptFruits.push(fruit);
+              fruits.splice(i, 1);
             }
           }
-          fruitsRef.current = keptFruits;
         }
       }
 
@@ -796,9 +787,12 @@ export function Cazafrutas3DGame({
       }
 
       // Gentle floating clouds
-      world.clouds.forEach((c, idx) => {
-        c.position.y += Math.sin(elapsedSec * 0.9 + idx) * 0.0025;
-      });
+      for (let i = 0; i < world.clouds.length; i++) {
+        const c = world.clouds[i];
+        const baseY = (c.userData.baseY as number | undefined) ?? c.position.y;
+        c.userData.baseY = baseY;
+        c.position.y = baseY + Math.sin(elapsedSec * 0.9 + i) * 0.28;
+      }
 
       // Update smoke puffs
       for (const p of smokePool) {

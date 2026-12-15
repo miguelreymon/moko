@@ -53,8 +53,8 @@ interface RacerRuntime {
   finished: boolean;
   finishTimeMs: number | null;
   runCycle: number;
-  lastPadKey: string;
-  lastSpringKey: string;
+  lastPadIdx: number;
+  lastSpringIdx: number;
   lastCheckpointZ: number;
   lastCheckpointY: number;
   laneCooldown: number;
@@ -223,8 +223,8 @@ function createInitialRacer(id: 1 | 2, playerCount: 1 | 2): RacerRuntime {
     finished: false,
     finishTimeMs: null,
     runCycle: id === 1 ? 0 : Math.PI * 0.7,
-    lastPadKey: '',
-    lastSpringKey: '',
+    lastPadIdx: -1,
+    lastSpringIdx: -1,
     lastCheckpointZ: -1,
     lastCheckpointY: 0,
     laneCooldown: 0,
@@ -915,9 +915,8 @@ export function SpeedRun3DGame({
           const dx = Math.abs(racer.x - pad.x);
           const dz = Math.abs(racer.z - pad.z);
           if (dx < pad.radius && dz < pad.radius && racer.grounded) {
-            const key = `pad-${i}`;
-            if (racer.lastPadKey !== key || racer.boostTimer < 0.8) {
-              racer.lastPadKey = key;
+            if (racer.lastPadIdx !== i || racer.boostTimer < 0.8) {
+              racer.lastPadIdx = i;
               racer.boostTimer = 1.6;
               soundFx.playBoostPad();
               spawnSmoke(racer.x, racer.y, racer.z, 4);
@@ -932,9 +931,8 @@ export function SpeedRun3DGame({
           const dx = Math.abs(racer.x - sp.x);
           const dz = Math.abs(racer.z - sp.z);
           if (dx < sp.radius && dz < sp.radius && Math.abs(racer.vy) < 12) {
-            const key = `sp-${i}`;
-            if (racer.lastSpringKey !== key || sp.pressTimer <= 0) {
-              racer.lastSpringKey = key;
+            if (racer.lastSpringIdx !== i || sp.pressTimer <= 0) {
+              racer.lastSpringIdx = i;
               sp.pressTimer = 0.25;
               triggerJump(racer, 17.5);
             }
@@ -1163,6 +1161,10 @@ export function SpeedRun3DGame({
           coin.mesh.rotation.y = elapsedSec * 2.8 + coin.z * 0.1;
           coin.mesh.position.y = coin.y + Math.sin(elapsedSec * 3.5 + coin.z) * 0.12;
         }
+      }
+      for (const cg of world.clouds) {
+        const inRange = cg.position.z <= maxVisZ + 18 && cg.position.z >= minVisZ - 25;
+        if (cg.visible !== inRange) cg.visible = inRange;
       }
       for (const sp of world.springPads) {
         if (sp.pressTimer > 0) {
