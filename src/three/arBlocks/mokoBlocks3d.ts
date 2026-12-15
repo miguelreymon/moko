@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AdaptiveResolutionScaler,
+  type CartoonMaterial,
   computeCappedRenderSize,
+  createCartoonMaterial,
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
@@ -24,9 +26,9 @@ export type ArBlocksJudgeOutcome = 'SAFE' | 'HIT_P1' | 'HIT_P2' | 'HIT_BOTH';
 interface BlockMeshRig {
   root: THREE.Group;
   bodyMesh: THREE.Mesh;
-  bodyMat: THREE.MeshStandardMaterial;
+  bodyMat: CartoonMaterial;
   trimMesh: THREE.Mesh;
-  trimMat: THREE.MeshStandardMaterial;
+  trimMat: CartoonMaterial;
   faceGroup: THREE.Group;
   pupilL: THREE.Mesh;
   pupilR: THREE.Mesh;
@@ -132,17 +134,17 @@ export class MokoBlocks3DRenderer {
   private studGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.08, 12);
   private particleGeo = new THREE.OctahedronGeometry(0.14, 0);
 
-  private eyeWhiteMat = new THREE.MeshStandardMaterial({
+  private eyeWhiteMat = createCartoonMaterial({
     color: 0xffffff,
     roughness: 0.15,
     metalness: 0,
   });
-  private inkMat = new THREE.MeshStandardMaterial({
+  private inkMat = createCartoonMaterial({
     color: 0x0f172a,
     roughness: 0.25,
     metalness: 0.05,
   });
-  private studMat = new THREE.MeshStandardMaterial({
+  private studMat = createCartoonMaterial({
     color: 0xfde047,
     roughness: 0.25,
     metalness: 0.25,
@@ -159,6 +161,7 @@ export class MokoBlocks3DRenderer {
 
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
+      stencil: false,
       antialias: cfg.antialias,
       powerPreference: 'high-performance',
     });
@@ -281,7 +284,7 @@ export class MokoBlocks3DRenderer {
 
     const root = new THREE.Group();
     const bodyGeo = createBeveledBlockGeometry(wWorld, hWorld);
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = createCartoonMaterial({
       color: new THREE.Color(block.fill),
       roughness: 0.26,
       metalness: 0.08,
@@ -295,7 +298,7 @@ export class MokoBlocks3DRenderer {
     const frontZ = depth * 0.5 + 0.06;
 
     const trimGeo = createTrimFrameGeometry(wWorld, hWorld);
-    const trimMat = new THREE.MeshStandardMaterial({
+    const trimMat = createCartoonMaterial({
       color: 0xfffdf8,
       roughness: 0.22,
       metalness: 0.05,

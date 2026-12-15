@@ -3,7 +3,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   AdaptiveResolutionScaler,
+  type CartoonMaterial,
   computeCappedRenderSize,
+  createCartoonMaterial,
+  getMaxTextureAnisotropy,
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
@@ -248,15 +251,15 @@ function createGoalkeeperGloveModel(
   primaryColorHex: number,
 ): {
   group: THREE.Group;
-  materials: THREE.MeshStandardMaterial[];
-  shellMat: THREE.MeshStandardMaterial;
-  trimMat: THREE.MeshStandardMaterial;
+  materials: CartoonMaterial[];
+  shellMat: CartoonMaterial;
+  trimMat: CartoonMaterial;
 } {
   const group = new THREE.Group();
-  const materials: THREE.MeshStandardMaterial[] = [];
+  const materials: CartoonMaterial[] = [];
 
   // Semi-transparent glossy materials so incoming 3D balls remain visible through the glove!
-  const shellMat = new THREE.MeshStandardMaterial({
+  const shellMat = createCartoonMaterial({
     color: primaryColorHex,
     roughness: 0.25,
     metalness: 0.08,
@@ -264,7 +267,7 @@ function createGoalkeeperGloveModel(
     opacity: 0.72,
     depthWrite: false,
   });
-  const whitePalmMat = new THREE.MeshStandardMaterial({
+  const whitePalmMat = createCartoonMaterial({
     color: 0xffffff,
     roughness: 0.35,
     metalness: 0.04,
@@ -272,7 +275,7 @@ function createGoalkeeperGloveModel(
     opacity: 0.76,
     depthWrite: false,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = createCartoonMaterial({
     color: 0xfacc15,
     roughness: 0.22,
     metalness: 0.18,
@@ -280,7 +283,7 @@ function createGoalkeeperGloveModel(
     opacity: 0.85,
     depthWrite: false,
   });
-  const darkGripMat = new THREE.MeshStandardMaterial({
+  const darkGripMat = createCartoonMaterial({
     color: 0x0f172a,
     roughness: 0.55,
     metalness: 0.05,
@@ -443,8 +446,8 @@ export class PorteroWorld3D {
   private shadowGeo = new THREE.PlaneGeometry(1.15, 1.15);
   private particleGeo = new THREE.OctahedronGeometry(0.14, 0);
 
-  private ballMat: THREE.MeshStandardMaterial;
-  private goldBallMat: THREE.MeshStandardMaterial;
+  private ballMat: CartoonMaterial;
+  private goldBallMat: CartoonMaterial;
   private shadowMat: THREE.MeshBasicMaterial;
   private ballRigs = new Map<number, BallRig>();
   private particles: BurstParticle[] = [];
@@ -466,7 +469,7 @@ export class PorteroWorld3D {
   private flagMeshes: Array<{ mesh: THREE.Mesh; baseRotY: number; phase: number }> = [];
   private trackedGeos: THREE.BufferGeometry[] = [];
   private trackedMats: THREE.Material[] = [];
-  private goalFrameFlashMat: THREE.MeshStandardMaterial;
+  private goalFrameFlashMat: CartoonMaterial;
 
   private screenFlash = 0;
   private screenFlashColor = new THREE.Color('#22C55E');
@@ -485,6 +488,8 @@ export class PorteroWorld3D {
     this.shadowsEnabled = cfg.shadows;
 
     this.renderer = new THREE.WebGLRenderer({
+      alpha: false,
+      stencil: false,
       antialias: cfg.antialias,
       powerPreference: 'high-performance',
     });
@@ -538,7 +543,7 @@ export class PorteroWorld3D {
     }
 
     // Procedural Textures
-    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = getMaxTextureAnisotropy(this.renderer);
     this.grassTex = makeGrassPitchTexture();
     this.grassTex.anisotropy = maxAniso;
     this.adMokoTex = makeMokoAdBoardTexture('moko');
@@ -554,12 +559,12 @@ export class PorteroWorld3D {
     // Rotate trail cone so tip points along +Z (which lookAt aims behind the ball)
     this.trailGeo.rotateX(Math.PI / 2);
 
-    this.ballMat = new THREE.MeshStandardMaterial({
+    this.ballMat = createCartoonMaterial({
       map: this.ballTex,
       roughness: 0.28,
       metalness: 0.05,
     });
-    this.goldBallMat = new THREE.MeshStandardMaterial({
+    this.goldBallMat = createCartoonMaterial({
       map: this.goldBallTex,
       roughness: 0.22,
       metalness: 0.35,
@@ -573,7 +578,7 @@ export class PorteroWorld3D {
       opacity: 0.65,
     });
 
-    this.goalFrameFlashMat = new THREE.MeshStandardMaterial({
+    this.goalFrameFlashMat = createCartoonMaterial({
       color: 0xffffff,
       roughness: 0.25,
       metalness: 0.08,
@@ -643,7 +648,7 @@ export class PorteroWorld3D {
     const pitchGeo = this.trackGeo(new THREE.PlaneGeometry(76, 86));
     pitchGeo.rotateX(-Math.PI / 2);
     const pitchMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         map: this.grassTex,
         roughness: 0.78,
         metalness: 0.02,
@@ -711,14 +716,14 @@ export class PorteroWorld3D {
 
     // 4. MOKO Ad Boards lining the far & side perimeter (exact match to diseño1!)
     const mokoBoardMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         map: this.adMokoTex,
         roughness: 0.4,
         metalness: 0.05,
       }),
     );
     const crownBoardMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         map: this.adCrownTex,
         roughness: 0.4,
         metalness: 0.05,
@@ -749,10 +754,10 @@ export class PorteroWorld3D {
 
     // 5. Tiered Stadium Stands (Blue + Sunny Yellow Moko bleachers)
     const standBlueMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.65 }),
+      createCartoonMaterial({ color: 0x1d4ed8, roughness: 0.65 }),
     );
     const standYellowMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }),
+      createCartoonMaterial({ color: 0xfacc15, roughness: 0.5 }),
     );
 
     const backTier1 = new THREE.Mesh(
@@ -820,16 +825,16 @@ export class PorteroWorld3D {
     const crowdHandsGeo = this.trackGeo(buildMokoSpectatorHandsGeo());
 
     const crowdBodyMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.04 }),
+      createCartoonMaterial({ roughness: 0.42, metalness: 0.04 }),
     );
     const crowdEyeWhiteMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 }),
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.25 }),
     );
     const crowdFaceDarkMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: 0x0f172a }),
     );
     const crowdHandsMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 }),
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.35 }),
     );
 
     this.crowdBodyInst = new THREE.InstancedMesh(crowdBodyGeo, crowdBodyMat, MAX_CROWD);
@@ -912,7 +917,7 @@ export class PorteroWorld3D {
 
     // Cheerful Stadium Flags above the stands (matching reference!)
     const flagPoleMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }),
+      createCartoonMaterial({ color: 0xf8fafc, roughness: 0.4 }),
     );
     const flagColors = [0x1166ff, 0xfacc15, 0xf03a17, 0x38bdf8];
     const flagPositions: Array<[number, number, number]> = [
@@ -933,7 +938,7 @@ export class PorteroWorld3D {
       const pole = new THREE.Mesh(fPoleGeo, flagPoleMat);
       pole.position.set(fx, fy - 0.8, fz);
       const fMat = this.trackMat(
-        new THREE.MeshStandardMaterial({
+        createCartoonMaterial({
           color: flagColors[idx % flagColors.length],
           roughness: 0.55,
           side: THREE.DoubleSide,
@@ -949,10 +954,10 @@ export class PorteroWorld3D {
 
     // 7. Stadium Floodlight Towers + Fluffy Moko Clouds + Trees
     const poleMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.4 }),
+      createCartoonMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.4 }),
     );
     const lampMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xffffff,
         emissive: 0xfef08a,
         emissiveIntensity: 0.9,
@@ -978,7 +983,7 @@ export class PorteroWorld3D {
 
     // Fluffy clouds in bright sky
     const cloudMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.9 }),
     );
     const cloudMainGeo = this.trackGeo(new THREE.SphereGeometry(1.4, 12, 10));
     const cloudSideGeo = this.trackGeo(new THREE.SphereGeometry(1.1, 12, 10));
@@ -1002,10 +1007,10 @@ export class PorteroWorld3D {
 
     // Lush Moko rounded trees behind stadium corners
     const trunkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 }),
+      createCartoonMaterial({ color: 0x92400e, roughness: 0.85 }),
     );
     const leafMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.65 }),
+      createCartoonMaterial({ color: 0x4ade80, roughness: 0.65 }),
     );
     const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.4, 0.55, 3, 8));
     const leafGeo = this.trackGeo(new THREE.SphereGeometry(2.4, 12, 10));

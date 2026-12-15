@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MotionAction } from '../../types/game';
+import { createCartoonMaterial } from '../../utils/tvPerformance';
 
 export type DojoPoseName = MotionAction | 'IDLE' | 'CELEBRATE';
 
@@ -391,26 +392,26 @@ export function createDojoKarateMascots(): {
   textures.push(shadowTex);
 
   const blueSkin = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x0055ff, roughness: 0.36, metalness: 0.04 }),
+    createCartoonMaterial({ color: 0x0055ff, roughness: 0.36, metalness: 0.04 }),
   );
   const redSkin = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf03a17, roughness: 0.38, metalness: 0.04 }),
+    createCartoonMaterial({ color: 0xf03a17, roughness: 0.38, metalness: 0.04 }),
   );
   const giWhite = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.58, metalness: 0.02 }),
+    createCartoonMaterial({ color: 0xf8fafc, roughness: 0.58, metalness: 0.02 }),
   );
   const giTrim = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 }),
+    createCartoonMaterial({ color: 0x0f172a, roughness: 0.5 }),
   );
   const blackBelt = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.08 }),
+    createCartoonMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.08 }),
   );
   const crownMat = trackMat(
     new THREE.MeshBasicMaterial({ map: crownTex, transparent: true }),
   );
 
   const eyeWhite = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xffffff,
       roughness: 0.14,
       emissive: 0x1e293b,
@@ -418,13 +419,13 @@ export function createDojoKarateMascots(): {
     }),
   );
   const eyePupil = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x0b132b, roughness: 0.25 }),
+    createCartoonMaterial({ color: 0x0b132b, roughness: 0.25 }),
   );
   const mouthDark = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 }),
+    createCartoonMaterial({ color: 0x111827, roughness: 0.8 }),
   );
   const tongueRed = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.5 }),
+    createCartoonMaterial({ color: 0xfb7185, roughness: 0.5 }),
   );
   const shadowMat = trackMat(
     new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }),
@@ -432,7 +433,7 @@ export function createDojoKarateMascots(): {
 
   // Translucent Luminous Royal-Blue Hologram Material (exact center portal vibe!)
   const holoBodyMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0x38bdf8,
       emissive: 0x1d4ed8,
       emissiveIntensity: 0.95,
@@ -443,7 +444,7 @@ export function createDojoKarateMascots(): {
     }),
   );
   const holoGiMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0x60a5fa,
       emissive: 0x2563eb,
       emissiveIntensity: 0.85,
@@ -454,7 +455,7 @@ export function createDojoKarateMascots(): {
     }),
   );
   const holoTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xbae6fd,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.15,

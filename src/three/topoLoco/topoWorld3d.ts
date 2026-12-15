@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AdaptiveResolutionScaler,
+  type CartoonMaterial,
   computeCappedRenderSize,
+  createCartoonMaterial,
+  getMaxTextureAnisotropy,
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
@@ -174,13 +177,13 @@ export class TopoLocoWorld3D {
   private moleRigs: MoleRig[] = [];
   private leftHand!: {
     group: THREE.Group;
-    armMat: THREE.MeshStandardMaterial;
-    gloveMat: THREE.MeshStandardMaterial;
+    armMat: CartoonMaterial;
+    gloveMat: CartoonMaterial;
   };
   private rightHand!: {
     group: THREE.Group;
-    armMat: THREE.MeshStandardMaterial;
-    gloveMat: THREE.MeshStandardMaterial;
+    armMat: CartoonMaterial;
+    gloveMat: CartoonMaterial;
   };
   private particles: BurstParticle[] = [];
   private particleGeo = new THREE.OctahedronGeometry(0.16, 0);
@@ -200,6 +203,8 @@ export class TopoLocoWorld3D {
     this.shadowsEnabled = cfg.shadows;
 
     this.renderer = new THREE.WebGLRenderer({
+      alpha: false,
+      stencil: false,
       antialias: cfg.antialias,
       powerPreference: 'high-performance',
     });
@@ -312,14 +317,14 @@ export class TopoLocoWorld3D {
 
   private buildMeadowWorld(): void {
     const grassTex = this.trackTex(makeMeadowGrassTexture());
-    grassTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    grassTex.anisotropy = getMaxTextureAnisotropy(this.renderer);
     const woodTex = this.trackTex(makeWoodPlankTexture());
 
     // 1. Wide Rolling Meadow Mound
     const moundGeo = this.trackGeo(new THREE.SphereGeometry(26, 40, 24));
     moundGeo.scale(1.25, 0.24, 1.0);
     const moundMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.82, metalness: 0.02 }),
+      createCartoonMaterial({ map: grassTex, roughness: 0.82, metalness: 0.02 }),
     );
     const mound = new THREE.Mesh(moundGeo, moundMat);
     mound.position.set(0, -5.75, -0.3);
@@ -328,7 +333,7 @@ export class TopoLocoWorld3D {
 
     // Distant rolling green hills
     const hillMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x65c41d, roughness: 0.85 }),
+      createCartoonMaterial({ color: 0x65c41d, roughness: 0.85 }),
     );
     const hillGeo = this.trackGeo(new THREE.SphereGeometry(12, 24, 16));
     hillGeo.scale(1.6, 0.45, 1.0);
@@ -344,7 +349,7 @@ export class TopoLocoWorld3D {
 
     // 2. Rustic Wooden Fence along back ridge
     const woodMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72 }),
+      createCartoonMaterial({ map: woodTex, roughness: 0.72 }),
     );
     const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.16, 1.15, 8));
     const railGeo = this.trackGeo(new THREE.BoxGeometry(2.1, 0.14, 0.1));
@@ -377,7 +382,7 @@ export class TopoLocoWorld3D {
 
     // 4. Rounded Smooth Meadow Rocks on Left & Right edges
     const rockMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 }),
+      createCartoonMaterial({ color: 0x94a3b8, roughness: 0.78 }),
     );
     const rockGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.55, 1));
     [
@@ -395,10 +400,10 @@ export class TopoLocoWorld3D {
 
     // 5. Lush Trees + Storybook Cottage (left) + Fairy-Tale Castle (right)
     const trunkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 }),
+      createCartoonMaterial({ color: 0x92400e, roughness: 0.85 }),
     );
     const leafMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.65 }),
+      createCartoonMaterial({ color: 0x22c55e, roughness: 0.65 }),
     );
     const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.32, 0.45, 2.4, 8));
     const crownGeo = this.trackGeo(new THREE.SphereGeometry(1.45, 14, 12));
@@ -422,10 +427,10 @@ export class TopoLocoWorld3D {
 
     // Storybook Cottage on far left hill
     const wallMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 }),
+      createCartoonMaterial({ color: 0xfef3c7, roughness: 0.7 }),
     );
     const roofPinkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.5 }),
+      createCartoonMaterial({ color: 0xf43f5e, roughness: 0.5 }),
     );
     const cottageBody = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(2.2, 1.8, 2.0)),
@@ -443,7 +448,7 @@ export class TopoLocoWorld3D {
 
     // Fairy-Tale Castle on far right hill
     const castleStoneMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 }),
+      createCartoonMaterial({ color: 0xf1f5f9, roughness: 0.65 }),
     );
     const castleKeep = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(2.8, 2.2, 2.2)),
@@ -469,7 +474,7 @@ export class TopoLocoWorld3D {
 
     // Fluffy clouds drifting gently
     const cloudMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.9 }),
     );
     const cGeo1 = this.trackGeo(new THREE.SphereGeometry(1.1, 12, 10));
     const cGeo2 = this.trackGeo(new THREE.SphereGeometry(0.85, 12, 10));
@@ -494,22 +499,22 @@ export class TopoLocoWorld3D {
 
   private buildHolesAndMoles(): void {
     const dirtRimMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.9 }),
+      createCartoonMaterial({ color: 0xb45309, roughness: 0.9 }),
     );
     const dirtPebbleMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.85 }),
+      createCartoonMaterial({ color: 0xd97706, roughness: 0.85 }),
     );
     const pitMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: 0x241104 }),
     );
     const blueSkinMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1166ff, roughness: 0.34, metalness: 0.04 }),
+      createCartoonMaterial({ color: 0x1166ff, roughness: 0.34, metalness: 0.04 }),
     );
     const redSkinMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf03a17, roughness: 0.36, metalness: 0.04 }),
+      createCartoonMaterial({ color: 0xf03a17, roughness: 0.36, metalness: 0.04 }),
     );
     const goldSkinMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xfacc15,
         emissive: 0xd97706,
         emissiveIntensity: 0.25,
@@ -518,13 +523,13 @@ export class TopoLocoWorld3D {
       }),
     );
     const whiteMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 }),
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.2 }),
     );
     const darkMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: 0x0f172a }),
     );
     const tongueMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.45 }),
+      createCartoonMaterial({ color: 0xfb7185, roughness: 0.45 }),
     );
 
     const pitGeo = this.trackGeo(new THREE.CircleGeometry(0.84, 24));
@@ -706,14 +711,14 @@ export class TopoLocoWorld3D {
     armColorHex: number,
   ): {
     group: THREE.Group;
-    armMat: THREE.MeshStandardMaterial;
-    gloveMat: THREE.MeshStandardMaterial;
+    armMat: CartoonMaterial;
+    gloveMat: CartoonMaterial;
   } {
     const group = new THREE.Group();
 
     // Semi-transparent cartoon blue/red Moko forearm + padded white glove (matching Súper Portero & Topo Loco artwork!)
     const armMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: armColorHex,
         roughness: 0.28,
         metalness: 0.06,
@@ -723,7 +728,7 @@ export class TopoLocoWorld3D {
       }),
     );
     const gloveMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xffffff,
         roughness: 0.25,
         metalness: 0.05,
@@ -733,7 +738,7 @@ export class TopoLocoWorld3D {
       }),
     );
     const cuffMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xe2e8f0,
         roughness: 0.35,
         transparent: true,
@@ -910,8 +915,8 @@ export class TopoLocoWorld3D {
     const updateHandRig = (
       rig: {
         group: THREE.Group;
-        armMat: THREE.MeshStandardMaterial;
-        gloveMat: THREE.MeshStandardMaterial;
+        armMat: CartoonMaterial;
+        gloveMat: CartoonMaterial;
       },
       target: WhackHandTargetState,
     ) => {

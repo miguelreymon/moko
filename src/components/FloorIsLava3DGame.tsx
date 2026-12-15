@@ -284,6 +284,8 @@ export function FloorIsLava3DGame({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
+        alpha: false,
+        stencil: false,
         antialias: cfg.antialias,
         powerPreference: 'high-performance',
       });

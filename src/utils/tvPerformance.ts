@@ -1,11 +1,20 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 export type PerformanceTier = 'tv-low' | 'balanced' | 'high';
+export type CartoonMaterial =
+  | THREE.MeshStandardMaterial
+  | THREE.MeshPhongMaterial
+  | THREE.MeshLambertMaterial;
 
 let cachedIsSoftwareGl: boolean | null = null;
+let cachedIsLowEndTvGpu: boolean | null = null;
 
 const SMART_TV_UA_RE =
-  /SmartTV|SMART-TV|Tizen|Web0S|webOS|WebOS|NetCast|BRAVIA|Android TV|AndroidTV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Google TV|Shield|FireTV|Vizio|LG Browser|NetTV|TCL|Skyworth/i;
+  /SmartTV|SMART-TV|Tizen|Web0S|webOS|WebOS|NetCast|BRAVIA|Android TV|AndroidTV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Google TV|Shield|FireTV|Vizio|LG Browser|NetTV|TCL|Skyworth|WhaleTV|Titan|MStar|Amlogic|Zeasn|Opera TV|Maple|Orsay|Large Screen|TV Safari/i;
+
+const SOFTWARE_GL_RE = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
+const LOW_END_TV_GPU_RE =
+  /Mali-4|Mali-T|Mali-G31|Mali-G52|Mali-G57|PowerVR|VideoCore|Adreno \(TM\) [345]/i;
 
 export function isSmartTvBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -22,11 +31,14 @@ export function applySmartTvOptimizations(): boolean {
   return isSmartTvBrowser();
 }
 
-export function detectSoftwareWebGL(): boolean {
-  if (cachedIsSoftwareGl !== null) return cachedIsSoftwareGl;
+function probeWebGlRenderer(): { isSoftwareGl: boolean; isLowEndGpu: boolean } {
+  if (cachedIsSoftwareGl !== null && cachedIsLowEndTvGpu !== null) {
+    return { isSoftwareGl: cachedIsSoftwareGl, isLowEndGpu: cachedIsLowEndTvGpu };
+  }
   if (typeof document === 'undefined') {
     cachedIsSoftwareGl = false;
-    return false;
+    cachedIsLowEndTvGpu = false;
+    return { isSoftwareGl: false, isLowEndGpu: false };
   }
   try {
     const probe = document.createElement('canvas');
@@ -34,25 +46,39 @@ export function detectSoftwareWebGL(): boolean {
       probe.getContext('webgl')) as WebGLRenderingContext | null;
     if (!gl) {
       cachedIsSoftwareGl = false;
-      return false;
+      cachedIsLowEndTvGpu = false;
+      return { isSoftwareGl: false, isLowEndGpu: false };
     }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    let result = false;
+    let isSoft = false;
+    let isLowGpu = false;
     if (ext) {
       const rendererName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
-      result = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererName);
+      isSoft = SOFTWARE_GL_RE.test(rendererName);
+      isLowGpu = LOW_END_TV_GPU_RE.test(rendererName);
     }
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    cachedIsSoftwareGl = result;
-    return result;
+    cachedIsSoftwareGl = isSoft;
+    cachedIsLowEndTvGpu = isLowGpu;
+    return { isSoftwareGl: isSoft, isLowEndGpu: isLowGpu };
   } catch {
     cachedIsSoftwareGl = false;
-    return false;
+    cachedIsLowEndTvGpu = false;
+    return { isSoftwareGl: false, isLowEndGpu: false };
   }
 }
 
+export function detectSoftwareWebGL(): boolean {
+  return probeWebGlRenderer().isSoftwareGl;
+}
+
+export function detectLowEndTvGpu(): boolean {
+  return probeWebGlRenderer().isLowEndGpu;
+}
+
 export function getPerformanceTier(): PerformanceTier {
-  return isSmartTvBrowser() || detectSoftwareWebGL() ? 'tv-low' : 'high';
+  const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
+  return isSmartTvBrowser() || isSoftwareGl || isLowEndGpu ? 'tv-low' : 'high';
 }
 
 export interface ThreeRenderConfig {
@@ -69,9 +95,9 @@ export interface ThreeRenderConfig {
 }
 
 export function getThreeRenderConfig(): ThreeRenderConfig {
-  const isSoftwareGl = detectSoftwareWebGL();
+  const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
   const isTv = isSmartTvBrowser();
-  const useLightGpuProfile = isTv || isSoftwareGl;
+  const useLightGpuProfile = isTv || isSoftwareGl || isLowEndGpu;
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
   return {
@@ -83,10 +109,67 @@ export function getThreeRenderConfig(): ThreeRenderConfig {
     pixelRatio: useLightGpuProfile ? 1 : Math.min(rawDpr, 2),
     shadows: !useLightGpuProfile,
     useEnvMap: !useLightGpuProfile,
-    useACES: true,
+    // Skipping per-pixel ACES Filmic math on embedded TV GPUs keeps colors bright & vibrant at full FPS
+    useACES: !useLightGpuProfile,
     maxInternalWidth: useLightGpuProfile ? 1920 : 3840,
     maxInternalHeight: useLightGpuProfile ? 1080 : 2160,
   };
+}
+
+export function getMaxTextureAnisotropy(renderer: THREE.WebGLRenderer): number {
+  return getPerformanceTier() === 'tv-low'
+    ? 1
+    : Math.min(4, renderer.capabilities.getMaxAnisotropy());
+}
+
+/**
+ * Returns full PBR MeshStandardMaterial on desktop GPUs, and fast Phong/Lambert
+ * cartoon shading on Smart TVs / embedded GPUs so colors & speculars look crisp at high FPS.
+ */
+export function createCartoonMaterial(
+  params: THREE.MeshStandardMaterialParameters,
+): CartoonMaterial {
+  if (getPerformanceTier() === 'high') {
+    return new THREE.MeshStandardMaterial(params);
+  }
+
+  const roughness = params.roughness ?? 0.5;
+  const metalness = params.metalness ?? 0;
+
+  if (roughness >= 0.58 && metalness < 0.15) {
+    return new THREE.MeshLambertMaterial({
+      color: params.color,
+      map: params.map ?? undefined,
+      emissive: params.emissive,
+      emissiveMap: params.emissiveMap ?? undefined,
+      emissiveIntensity: params.emissiveIntensity,
+      transparent: params.transparent,
+      opacity: params.opacity,
+      depthWrite: params.depthWrite,
+      alphaTest: params.alphaTest,
+      side: params.side,
+      flatShading: params.flatShading,
+    });
+  }
+
+  const shininess = Math.round((1 - Math.min(0.95, roughness)) * 88 + 14);
+  const specularHex = metalness >= 0.35 ? 0x999999 : 0x3b3b3b;
+
+  return new THREE.MeshPhongMaterial({
+    color: params.color,
+    map: params.map ?? undefined,
+    emissive: params.emissive,
+    emissiveMap: params.emissiveMap ?? undefined,
+    emissiveIntensity: params.emissiveIntensity,
+    shininess,
+    specular: specularHex,
+    transparent: params.transparent,
+    opacity: params.opacity,
+    depthWrite: params.depthWrite,
+    alphaTest: params.alphaTest,
+    side: params.side,
+    flatShading: params.flatShading,
+  });
 }
 
 export function computeCappedRenderSize(

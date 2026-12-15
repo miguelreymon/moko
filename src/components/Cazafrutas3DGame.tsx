@@ -339,6 +339,7 @@ export function Cazafrutas3DGame({
         antialias: cfg.antialias,
         powerPreference: 'high-performance',
         alpha: false,
+        stencil: false,
       });
     } catch {
       setWebglError('Tu navegador no permite WebGL 3D. Puedes usar Cazafrutas 2D.');

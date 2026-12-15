@@ -3,7 +3,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MiniSkeletonPoint } from '../../types/game';
 import {
   AdaptiveResolutionScaler,
+  type CartoonMaterial,
   computeCappedRenderSize,
+  createCartoonMaterial,
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
@@ -54,7 +56,7 @@ export interface DancerInputState {
 
 interface FloorTile {
   mesh: THREE.Mesh;
-  mat: THREE.MeshStandardMaterial;
+  mat: CartoonMaterial;
   baseColorHex: number;
   row: number;
   col: number;
@@ -147,7 +149,7 @@ export class MokoDanceWorld3D {
   private spotlightMats: THREE.MeshBasicMaterial[] = [];
   private floorTiles: FloorTile[] = [];
   private speakerWoofers: THREE.Mesh[] = [];
-  private stageRingMat!: THREE.MeshStandardMaterial;
+  private stageRingMat!: CartoonMaterial;
   private hemiLight!: THREE.HemisphereLight;
   private keyLight!: THREE.DirectionalLight;
 
@@ -166,6 +168,8 @@ export class MokoDanceWorld3D {
     this.shadowsEnabled = cfg.shadows;
 
     this.renderer = new THREE.WebGLRenderer({
+      alpha: false,
+      stencil: false,
       antialias: cfg.antialias,
       powerPreference: 'high-performance',
     });
@@ -302,7 +306,7 @@ export class MokoDanceWorld3D {
     const bgFloorGeo = this.trackGeo(new THREE.PlaneGeometry(40, 40));
     bgFloorGeo.rotateX(-Math.PI / 2);
     const bgFloorMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.2 }),
+      createCartoonMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.2 }),
     );
     const bgFloor = new THREE.Mesh(bgFloorGeo, bgFloorMat);
     bgFloor.position.y = -0.02;
@@ -311,7 +315,7 @@ export class MokoDanceWorld3D {
     // 2. Elevated Circular Moko Dance Platform
     const stageBaseGeo = this.trackGeo(new THREE.CylinderGeometry(4.4, 4.7, 0.24, 40));
     const stageBaseMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.4 }),
+      createCartoonMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.4 }),
     );
     const stageBase = new THREE.Mesh(stageBaseGeo, stageBaseMat);
     stageBase.position.y = -0.12;
@@ -321,7 +325,7 @@ export class MokoDanceWorld3D {
     const ringGeo = this.trackGeo(new THREE.TorusGeometry(4.45, 0.08, 12, 48));
     ringGeo.rotateX(Math.PI / 2);
     this.stageRingMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xfacc15,
         emissive: 0xfacc15,
         emissiveIntensity: 0.85,
@@ -342,7 +346,7 @@ export class MokoDanceWorld3D {
         if (x * x + z * z > 15.5) continue;
         const baseColorHex = tilePalette[(r + c) % tilePalette.length];
         const mat = this.trackMat(
-          new THREE.MeshStandardMaterial({
+          createCartoonMaterial({
             color: baseColorHex,
             emissive: baseColorHex,
             emissiveIntensity: 0.35,
@@ -360,7 +364,7 @@ export class MokoDanceWorld3D {
 
     // 4. Moko Neon Backdrop Arch + Crown
     const archMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0x3b82f6,
         emissive: 0x1d4ed8,
         emissiveIntensity: 0.65,
@@ -382,10 +386,10 @@ export class MokoDanceWorld3D {
 
     // 5. Speaker Towers Left & Right
     const cabMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.2 }),
+      createCartoonMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.2 }),
     );
     const wooferMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0x38bdf8,
         emissive: 0x0284c7,
         emissiveIntensity: 0.45,
@@ -416,7 +420,7 @@ export class MokoDanceWorld3D {
     this.discoBall.position.set(0, 4.15, -0.5);
     const ballGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.45, 1));
     const ballMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xf8fafc,
         metalness: 0.92,
         roughness: 0.08,
@@ -466,25 +470,25 @@ export class MokoDanceWorld3D {
     const shortsColor = isBlue ? 0x0f172a : 0x7f1d1d;
 
     const skinMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.34, metalness: 0.05 }),
+      createCartoonMaterial({ color: skinColor, roughness: 0.34, metalness: 0.05 }),
     );
     const whiteMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.04 }),
+      createCartoonMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.04 }),
     );
     const accentMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.3, metalness: 0.12 }),
+      createCartoonMaterial({ color: accentColor, roughness: 0.3, metalness: 0.12 }),
     );
     const shortsMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: shortsColor, roughness: 0.55 }),
+      createCartoonMaterial({ color: shortsColor, roughness: 0.55 }),
     );
     const eyeDarkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0b132b, roughness: 0.2 }),
+      createCartoonMaterial({ color: 0x0b132b, roughness: 0.2 }),
     );
     const mouthMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 }),
+      createCartoonMaterial({ color: 0x111827, roughness: 0.8 }),
     );
     const tongueMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.45 }),
+      createCartoonMaterial({ color: 0xfb7185, roughness: 0.45 }),
     );
 
     const shadowTex = this.trackTex(makeShadowTexture());

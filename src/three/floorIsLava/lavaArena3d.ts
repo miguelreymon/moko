@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { type CartoonMaterial, createCartoonMaterial } from '../../utils/tvPerformance';
 
 export const LAVA_LANE_X = [-2.9, 0, 2.9] as const;
 
@@ -7,8 +8,8 @@ export interface SafePillar {
   group: THREE.Group;
   topMesh: THREE.Mesh;
   ringMesh: THREE.Mesh;
-  topMat: THREE.MeshStandardMaterial;
-  ringMat: THREE.MeshStandardMaterial;
+  topMat: CartoonMaterial;
+  ringMat: CartoonMaterial;
   baseY: number;
   currentY: number;
   state: 'SAFE' | 'WARNING' | 'SUNK';
@@ -45,7 +46,7 @@ export interface LavaArenaWorld {
   group: THREE.Group;
   lavaMesh: THREE.Mesh;
   lavaBasePos: Float32Array;
-  lavaMat: THREE.MeshStandardMaterial;
+  lavaMat: CartoonMaterial;
   pillars: [SafePillar, SafePillar, SafePillar];
   wave: LavaWaveHazard;
   stars: LavaStarCollectible[];
@@ -124,7 +125,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
   lavaBasePos.set(posAttr.array as Float32Array);
 
   const lavaMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       map: lavaTex,
       emissiveMap: lavaTex,
       emissive: new THREE.Color(0xff5500),
@@ -140,10 +141,10 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
 
   // 2. Three Composite Multi-Part Safe Stepping Islands (Left, Center, Right)
   const rockBaseMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.08 }),
+    createCartoonMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.08 }),
   );
   const trimStoneMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72, metalness: 0.12 }),
+    createCartoonMaterial({ color: 0x475569, roughness: 0.72, metalness: 0.12 }),
   );
 
   const pillarBaseGeo = trackGeo(new THREE.CylinderGeometry(1.18, 1.48, 2.2, 10));
@@ -168,7 +169,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
     pGroup.add(neck);
 
     const topMat = trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0x84cc16,
         roughness: 0.55,
         metalness: 0.04,
@@ -181,7 +182,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
     pGroup.add(topMesh);
 
     const ringMat = trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xfef08a,
         emissive: 0x000000,
         emissiveIntensity: 0.5,
@@ -216,10 +217,10 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
 
   // 3. Natural Basalt Volcano Perimeter & Distant Peaks (no boxy void)
   const cliffMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.92, metalness: 0.04 }),
+    createCartoonMaterial({ color: 0x27272a, roughness: 0.92, metalness: 0.04 }),
   );
   const volcanoCapMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xf97316,
       emissive: 0xea580c,
       emissiveIntensity: 0.75,
@@ -282,7 +283,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
   // 4. Sweeping Molten Wave Wall ("¡Salta la ola de lava!")
   const waveGroup = new THREE.Group();
   const waveMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xff6b00,
       emissive: 0xff3d00,
       emissiveIntensity: 1.05,
@@ -318,7 +319,7 @@ export function buildLavaArenaWorld(options?: { isLowPerf?: boolean }): LavaAren
   // 5. Collectible Golden Jump Stars (hovering above each pillar)
   const starGeo = trackGeo(new THREE.OctahedronGeometry(0.44, 0));
   const starMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xfacc15,
       emissive: 0xeab308,
       emissiveIntensity: 0.45,

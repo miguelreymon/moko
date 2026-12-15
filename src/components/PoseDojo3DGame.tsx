@@ -451,6 +451,7 @@ export function PoseDojo3DGame({
         antialias: cfg.antialias,
         powerPreference: 'high-performance',
         alpha: false,
+        stencil: false,
       });
     } catch {
       setWebglError('Tu navegador no permite WebGL 3D en este dispositivo.');

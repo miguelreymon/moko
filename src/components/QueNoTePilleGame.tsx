@@ -301,7 +301,9 @@ export function QueNoTePilleGame({
     let lastHudH1 = 3;
     let lastHudH2 = 3;
     const _tier = getPerformanceTier();
-    const maxDpr = _tier === 'high' ? 2 : 2;
+    const maxDpr = _tier === 'tv-low' ? 1 : 1.5;
+    let cachedCanvas: HTMLCanvasElement | null = null;
+    let cachedCtx: CanvasRenderingContext2D | null = null;
 
     const tick = (now: number) => {
       const frameMs = now - lastTime;
@@ -320,7 +322,11 @@ export function QueNoTePilleGame({
           canvas.height = Math.round(h * dpr);
         }
 
-        const ctx = canvas.getContext('2d');
+        if (cachedCanvas !== canvas) {
+          cachedCanvas = canvas;
+          cachedCtx = canvas.getContext('2d', { alpha: false });
+        }
+        const ctx = cachedCtx;
         if (ctx) {
           ctx.save();
           ctx.scale(dpr, dpr);

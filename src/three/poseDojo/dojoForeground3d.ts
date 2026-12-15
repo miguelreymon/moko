@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCartoonMaterial } from '../../utils/tvPerformance';
 
 export interface DojoForeground3D {
   root: THREE.Group;
@@ -150,7 +151,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
   hologramAnchor.add(padDisc);
 
   const baseRingMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.5,
@@ -166,7 +167,7 @@ export function buildDojoForeground3D(): DojoForeground3D {
   hologramAnchor.add(baseTorus);
 
   const ringMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xffffff,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.85,

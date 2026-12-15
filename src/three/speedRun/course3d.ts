@@ -156,6 +156,7 @@ export function buildSkyCourseWorld(
   const clouds: THREE.Group[] = [];
 
   const laneDashGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.03, 1.35));
+  const laneDashCoords: Array<[number, number, number]> = [];
 
   const addPlatformBlock = (cx: number, cz: number, w: number, d: number, topY = 0) => {
     const cliffH = 3.2;
@@ -179,9 +180,7 @@ export function buildSkyCourseWorld(
     const zEnd = cz - d / 2;
     for (let dz = zStart - 1.4; dz >= zEnd + 1.4; dz -= 2.8) {
       for (const lx of [-1.25, 1.25]) {
-        const dash = new THREE.Mesh(laneDashGeo, mats.laneLine);
-        dash.position.set(cx + lx, topY + 0.015, dz);
-        group.add(dash);
+        laneDashCoords.push([cx + lx, topY + 0.015, dz]);
       }
     }
 
@@ -723,6 +722,21 @@ export function buildSkyCourseWorld(
     }
     group.add(cg);
     clouds.push(cg);
+  }
+
+  // Batch all lane dashes across platforms into a single InstancedMesh draw call
+  if (laneDashCoords.length > 0) {
+    const dashInst = new THREE.InstancedMesh(laneDashGeo, mats.laneLine, laneDashCoords.length);
+    const dashDummy = new THREE.Object3D();
+    for (let i = 0; i < laneDashCoords.length; i++) {
+      const [dx, dy, dz] = laneDashCoords[i];
+      dashDummy.position.set(dx, dy, dz);
+      dashDummy.updateMatrix();
+      dashInst.setMatrixAt(i, dashDummy.matrix);
+    }
+    dashInst.instanceMatrix.needsUpdate = true;
+    dashInst.computeBoundingSphere();
+    group.add(dashInst);
   }
 
   return {

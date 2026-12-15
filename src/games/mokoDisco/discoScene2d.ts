@@ -1,4 +1,5 @@
 import type { MiniSkeletonPoint } from '../../types/game';
+import { getPerformanceTier } from '../../utils/tvPerformance';
 
 export interface DiscoDancerInput {
   skeleton?: MiniSkeletonPoint[];
@@ -184,10 +185,7 @@ export class MokoDiscoScene2D {
     const rect = this.canvas.getBoundingClientRect();
     const cssW = Math.max(320, Math.round(rect.width || window.innerWidth));
     const cssH = Math.max(220, Math.round(rect.height || window.innerHeight));
-    const isTv =
-      typeof navigator !== 'undefined' &&
-      /Tizen|Web0S|SmartTV|SMART-TV|BRAVIA|AFT|CrKey/i.test(navigator.userAgent);
-    const maxDpr = isTv ? 1.0 : 1.5;
+    const maxDpr = getPerformanceTier() === 'tv-low' ? 1.0 : 1.5;
     this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.width = cssW;
     this.height = cssH;

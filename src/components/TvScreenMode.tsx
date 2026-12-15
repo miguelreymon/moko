@@ -40,12 +40,14 @@ import {
   getStoredPlayerCount,
   getStoredRoomCode,
   loadStoredCupSession,
+  markRoomPaired,
   registerMemoryCleanup,
   saveStoredCameraPreview,
   saveStoredCupSession,
   saveStoredMuted,
   saveStoredPlayerCount,
   saveStoredRoomCode,
+  wasRoomPaired,
 } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
@@ -170,7 +172,12 @@ export function TvScreenMode({
   const [showCameraPreview, setShowCameraPreview] = useState(() => getStoredCameraPreview());
   const [showEditor, setShowEditor] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
-  const [showStartupQr, setShowStartupQr] = useState(() => startInMenu);
+  const [showStartupQr, setShowStartupQr] = useState(() => {
+    if (!startInMenu) return false;
+    const candidateRoom =
+      initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode();
+    return !wasRoomPaired(candidateRoom || undefined);
+  });
   const [showGameSettings, setShowGameSettings] = useState(false);
   const [gamePaused, setGamePaused] = useState(false);
   const [gameInstanceKey, setGameInstanceKey] = useState(0);
@@ -255,10 +262,18 @@ export function TvScreenMode({
         saveStoredRoomCode(code);
         setRoomCode(code);
         setPresence(pres);
+        if (pres.mobileConnected) {
+          markRoomPaired(code);
+          setShowStartupQr(false);
+          setShowPairingModal(false);
+        } else if (wasRoomPaired(code)) {
+          setShowStartupQr(false);
+        }
       },
       onPresence: (pres) => {
         setPresence(pres);
         if (pres.mobileConnected) {
+          markRoomPaired(pres.roomCode);
           setShowPairingModal(false);
           setShowStartupQr(false);
           const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
@@ -278,6 +293,8 @@ export function TvScreenMode({
         }
       },
       onTelemetry: (packet) => {
+        const storedCode = getStoredRoomCode();
+        if (storedCode) markRoomPaired(storedCode);
         setPresence((prev) => {
           if (prev.mobileConnected) return prev;
           const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
@@ -299,6 +316,8 @@ export function TvScreenMode({
         liveTelemetryBus.publishTelemetry(packet);
       },
       onPreviewFrame: (dataUrl) => {
+        const storedCode = getStoredRoomCode();
+        if (storedCode) markRoomPaired(storedCode);
         setPresence((prev) => {
           if (prev.mobileConnected) return prev;
           setShowStartupQr(false);

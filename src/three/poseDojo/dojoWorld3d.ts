@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCartoonMaterial, getMaxTextureAnisotropy } from '../../utils/tvPerformance';
 
 export interface DojoWorld3D {
   root: THREE.Group;
@@ -235,7 +236,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     return t;
   };
 
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = getMaxTextureAnisotropy(renderer);
   const { colorMap: woodColor, roughnessMap: woodRough } = makeWoodPlankTextures(maxAniso);
   trackTex(woodColor);
   trackTex(woodRough);
@@ -250,7 +251,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
 
   // 1) Sunny Golden Wooden Plank Dojo Deck
   const woodDeckMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       map: woodColor,
       roughnessMap: woodRough,
       roughness: 0.45,
@@ -258,13 +259,13 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     }),
   );
   const darkCedarMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x9a4a16, roughness: 0.72, metalness: 0.03 }),
+    createCartoonMaterial({ color: 0x9a4a16, roughness: 0.72, metalness: 0.03 }),
   );
   const warmBeamMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xc26120, roughness: 0.65, metalness: 0.04 }),
+    createCartoonMaterial({ color: 0xc26120, roughness: 0.65, metalness: 0.04 }),
   );
   const goldCapMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.55 }),
+    createCartoonMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.55 }),
   );
 
   const deckGeo = trackGeo(new THREE.BoxGeometry(26, 0.7, 13.5));
@@ -364,7 +365,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   hologramAnchor.add(padDisc);
 
   const baseRingMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.5,
@@ -378,7 +379,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
 
   // Vertical glowing circular portal frame
   const ringMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xffffff,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.85,
@@ -418,7 +419,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
 
   // 4) Left & Right Dojo Timber Frames with Hanging Paper Lanterns & Blue Crown Banners
   const lanternMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       map: lanternTex,
       emissive: 0xff7a00,
       emissiveMap: lanternTex,
@@ -427,7 +428,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     }),
   );
   const bannerMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       map: bannerTex,
       transparent: true,
       alphaTest: 0.25,
@@ -436,7 +437,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     }),
   );
   const redTasselMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 }),
+    createCartoonMaterial({ color: 0xdc2626, roughness: 0.6 }),
   );
 
   const lanternPivots: THREE.Group[] = [];
@@ -515,25 +516,25 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
 
   // 5) Courtyard Boulders, Bushes & Sakura Cherry Blossom Trees
   const boulderMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88, flatShading: true }),
+    createCartoonMaterial({ color: 0x94a3b8, roughness: 0.88, flatShading: true }),
   );
   const bushDarkMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.82 }),
+    createCartoonMaterial({ color: 0x4d7c0f, roughness: 0.82 }),
   );
   const bushBrightMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x84cc16, roughness: 0.78 }),
+    createCartoonMaterial({ color: 0x84cc16, roughness: 0.78 }),
   );
   const trunkMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.92 }),
+    createCartoonMaterial({ color: 0x7c4a26, roughness: 0.92 }),
   );
   const sakuraPink1 = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.85 }),
+    createCartoonMaterial({ color: 0xf472b6, roughness: 0.85 }),
   );
   const sakuraPink2 = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.85 }),
+    createCartoonMaterial({ color: 0xf9a8d4, roughness: 0.85 }),
   );
   const sakuraPinkLight = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfbcfe8, roughness: 0.88 }),
+    createCartoonMaterial({ color: 0xfbcfe8, roughness: 0.88 }),
   );
 
   const rockGeo = trackGeo(new THREE.DodecahedronGeometry(0.75, 0));
@@ -615,8 +616,8 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   makeSakuraTree(10.1, -1.5, 1.0);
 
   // Rolling Sunny Green Hills & Distant Multi-Tier Pagodas (exact background vibe!)
-  const hillMat1 = trackMat(new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.9 }));
-  const hillMat2 = trackMat(new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.9 }));
+  const hillMat1 = trackMat(createCartoonMaterial({ color: 0x65a30d, roughness: 0.9 }));
+  const hillMat2 = trackMat(createCartoonMaterial({ color: 0x4ade80, roughness: 0.9 }));
   const hillGeo = trackGeo(new THREE.SphereGeometry(9, 24, 16));
 
   for (const [hx, hy, hz, sx, sy, mat] of [
@@ -630,10 +631,10 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
     root.add(hill);
   }
 
-  const pagodaWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfff7ed, roughness: 0.82 }));
-  const pagodaRedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.55 }));
+  const pagodaWallMat = trackMat(createCartoonMaterial({ color: 0xfff7ed, roughness: 0.82 }));
+  const pagodaRedMat = trackMat(createCartoonMaterial({ color: 0xef4444, roughness: 0.55 }));
   const pagodaRoofMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.42, metalness: 0.1 }),
+    createCartoonMaterial({ color: 0x1e40af, roughness: 0.42, metalness: 0.1 }),
   );
 
   const makePagoda = (px: number, py: number, pz: number, scale: number) => {
@@ -686,7 +687,7 @@ export function buildDojoWorld3D(renderer: THREE.WebGLRenderer): DojoWorld3D {
   makePagoda(-3.2, -0.2, -20.5, 0.44);
 
   // Drifting Fluffy Cartoon Sky Clouds
-  const cloudMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }));
+  const cloudMat = trackMat(createCartoonMaterial({ color: 0xffffff, roughness: 0.92 }));
   const cloudPuffGeo = trackGeo(new THREE.SphereGeometry(1.1, 14, 12));
   const cloudGroups: THREE.Group[] = [];
 

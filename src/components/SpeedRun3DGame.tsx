@@ -322,7 +322,8 @@ export function SpeedRun3DGame({
   const [countdownNum, setCountdownNum] = useState<number>(3);
   const [hudCoinsP1, setHudCoinsP1] = useState(0);
   const [hudCoinsP2, setHudCoinsP2] = useState(0);
-  const [hudElapsedMs, setHudElapsedMs] = useState(0);
+  const [hudElapsedSec, setHudElapsedSec] = useState(0);
+  const [finishElapsedMs, setFinishElapsedMs] = useState(0);
   const [hudProgressPct, setHudProgressPct] = useState(0);
   const [isSpeedBoosted, setIsSpeedBoosted] = useState(false);
   const [cueP1, setCueP1] = useState<ActionCue | null>(null);
@@ -332,6 +333,8 @@ export function SpeedRun3DGame({
   const [unlockedBadge, setUnlockedBadge] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  const timerTextRef = useRef<HTMLSpanElement | null>(null);
 
   const phaseRef = useRef<RacePhase>('READY');
   const levelRef = useRef<SpeedRunLevel>(1);
@@ -462,7 +465,11 @@ export function SpeedRun3DGame({
     setCountdownNum(3);
     setHudCoinsP1(0);
     setHudCoinsP2(0);
-    setHudElapsedMs(0);
+    setHudElapsedSec(0);
+    setFinishElapsedMs(0);
+    if (timerTextRef.current) {
+      timerTextRef.current.textContent = '00:00.00';
+    }
     setHudProgressPct(0);
     setIsSpeedBoosted(false);
     setCueP1(null);
@@ -499,7 +506,6 @@ export function SpeedRun3DGame({
   }, [playerCount, resetRaceState]);
 
   // Report live scoreboard snapshot back to Mobile controller via TV WebSocket (deduped by integer seconds)
-  const hudElapsedSec = Math.floor(hudElapsedMs / 1000);
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'speed-run-3d',
@@ -554,6 +560,8 @@ export function SpeedRun3DGame({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
+        alpha: false,
+        stencil: false,
         antialias: cfg.antialias,
         powerPreference: 'high-performance',
       });
@@ -1128,17 +1136,30 @@ export function SpeedRun3DGame({
         stepRacerPhysics(r2, redRig, dt, elapsedSec);
       }
 
-      // Animate world elements (sweepers, hazard caps, coins, spring rebound, finish star)
+      // Distance-cull & animate world elements around leadZ so fogged/passed meshes skip GPU draw calls
+      const cullZ = isSolo ? r1.z : Math.min(r1.z, r2.z);
+      const minVisZ = cullZ - 175;
+      const maxVisZ = cullZ + 14;
+
       for (const obs of world.obstacles) {
-        obs.pivot.rotation.y = elapsedSec * obs.speed + obs.phase;
+        const inRange = obs.z <= maxVisZ && obs.z >= minVisZ;
+        if (obs.pivot.visible !== inRange) obs.pivot.visible = inRange;
+        if (inRange) {
+          obs.pivot.rotation.y = elapsedSec * obs.speed + obs.phase;
+        }
       }
       for (const h of world.trackHazards) {
-        if (h.spinnerMesh) {
+        const inRange = h.z <= maxVisZ && h.z >= minVisZ;
+        if (h.mesh.visible !== inRange) h.mesh.visible = inRange;
+        if (inRange && h.spinnerMesh) {
           h.spinnerMesh.rotation.y = elapsedSec * 2.5;
         }
       }
       for (const coin of world.coins) {
-        if (coin.mesh.visible) {
+        const collected = coin.collectedByP1 || coin.collectedByP2;
+        const inRange = !collected && coin.z <= maxVisZ && coin.z >= minVisZ;
+        if (coin.mesh.visible !== inRange) coin.mesh.visible = inRange;
+        if (inRange) {
           coin.mesh.rotation.y = elapsedSec * 2.8 + coin.z * 0.1;
           coin.mesh.position.y = coin.y + Math.sin(elapsedSec * 3.5 + coin.z) * 0.12;
         }
@@ -1171,8 +1192,14 @@ export function SpeedRun3DGame({
 
       // Check race completion
       if (phaseRef.current === 'PLAYING' && (r1.finished || (!isSolo && r2.finished))) {
+        const finalMs = now - raceStartPerfRef.current;
         phaseRef.current = 'FINISHED';
         setPhase('FINISHED');
+        setFinishElapsedMs(finalMs);
+        setHudElapsedSec(Math.floor(finalMs / 1000));
+        if (timerTextRef.current) {
+          timerTextRef.current.textContent = formatRaceTime(finalMs);
+        }
         setCueP1(null);
         setCueP2(null);
         if (isSolo) {
@@ -1219,7 +1246,7 @@ export function SpeedRun3DGame({
         sunLight.target.position.set(avgX, leadY, leadZ - 10);
       }
 
-      // Throttled HUD & upcoming cue React state sync (~12Hz)
+      // Throttled HUD & upcoming cue sync (~12Hz DOM timer + deduped state)
       if (now - lastHudPushPerf > 85) {
         lastHudPushPerf = now;
         setHudCoinsP1((prev) => (prev === r1.coins ? prev : r1.coins));
@@ -1233,7 +1260,12 @@ export function SpeedRun3DGame({
         }
 
         if (phaseRef.current === 'PLAYING') {
-          setHudElapsedMs(now - raceStartPerfRef.current);
+          const raceElapsedMs = now - raceStartPerfRef.current;
+          if (timerTextRef.current) {
+            timerTextRef.current.textContent = formatRaceTime(raceElapsedMs);
+          }
+          const secInt = Math.floor(raceElapsedMs / 1000);
+          setHudElapsedSec((prev) => (prev === secInt ? prev : secInt));
           const pct = Math.round(Math.max(0, Math.min(100, (-leadZ / Math.abs(world.finishZ)) * 100)));
           setHudProgressPct((prev) => (prev === pct ? prev : pct));
 
@@ -1377,8 +1409,11 @@ export function SpeedRun3DGame({
             <line x1="18" y1="20" x2="18" y2="11" stroke="#0f172a" strokeWidth="2.5" strokeLinecap="round" />
             <line x1="18" y1="20" x2="24" y2="20" stroke="#EF4444" strokeWidth="2.2" strokeLinecap="round" />
           </svg>
-          <span className="font-display font-mono tabular-nums text-xl sm:text-2xl font-extrabold text-white tracking-wider">
-            {formatRaceTime(hudElapsedMs)}
+          <span
+            ref={timerTextRef}
+            className="font-display font-mono tabular-nums text-xl sm:text-2xl font-extrabold text-white tracking-wider"
+          >
+            00:00.00
           </span>
         </div>
 
@@ -1589,7 +1624,7 @@ export function SpeedRun3DGame({
                   : '¡Nube Roja gana la carrera!'}
             </h2>
             <p className="font-mono tabular-nums text-sm font-bold text-slate-600">
-              Nivel {level} · Tiempo: {formatRaceTime(hudElapsedMs)}
+              Nivel {level} · Tiempo: {formatRaceTime(finishElapsedMs)}
             </p>
 
             {unlockedBadge && (

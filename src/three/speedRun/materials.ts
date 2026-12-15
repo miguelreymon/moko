@@ -1,37 +1,38 @@
 import * as THREE from 'three';
+import { type CartoonMaterial, createCartoonMaterial } from '../../utils/tvPerformance';
 
 export interface SpeedRunMaterials {
-  blueBody: THREE.MeshStandardMaterial;
-  blueShoes: THREE.MeshStandardMaterial;
-  redBody: THREE.MeshStandardMaterial;
-  redShoes: THREE.MeshStandardMaterial;
-  eyeWhite: THREE.MeshStandardMaterial;
-  eyePupil: THREE.MeshStandardMaterial;
-  tongueRed: THREE.MeshStandardMaterial;
-  mouthDark: THREE.MeshStandardMaterial;
-  grassTop: THREE.MeshStandardMaterial;
-  terracotta: THREE.MeshStandardMaterial;
-  boostPad: THREE.MeshStandardMaterial;
-  boostArrow: THREE.MeshStandardMaterial;
-  springMetal: THREE.MeshStandardMaterial;
-  springRedCap: THREE.MeshStandardMaterial;
-  obstacleBeam: THREE.MeshStandardMaterial;
-  obstacleTrim: THREE.MeshStandardMaterial;
-  jumpHurdle: THREE.MeshStandardMaterial;
-  duckGate: THREE.MeshStandardMaterial;
-  laneHazard: THREE.MeshStandardMaterial;
-  checkpointPole: THREE.MeshStandardMaterial;
-  laneLine: THREE.MeshStandardMaterial;
-  goldCoin: THREE.MeshStandardMaterial;
-  cloudWhite: THREE.MeshStandardMaterial;
-  castleWall: THREE.MeshStandardMaterial;
-  castleRoof: THREE.MeshStandardMaterial;
-  treeFoliage: THREE.MeshStandardMaterial;
-  treeTrunk: THREE.MeshStandardMaterial;
-  finishChecker: THREE.MeshStandardMaterial;
-  finishPole: THREE.MeshStandardMaterial;
+  blueBody: CartoonMaterial;
+  blueShoes: CartoonMaterial;
+  redBody: CartoonMaterial;
+  redShoes: CartoonMaterial;
+  eyeWhite: CartoonMaterial;
+  eyePupil: CartoonMaterial;
+  tongueRed: CartoonMaterial;
+  mouthDark: CartoonMaterial;
+  grassTop: CartoonMaterial;
+  terracotta: CartoonMaterial;
+  boostPad: CartoonMaterial;
+  boostArrow: CartoonMaterial;
+  springMetal: CartoonMaterial;
+  springRedCap: CartoonMaterial;
+  obstacleBeam: CartoonMaterial;
+  obstacleTrim: CartoonMaterial;
+  jumpHurdle: CartoonMaterial;
+  duckGate: CartoonMaterial;
+  laneHazard: CartoonMaterial;
+  checkpointPole: CartoonMaterial;
+  laneLine: CartoonMaterial;
+  goldCoin: CartoonMaterial;
+  cloudWhite: CartoonMaterial;
+  castleWall: CartoonMaterial;
+  castleRoof: CartoonMaterial;
+  treeFoliage: CartoonMaterial;
+  treeTrunk: CartoonMaterial;
+  finishChecker: CartoonMaterial;
+  finishPole: CartoonMaterial;
   shadowDisc: THREE.MeshBasicMaterial;
-  smokePuff: THREE.MeshStandardMaterial;
+  smokePuff: CartoonMaterial;
   dispose: () => void;
 }
 
@@ -79,146 +80,146 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
   const checkerTex = makeCheckerTexture();
   const shadowTex = makeShadowTexture();
 
-  const blueBody = new THREE.MeshStandardMaterial({
+  const blueBody = createCartoonMaterial({
     color: 0x0055ff,
     roughness: 0.42,
     metalness: 0.05,
   });
-  const blueShoes = new THREE.MeshStandardMaterial({
+  const blueShoes = createCartoonMaterial({
     color: 0x0033aa,
     roughness: 0.7,
     metalness: 0.05,
   });
-  const redBody = new THREE.MeshStandardMaterial({
+  const redBody = createCartoonMaterial({
     color: 0xf03a17,
     roughness: 0.42,
     metalness: 0.05,
   });
-  const redShoes = new THREE.MeshStandardMaterial({
+  const redShoes = createCartoonMaterial({
     color: 0xb91c1c,
     roughness: 0.7,
     metalness: 0.05,
   });
-  const eyeWhite = new THREE.MeshStandardMaterial({
+  const eyeWhite = createCartoonMaterial({
     color: 0xffffff,
     roughness: 0.14,
     metalness: 0,
     emissive: 0x1e293b,
     emissiveIntensity: 0.12,
   });
-  const eyePupil = new THREE.MeshStandardMaterial({
+  const eyePupil = createCartoonMaterial({
     color: 0x0b132b,
     roughness: 0.25,
     metalness: 0.1,
   });
-  const tongueRed = new THREE.MeshStandardMaterial({
+  const tongueRed = createCartoonMaterial({
     color: 0xfb7185,
     roughness: 0.5,
   });
-  const mouthDark = new THREE.MeshStandardMaterial({
+  const mouthDark = createCartoonMaterial({
     color: 0x111827,
     roughness: 0.8,
   });
 
-  const grassTop = new THREE.MeshStandardMaterial({
+  const grassTop = createCartoonMaterial({
     color: 0x84cc16,
     roughness: 0.75,
     metalness: 0.02,
   });
-  const terracotta = new THREE.MeshStandardMaterial({
+  const terracotta = createCartoonMaterial({
     color: 0xf97316,
     roughness: 0.9,
     metalness: 0,
   });
-  const boostPad = new THREE.MeshStandardMaterial({
+  const boostPad = createCartoonMaterial({
     color: 0x2563eb,
     roughness: 0.3,
     metalness: 0.15,
   });
-  const boostArrow = new THREE.MeshStandardMaterial({
+  const boostArrow = createCartoonMaterial({
     color: 0xffffff,
     emissive: 0x60a5fa,
     emissiveIntensity: 0.55,
     roughness: 0.25,
   });
-  const springMetal = new THREE.MeshStandardMaterial({
+  const springMetal = createCartoonMaterial({
     color: 0xcbd5e1,
     metalness: 0.85,
     roughness: 0.22,
   });
-  const springRedCap = new THREE.MeshStandardMaterial({
+  const springRedCap = createCartoonMaterial({
     color: 0xef4444,
     roughness: 0.35,
     metalness: 0.05,
   });
-  const obstacleBeam = new THREE.MeshStandardMaterial({
+  const obstacleBeam = createCartoonMaterial({
     color: 0xec4899,
     roughness: 0.38,
     metalness: 0.05,
   });
-  const obstacleTrim = new THREE.MeshStandardMaterial({
+  const obstacleTrim = createCartoonMaterial({
     color: 0xfacc15,
     roughness: 0.32,
     metalness: 0.15,
   });
-  const jumpHurdle = new THREE.MeshStandardMaterial({
+  const jumpHurdle = createCartoonMaterial({
     color: 0xf59e0b,
     roughness: 0.36,
     metalness: 0.08,
   });
-  const duckGate = new THREE.MeshStandardMaterial({
+  const duckGate = createCartoonMaterial({
     color: 0x9333ea,
     roughness: 0.36,
     metalness: 0.08,
   });
-  const laneHazard = new THREE.MeshStandardMaterial({
+  const laneHazard = createCartoonMaterial({
     color: 0xef4444,
     roughness: 0.38,
     metalness: 0.08,
   });
-  const checkpointPole = new THREE.MeshStandardMaterial({
+  const checkpointPole = createCartoonMaterial({
     color: 0x10b981,
     roughness: 0.38,
     metalness: 0.1,
   });
-  const laneLine = new THREE.MeshStandardMaterial({
+  const laneLine = createCartoonMaterial({
     color: 0xfefce8,
     roughness: 0.72,
     metalness: 0,
   });
-  const goldCoin = new THREE.MeshStandardMaterial({
+  const goldCoin = createCartoonMaterial({
     color: 0xfacc15,
     emissive: 0xd97706,
     emissiveIntensity: 0.34,
     metalness: 0.65,
     roughness: 0.24,
   });
-  const cloudWhite = new THREE.MeshStandardMaterial({
+  const cloudWhite = createCartoonMaterial({
     color: 0xffffff,
     roughness: 0.88,
     metalness: 0,
   });
-  const castleWall = new THREE.MeshStandardMaterial({
+  const castleWall = createCartoonMaterial({
     color: 0xfff1d6,
     roughness: 0.85,
   });
-  const castleRoof = new THREE.MeshStandardMaterial({
+  const castleRoof = createCartoonMaterial({
     color: 0xef4444,
     roughness: 0.6,
   });
-  const treeFoliage = new THREE.MeshStandardMaterial({
+  const treeFoliage = createCartoonMaterial({
     color: 0x65a30d,
     roughness: 0.8,
   });
-  const treeTrunk = new THREE.MeshStandardMaterial({
+  const treeTrunk = createCartoonMaterial({
     color: 0x92400e,
     roughness: 0.92,
   });
-  const finishChecker = new THREE.MeshStandardMaterial({
+  const finishChecker = createCartoonMaterial({
     map: checkerTex,
     roughness: 0.5,
   });
-  const finishPole = new THREE.MeshStandardMaterial({
+  const finishPole = createCartoonMaterial({
     color: 0xef4444,
     roughness: 0.4,
   });
@@ -227,7 +228,7 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     transparent: true,
     depthWrite: false,
   });
-  const smokePuff = new THREE.MeshStandardMaterial({
+  const smokePuff = createCartoonMaterial({
     color: 0xffffff,
     roughness: 0.9,
     transparent: true,

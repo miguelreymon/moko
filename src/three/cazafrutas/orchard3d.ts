@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCartoonMaterial } from '../../utils/tvPerformance';
 import type { Character3DRig } from '../speedRun/characters3d';
 import type { SpeedRunMaterials } from '../speedRun/materials';
 
@@ -41,12 +42,12 @@ export function attachBasketToCharacter(
   rimGeo.rotateX(Math.PI / 2);
   basketGeos.push(bodyGeo, rimGeo);
 
-  const basketMat = new THREE.MeshStandardMaterial({
+  const basketMat = createCartoonMaterial({
     color: 0xd97706,
     roughness: 0.72,
     metalness: 0.04,
   });
-  const rimMat = new THREE.MeshStandardMaterial({
+  const rimMat = createCartoonMaterial({
     color: 0xf59e0b,
     roughness: 0.48,
     metalness: 0.08,
@@ -134,19 +135,19 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
   const canopyGeo = trackGeo(new THREE.SphereGeometry(1.45, 14, 12));
   const miniFruitGeo = trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
   const appleMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.28, metalness: 0.05 }),
+    createCartoonMaterial({ color: 0xef4444, roughness: 0.28, metalness: 0.05 }),
   );
   const orangeMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.34, metalness: 0.05 }),
+    createCartoonMaterial({ color: 0xf97316, roughness: 0.34, metalness: 0.05 }),
   );
   const bananaMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.05 }),
+    createCartoonMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.05 }),
   );
   const hazardDarkMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.2 }),
+    createCartoonMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.2 }),
   );
   const hazardSpikeMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xef4444,
       emissive: 0x991b1b,
       emissiveIntensity: 0.35,
@@ -154,7 +155,7 @@ export function buildOrchardWorld3D(mats: SpeedRunMaterials): OrchardWorld3D {
     }),
   );
   const leafBrightMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.5 }),
+    createCartoonMaterial({ color: 0x22c55e, roughness: 0.5 }),
   );
 
   const treeCoords: Array<[number, number, number]> = [

@@ -5,10 +5,30 @@ const CLEANUP_CALLBACKS = new Set<() => void>();
 let hooksInstalled = false;
 
 const SESSION_ROOM_KEY = 'saltaplay_tv_room_v1';
+const SESSION_PAIRED_ROOM_KEY = 'saltaplay_paired_room_v1';
 const SESSION_PLAYERS_KEY = 'saltaplay_players_v1';
 const SESSION_MUTED_KEY = 'saltaplay_muted_v1';
 const SESSION_CUP_KEY = 'saltaplay_cup_session_v1';
 const SESSION_CAMERA_PREVIEW_KEY = 'saltaplay_camera_preview_v1';
+
+export function markRoomPaired(code: string): void {
+  if (!/^\d{4}$/.test(code)) return;
+  try {
+    sessionStorage.setItem(SESSION_PAIRED_ROOM_KEY, code);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function wasRoomPaired(code?: string): boolean {
+  try {
+    const paired = sessionStorage.getItem(SESSION_PAIRED_ROOM_KEY) ?? '';
+    if (!/^\d{4}$/.test(paired)) return false;
+    return code ? paired === code : true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Register a synchronous GPU/WebGL/Audio/Timer resource disposer so navigating

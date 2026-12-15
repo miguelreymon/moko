@@ -171,19 +171,16 @@ export function MobileControllerMode({
     };
   }, [joinedRoom, camMode]);
 
-  const calibratedNow = Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated);
-
   useEffect(() => {
     const isAr = tvGameState?.game === 'ar-blocks';
     const tvWantsPreview = Boolean(tvGameState?.previewEnabled);
-    const isActivelyPlaying = tvGameState?.status === 'PLAYING';
-    const enabled = isAr || tvWantsPreview || !isActivelyPlaying || !calibratedNow;
+    const enabled = isAr || tvWantsPreview;
     latestPreviewCfgRef.current = { hq: isAr, enabled };
     const ctrl = poseCtrlRef.current;
     if (!ctrl) return;
     ctrl.setHighQualityPreview(isAr);
     ctrl.setPreviewEnabled(enabled);
-  }, [tvGameState?.game, tvGameState?.status, tvGameState?.previewEnabled, calibratedNow]);
+  }, [tvGameState?.game, tvGameState?.previewEnabled]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
