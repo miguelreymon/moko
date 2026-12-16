@@ -43,12 +43,37 @@ export interface ConfettiPiece {
   active: boolean;
 }
 
+export interface TightropeStageRig {
+  root: THREE.Group;
+  balancePole: THREE.Group;
+}
+
+export interface HumanCannonRig {
+  root: THREE.Group;
+  barrelPivot: THREE.Group;
+  fuseSpark: THREE.Mesh;
+  blastFlash: THREE.Mesh;
+}
+
+export interface SkyRingTarget {
+  root: THREE.Group;
+  ringMesh: THREE.Mesh;
+  lane: -1 | 0 | 1;
+  z: number;
+  y: number;
+  active: boolean;
+  collected: boolean;
+}
+
 export interface CircusWorld {
   root: THREE.Group;
   tentChunks: THREE.Group[];
   chunkLength: number;
   frontBossClown: GiantFrontClownRig;
   rearChaser: RearChaserRig;
+  tightropeStage: TightropeStageRig;
+  humanCannon: HumanCannonRig;
+  skyRings: SkyRingTarget[];
   obstacles: CircusObstacle[];
   confetti: ConfettiPiece[];
   finishArch: THREE.Group;
@@ -569,12 +594,180 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // 5B. HIGH-WIRE TIGHTROPE STAGE ("Cuerda Floja · Brazos en Cruz")
+  // ---------------------------------------------------------------------------
+  const tightropeRoot = new THREE.Group();
+  tightropeRoot.visible = false;
+
+  // Taut golden high-wire stretching straight ahead!
+  const wireMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 62, 10)),
+    matGoldGlow,
+  );
+  wireMesh.rotation.x = Math.PI * 0.5;
+  wireMesh.position.set(0, 0.08, -28);
+  wireMesh.userData.__noOutline = true;
+  tightropeRoot.add(wireMesh);
+
+  // Side guide markers (subtle floating glowing ribbons along the wire)
+  for (let m = 0; m < 8; m++) {
+    const knot = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.16, 0.04, 6, 12)), matRed);
+    knot.position.set(0, 0.08, -m * 7 - 3);
+    knot.userData.__noOutline = true;
+    tightropeRoot.add(knot);
+  }
+
+  // Deep circus floor + criss-cross safety net far below (gives thrilling sense of height!)
+  const deepPitFloor = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(34, 90)), matDark);
+  deepPitFloor.rotation.x = -Math.PI * 0.5;
+  deepPitFloor.position.set(0, -8.5, -26);
+  deepPitFloor.userData.__noOutline = true;
+  tightropeRoot.add(deepPitFloor);
+
+  // Safety net bars below at y = -5.5
+  const netMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 }));
+  const netLongGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.08, 66));
+  for (let nx = -6; nx <= 6; nx += 2) {
+    const bar = new THREE.Mesh(netLongGeo, netMat);
+    bar.position.set(nx, -5.5, -26);
+    bar.userData.__noOutline = true;
+    tightropeRoot.add(bar);
+  }
+  const netCrossGeo = trackGeo(new THREE.BoxGeometry(14, 0.08, 0.12));
+  for (let nz = 0; nz < 14; nz++) {
+    const bar = new THREE.Mesh(netCrossGeo, netMat);
+    bar.position.set(0, -5.5, -nz * 4.5 + 2);
+    bar.userData.__noOutline = true;
+    tightropeRoot.add(bar);
+  }
+
+  // First-person Circus Balancing Pole (attached to camera — tilts live with your balance!)
+  const balancePole = new THREE.Group();
+  const poleRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 3.4, 8)), matYellow);
+  poleRod.rotation.z = Math.PI * 0.5;
+  const tipL = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.12, 8, 8)), matRed);
+  tipL.position.x = -1.72;
+  const tipR = tipL.clone();
+  tipR.position.x = 1.72;
+  const gloveL = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 8)), matWhite);
+  gloveL.position.set(-0.52, -0.02, 0.06);
+  const gloveR = gloveL.clone();
+  gloveR.position.set(0.52, -0.02, 0.06);
+  balancePole.add(poleRod, tipL, tipR, gloveL, gloveR);
+  balancePole.visible = false;
+  root.add(balancePole);
+
+  root.add(tightropeRoot);
+  const tightropeStage: TightropeStageRig = { root: tightropeRoot, balancePole };
+
+  // ---------------------------------------------------------------------------
+  // 5C. COLOSSAL HUMAN CIRCUS CANNON + MID-AIR GOLDEN SKY RINGS!
+  // ---------------------------------------------------------------------------
+  const cannonRoot = new THREE.Group();
+  cannonRoot.visible = false;
+
+  // Heavy wooden circus carriage base + giant wheels
+  const carriage = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 1.0, 4.4)), matWood);
+  carriage.position.set(0, 1.0, 0);
+  cannonRoot.add(carriage);
+
+  const wheelGeo = trackGeo(new THREE.CylinderGeometry(1.1, 1.1, 0.36, 14));
+  for (const sx of [-1.85, 1.85]) {
+    for (const sz of [-1.25, 1.25]) {
+      const wheel = new THREE.Mesh(wheelGeo, matYellow);
+      wheel.rotation.z = Math.PI * 0.5;
+      wheel.position.set(sx, 1.1, sz);
+      cannonRoot.add(wheel);
+    }
+  }
+
+  // Tilted colossal red-and-gold cannon barrel aiming up toward the Big Top!
+  const barrelPivot = new THREE.Group();
+  barrelPivot.position.set(0, 2.2, 0.2);
+  barrelPivot.rotation.x = 0.58; // tilted dramatically upward!
+
+  const barrelBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.35, 1.55, 6.2, 16)), matRed);
+  barrelBody.rotation.x = Math.PI * 0.5;
+  barrelBody.position.set(0, 0, -1.2);
+  barrelPivot.add(barrelBody);
+
+  const goldRing1 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.42, 0.16, 8, 20)), matYellow);
+  goldRing1.position.set(0, 0, -4.15);
+  const goldRing2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.48, 0.14, 8, 20)), matYellow);
+  goldRing2.position.set(0, 0, -1.2);
+  const goldRing3 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.56, 0.18, 8, 20)), matYellow);
+  goldRing3.position.set(0, 0, 1.7);
+  barrelPivot.add(goldRing1, goldRing2, goldRing3);
+
+  const barrelHole = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(1.22, 16)), matDark);
+  barrelHole.position.set(0, 0, -4.32);
+  barrelHole.rotation.y = Math.PI;
+  barrelHole.userData.__noOutline = true;
+  barrelPivot.add(barrelHole);
+
+  const fuseSpark = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.42, 0)), matGoldGlow);
+  fuseSpark.position.set(0, 1.4, 2.2);
+  fuseSpark.userData.__noOutline = true;
+  barrelPivot.add(fuseSpark);
+
+  const blastFlash = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(2.3, 12, 10)), matFireGlow);
+  blastFlash.position.set(0, 0, -4.8);
+  blastFlash.visible = false;
+  blastFlash.userData.__noOutline = true;
+  barrelPivot.add(blastFlash);
+
+  cannonRoot.add(barrelPivot);
+  root.add(cannonRoot);
+
+  const humanCannon: HumanCannonRig = {
+    root: cannonRoot,
+    barrelPivot,
+    fuseSpark,
+    blastFlash,
+  };
+
+  // 4 Giant Spinning Golden Sky-Rings suspended high in mid-air for the Human Cannon flight!
+  const skyRings: SkyRingTarget[] = [];
+  const skyRingGeo = trackGeo(new THREE.TorusGeometry(2.55, 0.28, 10, 24));
+  const skyStarGeo = trackGeo(new THREE.OctahedronGeometry(0.45, 0));
+
+  for (let i = 0; i < 4; i++) {
+    const rg = new THREE.Group();
+    const ringMesh = new THREE.Mesh(skyRingGeo, i % 2 === 0 ? matGoldGlow : matFireGlow);
+    ringMesh.userData.__noOutline = true;
+    rg.add(ringMesh);
+
+    for (let s = 0; s < 4; s++) {
+      const ang = (s / 4) * Math.PI * 2;
+      const star = new THREE.Mesh(skyStarGeo, matWhite);
+      star.position.set(Math.cos(ang) * 2.55, Math.sin(ang) * 2.55, 0);
+      star.userData.__noOutline = true;
+      rg.add(star);
+    }
+
+    rg.visible = false;
+    root.add(rg);
+    skyRings.push({
+      root: rg,
+      ringMesh,
+      lane: 0,
+      z: -60,
+      y: 6.5,
+      active: false,
+      collected: false,
+    });
+  }
+
   return {
     root,
     tentChunks,
     chunkLength,
     frontBossClown,
     rearChaser,
+    tightropeStage,
+    humanCannon,
+    skyRings,
     obstacles,
     confetti,
     finishArch,
