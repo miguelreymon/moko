@@ -23,6 +23,7 @@ import {
   ACTION_META,
   type AnalyzeYouTubeResponse,
   type GameId,
+  type GameStateSnapshot,
   type MotionAction,
   type TelemetryPacket,
   type VideoCue,
@@ -36,11 +37,14 @@ import {
   saveStoredMuted,
   saveStoredPlayerCount,
 } from '../utils/memoryCleanup';
+import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { remoteCommandBus } from '../utils/remoteCommandBus';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { useRealLoadProgress } from '../utils/loadingProgress';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
+import { MokoPlayAgainModal, preloadMokoVictoryArt } from './MokoPlayAgainModal';
 
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
@@ -164,20 +168,65 @@ export function SingleScreenMode({
   const lastUiPushMsRef = useRef(0);
   const lastUiActionRef = useRef<string>('IDLE');
 
+  const [gameInstanceKey, setGameInstanceKey] = useState(0);
+  const [finishedSnapshot, setFinishedSnapshot] = useState<GameStateSnapshot | null>(null);
+  const autoStartOnRemountRef = useRef(false);
+  const recordedFinishKeyRef = useRef('');
+
   const [stageChunkLoaded, setStageChunkLoaded] = useState(false);
   const [stageSceneReady, setStageSceneReady] = useState(false);
   useEffect(() => {
     setStageChunkLoaded(false);
     setStageSceneReady(false);
+    setFinishedSnapshot(null);
   }, [activeGame]);
+  useEffect(() => {
+    preloadMokoVictoryArt();
+  }, []);
   const markStageChunkLoaded = useCallback(() => setStageChunkLoaded(true), []);
-  const markStageSceneReady = useCallback(() => setStageSceneReady(true), []);
+  const markStageSceneReady = useCallback(() => {
+    setStageSceneReady(true);
+    if (autoStartOnRemountRef.current) {
+      autoStartOnRemountRef.current = false;
+      window.setTimeout(() => {
+        remoteCommandBus.publish({ type: 'START_GAME' });
+      }, 90);
+    }
+  }, []);
   const stageLoad = useRealLoadProgress({
     isChunkLoaded: stageChunkLoaded,
     isSceneReady: stageSceneReady,
     resetKey: activeGame,
     inheritBoot: true,
   });
+
+  const handleGameStateChange = useCallback((snapshot: GameStateSnapshot) => {
+    if (snapshot.status === 'FINISHED') {
+      setFinishedSnapshot(snapshot);
+      const key = `${snapshot.game}-${snapshot.jumps}-${snapshot.jumpsP2 ?? 0}-${snapshot.durationSec}`;
+      if (recordedFinishKeyRef.current !== key) {
+        recordedFinishKeyRef.current = key;
+        if (
+          snapshot.game === 'speed-run-3d' ||
+          snapshot.game === 'floor-is-lava-3d' ||
+          snapshot.game === 'monky-jump' ||
+          snapshot.game === 'jump-contest' ||
+          snapshot.game === 'cartoon-jump'
+        ) {
+          recordMokoGameResult({
+            game: snapshot.game,
+            score: Math.max(snapshot.jumps, snapshot.jumpsP2 ?? 0),
+            playerCount: snapshot.playerCount ?? 1,
+          });
+        }
+      }
+    } else {
+      setFinishedSnapshot((cur) => (cur ? null : cur));
+      if (snapshot.status === 'PLAYING') {
+        recordedFinishKeyRef.current = '';
+      }
+    }
+  }, []);
 
   useEffect(() => {
     soundFx.setMuted(muted);
@@ -854,7 +903,7 @@ export function SingleScreenMode({
           }
         >
           {/* Game Stage (fills 100% of screen in Fullscreen Play) */}
-          <div className={isFullscreenPlay ? 'relative w-full h-full' : 'relative w-full'}>
+          <div key={gameInstanceKey} className={isFullscreenPlay ? 'relative w-full h-full' : 'relative w-full'}>
             <Suspense fallback={null}>
               <MountReadyBeacon
                 onChunkMounted={markStageChunkLoaded}
@@ -865,6 +914,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   onSwitchTo3D={() => switchGameClean('fruit-catcher-3d')}
                   fullscreenLayout={isFullscreenPlay}
                 />
@@ -873,6 +923,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   onSwitchTo2D={() => switchGameClean('fruit-catcher')}
                   fullscreenLayout={isFullscreenPlay}
                 />
@@ -881,6 +932,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   variant="arrows"
                   onSwitchVariant={() => switchGameClean('fruit-saber-libre')}
                   fullscreenLayout={isFullscreenPlay}
@@ -890,6 +942,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   variant="libre"
                   onSwitchVariant={() => switchGameClean('fruit-saber')}
                   fullscreenLayout={isFullscreenPlay}
@@ -899,6 +952,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   variant="3d"
                   onSwitchVariant={() => switchGameClean('super-goalkeeper-strikers')}
                   fullscreenLayout={isFullscreenPlay}
@@ -908,6 +962,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   variant="strikers"
                   onSwitchVariant={() => switchGameClean('super-goalkeeper-2d')}
                   fullscreenLayout={isFullscreenPlay}
@@ -917,6 +972,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   variant="2d"
                   onSwitchVariant={() => switchGameClean('super-goalkeeper')}
                   fullscreenLayout={isFullscreenPlay}
@@ -926,6 +982,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'limpia-pantalla' ? (
@@ -933,6 +990,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'dont-get-caught' ? (
@@ -940,6 +998,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'moko-dance' ? (
@@ -947,6 +1006,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'moko-disco' ? (
@@ -954,6 +1014,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   onSwitchTo3D={() => switchGameClean('moko-dance')}
                   fullscreenLayout={isFullscreenPlay}
                 />
@@ -962,6 +1023,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'floor-is-lava-3d' ? (
@@ -969,6 +1031,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'speed-run-3d' ? (
@@ -976,6 +1039,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'huida-jurasica' ? (
@@ -983,6 +1047,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'huida-jurasica-jungla' ? (
@@ -990,6 +1055,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   onSwitchToClassic={() => switchGameClean('huida-jurasica')}
                   fullscreenLayout={isFullscreenPlay}
                 />
@@ -998,6 +1064,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'pose-dojo-2d' ? (
@@ -1005,6 +1072,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   onSwitchTo3D={() => switchGameClean('pose-dojo-3d')}
                   fullscreenLayout={isFullscreenPlay}
                 />
@@ -1013,6 +1081,7 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                   localVideoRef={videoRef}
                 />
@@ -1021,11 +1090,13 @@ export function SingleScreenMode({
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'cartoon-jump' ? (
                 <CartoonJumpGame
                   telemetry={null}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : (
@@ -1198,6 +1269,45 @@ export function SingleScreenMode({
           </Suspense>
         )}
       </main>
+
+      {finishedSnapshot && (
+        <MokoPlayAgainModal
+          scoreLabel={
+            finishedSnapshot.game === 'super-goalkeeper' ||
+            finishedSnapshot.game === 'super-goalkeeper-2d' ||
+            finishedSnapshot.game === 'super-goalkeeper-strikers'
+              ? 'Paradas'
+              : 'Puntuación'
+          }
+          scoreText={
+            finishedSnapshot.playerCount === 2 && finishedSnapshot.jumpsP2 !== undefined
+              ? `🔵 ${finishedSnapshot.jumps} · 🔴 ${finishedSnapshot.jumpsP2}`
+              : String(finishedSnapshot.jumps)
+          }
+          rightLabel="Récord"
+          rightValue={String(
+            Math.max(
+              loadMokoProgress().records[finishedSnapshot.game]?.bestScore ?? 0,
+              finishedSnapshot.bestScore ?? 0,
+              finishedSnapshot.jumps +
+                (finishedSnapshot.playerCount === 2
+                  ? (finishedSnapshot.jumpsP2 ?? 0)
+                  : 0),
+            ),
+          )}
+          onYes={() => {
+            setFinishedSnapshot(null);
+            autoStartOnRemountRef.current = true;
+            setGameInstanceKey((k) => k + 1);
+          }}
+          onNo={() => {
+            if (document.fullscreenElement) {
+              document.exitFullscreen().catch(() => {});
+            }
+            onBack();
+          }}
+        />
+      )}
     </div>
   );
 }

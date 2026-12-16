@@ -59,7 +59,7 @@ import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
-import { MokoPlayAgainModal } from './MokoPlayAgainModal';
+import { MokoPlayAgainModal, preloadMokoVictoryArt } from './MokoPlayAgainModal';
 import { MOKO_CUPS, type TournamentCup } from './TorneosHubGame';
 
 const MokoTvMenu = lazy(() =>
@@ -304,6 +304,7 @@ export function TvScreenMode({
 
   useEffect(() => {
     applySmartTvOptimizations();
+    preloadMokoVictoryArt();
   }, []);
 
   useEffect(() => {
