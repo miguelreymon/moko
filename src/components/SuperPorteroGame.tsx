@@ -1055,7 +1055,11 @@ export function SuperPorteroGame({
       )}
 
       {/* TOP HUD (Exact match to diseño1: Points Capsule + SÚPER PORTERO Logo + Stopwatch & Pause) */}
-      <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2">
+      <div
+        className={`pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2 ${
+          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
+        }`}
+      >
         {/* Top-Left: Blue Spiky Moko Points Capsule */}
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">

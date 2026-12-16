@@ -2,13 +2,20 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
+  Camera,
+  CheckCircle2,
+  Home,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   QrCode,
   RefreshCw,
   RotateCcw,
+  Settings,
   SlidersHorizontal,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -187,6 +194,7 @@ export function TvScreenMode({
       initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode();
     return !wasRoomPaired(candidateRoom || undefined);
   });
+  const [showGameSettings, setShowGameSettings] = useState(false);
   const [gamePaused, setGamePaused] = useState(false);
   const [gameInstanceKey, setGameInstanceKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -384,10 +392,12 @@ export function TvScreenMode({
       onRemoteCommand: (command: RemoteCommand) => {
         if (command.type === 'EXIT_TO_MENU' || command.type === 'OPEN_MENU') {
           setGamePaused(false);
+          setShowGameSettings(false);
           setShowPairingModal(false);
           navigateCleanMenuRef.current();
         } else if (command.type === 'LAUNCH_GAME') {
           setGamePaused(false);
+          setShowGameSettings(false);
           setShowPairingModal(false);
           setShowStartupQr(false);
           handleLaunchGameRef.current(command.game);
@@ -397,8 +407,10 @@ export function TvScreenMode({
           }
         } else if (command.type === 'RESUME_GAME') {
           setGamePaused(false);
+          setShowGameSettings(false);
         } else if (command.type === 'RESTART_GAME') {
           setGamePaused(false);
+          setShowGameSettings(false);
           setGameInstanceKey((k) => k + 1);
         } else if (command.type === 'SET_PLAYER_COUNT') {
           setPlayerCount(command.playerCount);
@@ -409,6 +421,7 @@ export function TvScreenMode({
           soundFx.setMuted(command.muted);
         } else if (command.type === 'START_GAME' || command.type === 'SET_LEVEL') {
           setGamePaused(false);
+          setShowGameSettings(false);
           setShowPairingModal(false);
           remoteCommandBus.publish(command);
         }
@@ -904,7 +917,7 @@ export function TvScreenMode({
   const isFullscreenGameStage = activeGame !== 'youtube-runner';
 
   const effectivePaused =
-    gamePaused || showPairingModal || !stageLoad.dismissed;
+    gamePaused || showGameSettings || showPairingModal || !stageLoad.dismissed;
 
   if (isFullscreenGameStage) {
     return (
@@ -1220,8 +1233,51 @@ export function TvScreenMode({
           </div>
         )}
 
+        {/* Fixed Top-Right 3 Controls (Portero style): [Sound] [Pause] [Settings] — hidden in all-games hub */}
+        {activeGame !== 'tournaments' && (
+          <div className="fixed top-2.5 right-3 sm:top-4 sm:right-5 z-40 flex items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? 'Activar sonido' : 'Silenciar sonido'}
+              title={muted ? 'Activar sonido' : 'Silenciar sonido'}
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+            >
+              {muted ? (
+                <VolumeX className="w-5 h-5 stroke-[2.6]" />
+              ) : (
+                <Volume2 className="w-5 h-5 stroke-[2.6]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setGamePaused((p) => !p)}
+              aria-label={gamePaused ? 'Reanudar partida' : 'Pausar partida'}
+              title={gamePaused ? 'Reanudar partida' : 'Pausar partida'}
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+            >
+              {gamePaused ? (
+                <Play className="w-5 h-5 fill-[#0033AA] ml-0.5" />
+              ) : (
+                <Pause className="w-5 h-5 fill-[#0033AA]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowGameSettings(true)}
+              aria-label="Ajustes"
+              title="Ajustes"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA] hover:brightness-105 active:translate-y-0.5 cursor-pointer"
+            >
+              <Settings className="w-5 h-5 stroke-[2.6]" />
+            </button>
+          </div>
+        )}
+
         {/* Universal Pause Overlay */}
-        {gamePaused && !showPairingModal && (
+        {gamePaused && !showGameSettings && !showPairingModal && activeGame !== 'tournaments' && (
           <div className="fixed inset-0 z-40 bg-[#061529]/65 flex items-center justify-center p-4">
             <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-sm w-full text-center shadow-[0_12px_0_#002280] space-y-5">
               <h2 className="font-cartoon text-3xl font-bold text-[#0044CC]">
@@ -1252,6 +1308,156 @@ export function TvScreenMode({
                 >
                   Volver al Menú Moko
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Large Game Settings Popup */}
+        {showGameSettings && activeGame !== 'tournaments' && (
+          <div className="fixed inset-0 z-50 bg-[#061529]/75 flex items-center justify-center p-4">
+            <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002280] space-y-5 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_4px_0_#B45309] flex items-center justify-center text-[#0033AA]">
+                    <Settings className="w-6 h-6 stroke-[2.5]" />
+                  </div>
+                  <div>
+                    <h2 className="font-cartoon text-2xl sm:text-3xl font-bold text-[#0044CC]">
+                      Ajustes del Juego
+                    </h2>
+                    <p className="text-xs font-bold text-slate-500">
+                      Sala {roomCode} · {presence.mobileConnected ? 'Móvil conectado' : 'Sin móvil'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGameSettings(false)}
+                  aria-label="Cerrar ajustes"
+                  className="w-10 h-10 rounded-full bg-sky-100 hover:bg-sky-200 text-[#0044CC] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-5 h-5 stroke-[2.5]" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGameSettings(false);
+                    setGamePaused(false);
+                  }}
+                  className="h-14 px-5 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-lg font-bold border-[3px] border-white shadow-[0_5px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Play className="w-5 h-5 fill-white" />
+                  Continuar jugando
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGameSettings(false);
+                    setGamePaused(false);
+                    setGameInstanceKey((k) => k + 1);
+                  }}
+                  className="h-14 px-5 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-105 text-white font-cartoon text-lg font-bold border-[3px] border-white shadow-[0_5px_0_#002280] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-5 h-5" />
+                  Reiniciar juego
+                </button>
+
+                <button
+                  type="button"
+                  onClick={navigateCleanMenu}
+                  className="sm:col-span-2 h-14 px-5 rounded-2xl bg-gradient-to-b from-[#FF5232] to-[#DC2626] hover:brightness-105 text-white font-cartoon text-lg font-bold border-[3px] border-white shadow-[0_5px_0_#7F1D1D] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Home className="w-5 h-5" />
+                  Finalizar juego y volver al menú
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={toggleCameraPreview}
+                  className={`h-12 px-3 rounded-2xl border-2 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    showCameraPreview
+                      ? 'bg-emerald-100 hover:bg-emerald-200 border-emerald-400 text-emerald-900'
+                      : 'bg-sky-50 hover:bg-sky-100 border-[#93C5FD] text-[#0044CC]'
+                  }`}
+                >
+                  <Camera className="w-4 h-4" />
+                  {showCameraPreview ? 'Cámara + Esqueleto: Sí' : 'Cámara + Esqueleto: No'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className="h-12 px-3 rounded-2xl bg-sky-50 hover:bg-sky-100 border-2 border-[#93C5FD] text-[#0044CC] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {muted ? <VolumeX className="w-4 h-4 text-red-500" /> : <Volume2 className="w-4 h-4 text-emerald-600" />}
+                  {muted ? 'Sonido: No' : 'Sonido: Sí'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlayerCount(playerCount === 1 ? 2 : 1)}
+                  className="h-12 px-3 rounded-2xl bg-sky-50 hover:bg-sky-100 border-2 border-[#93C5FD] text-[#0044CC] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Users className="w-4 h-4" />
+                  {playerCount === 1 ? '1 Jugador' : '2 Jugadores'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="h-12 px-3 rounded-2xl bg-sky-50 hover:bg-sky-100 border-2 border-[#93C5FD] text-[#0044CC] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  {isFullscreen ? 'Salir TV' : 'Pantalla completa'}
+                </button>
+              </div>
+
+              <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#0044CC]">
+                  {presence.mobileConnected ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Cámara móvil conectada (Sala {roomCode})</span>
+                    </>
+                  ) : (
+                    <>
+                      <QrCode className="w-4 h-4" />
+                      <span>Conectar cámara móvil (Sala {roomCode})</span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowGameSettings(false);
+                      setShowPairingModal(true);
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-[#0055FF] hover:bg-[#0044CC] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    Ver QR
+                  </button>
+
+                  {presence.mobileConnected && (
+                    <button
+                      type="button"
+                      onClick={() => wsClientRef.current?.sendRecalibrate()}
+                      className="h-9 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Calibrar
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
