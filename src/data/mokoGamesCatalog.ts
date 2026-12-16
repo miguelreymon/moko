@@ -154,9 +154,9 @@ export const MOKO_GAMES_CATALOG: MokoGameCatalogEntry[] = [
   },
   {
     id: 'moko-remo',
-    title: 'Moko Remo · Carrera de Canoas',
-    shortTitle: 'Moko Remo',
-    subtitle: 'Rema alternando los brazos por el río de papel artesanal, coge estrellas y esquiva troncos.',
+    title: 'Moko Remo 3D · Río del Valle',
+    shortTitle: 'Moko Remo 3D',
+    subtitle: 'Rema en primera persona con tus guantes y remos 3D por un río rodeado de bosques, puentes y montañas.',
     category: 'correr',
     categoryLabel: 'Carreras',
     imageUrl: coverMokoRemo,

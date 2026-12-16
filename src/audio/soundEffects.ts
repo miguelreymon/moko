@@ -649,6 +649,38 @@ class SoundEffectsEngine {
     this.playTone(1046.5, 0.12, 'triangle', 0.18, 0.225);
     this.playTone(1318.51, 0.28, 'sine', 0.19, 0.31);
   }
+
+  public playWaterSplash(strength = 0.7): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const sampleRate = ctx.sampleRate;
+    const len = Math.floor(sampleRate * 0.14);
+    const buffer = ctx.createBuffer(1, len, sampleRate);
+    const ch = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI) * Math.pow(1 - i / len, 0.6);
+      ch[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(620 + strength * 420, now);
+    filter.Q.setValueAtTime(1.1, now);
+
+    const nGain = ctx.createGain();
+    const vol = Math.min(0.18, 0.06 + strength * 0.11);
+    nGain.gain.setValueAtTime(vol, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.15);
+  }
 }
 
 export const soundFx = new SoundEffectsEngine();

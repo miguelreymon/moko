@@ -48,7 +48,7 @@ export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> =
   'dont-get-caught': { title: 'Que no te pille', unit: 'pts' },
   'moko-dance': { title: 'Moko Dance 3D', unit: 'pts' },
   'moko-disco': { title: 'Moko Disco 2D', unit: 'pts' },
-  'moko-remo': { title: 'Moko Remo · Canoas', unit: 'pts' },
+  'moko-remo': { title: 'Moko Remo 3D · Río', unit: 'm' },
   'espejo-loco': { title: 'Espejo Loco · Siluetas', unit: 'pts' },
   tournaments: { title: 'Torneos Moko', unit: 'copas' },
   'floor-is-lava-3d': { title: 'El Suelo es Lava 3D', unit: 'pts' },
@@ -205,9 +205,9 @@ export const MOKO_ACHIEVEMENTS: MokoAchievementDef[] = [
   {
     id: 'canoa-pro',
     title: '¡Capitán del Río!',
-    description: 'Consigue 250 puntos o más remando rápido en Moko Remo · Canoas.',
+    description: 'Recorre 250 metros o más remando en Moko Remo 3D.',
     badgeColor: '#0284C7',
-    targetText: '250 pts en Moko Remo',
+    targetText: '250 m en Moko Remo 3D',
     isUnlocked: (s) => (s.records['moko-remo']?.bestScore ?? 0) >= 250,
   },
   {
