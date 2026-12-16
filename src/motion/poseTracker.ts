@@ -63,11 +63,11 @@ async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
         },
         runningMode: 'VIDEO',
         numPoses,
-        minPoseDetectionConfidence: numPoses === 2 ? 0.36 : 0.42,
-        minPosePresenceConfidence: numPoses === 2 ? 0.36 : 0.42,
-        minTrackingConfidence: numPoses === 2 ? 0.38 : 0.42,
+        minPoseDetectionConfidence: numPoses === 2 ? 0.42 : 0.48,
+        minPosePresenceConfidence: numPoses === 2 ? 0.42 : 0.48,
+        minTrackingConfidence: numPoses === 2 ? 0.44 : 0.5,
       });
-      return delegate === 'GPU' ? withTimeout(task, 3500) : task;
+      return delegate === 'GPU' ? withTimeout(task, 15000) : task;
     };
 
     try {
@@ -97,6 +97,91 @@ export function mirrorLandmarks(landmarks: NormalizedLandmark[]): NormalizedLand
     ...lm,
     x: 1 - lm.x,
   }));
+}
+
+interface WristMemory {
+  l: { x: number; y: number } | null;
+  r: { x: number; y: number } | null;
+  at: number;
+}
+
+const SYMMETRIC_BODY_PAIRS: Array<[number, number]> = [
+  [11, 12],
+  [13, 14],
+  [15, 16],
+  [23, 24],
+  [25, 26],
+];
+
+function swapLandmarkPair(arr: NormalizedLandmark[], a: number, b: number): void {
+  const tmp = arr[a];
+  arr[a] = arr[b];
+  arr[b] = tmp;
+}
+
+function sanitizeMirroredPose(
+  landmarks: NormalizedLandmark[],
+  memory: WristMemory,
+  nowMs: number,
+): NormalizedLandmark[] {
+  if (landmarks.length < 27) return landmarks;
+  const fixed = landmarks.slice();
+
+  // 1. If MediaPipe flips front/back skeleton left<->right (in mirrored space, viewer-left 11 is smaller x than 12)
+  const ls = fixed[11];
+  const rs = fixed[12];
+  if ((ls?.visibility ?? 0) >= 0.28 && (rs?.visibility ?? 0) >= 0.28 && ls.x > rs.x + 0.05) {
+    for (const [a, b] of SYMMETRIC_BODY_PAIRS) {
+      swapLandmarkPair(fixed, a, b);
+    }
+  }
+
+  // 2. Prevent isolated left/right wrist ID swap when elbows & temporal continuity disagree
+  const le = fixed[13];
+  const re = fixed[14];
+  const lw = fixed[15];
+  const rw = fixed[16];
+  const lwVis = lw?.visibility ?? 0;
+  const rwVis = rw?.visibility ?? 0;
+
+  if (lwVis >= 0.24 && rwVis >= 0.24) {
+    let shouldSwapWrists = false;
+
+    if ((le?.visibility ?? 0) >= 0.25 && (re?.visibility ?? 0) >= 0.25) {
+      const dSame = Math.hypot(lw.x - le.x, lw.y - le.y) + Math.hypot(rw.x - re.x, rw.y - re.y);
+      const dCross = Math.hypot(lw.x - re.x, lw.y - re.y) + Math.hypot(rw.x - le.x, rw.y - le.y);
+      if (dCross + 0.14 < dSame) {
+        shouldSwapWrists = true;
+      } else if (
+        nowMs - memory.at < 260 &&
+        memory.l &&
+        memory.r &&
+        dCross <= dSame + 0.05
+      ) {
+        const tSame =
+          Math.hypot(lw.x - memory.l.x, lw.y - memory.l.y) +
+          Math.hypot(rw.x - memory.r.x, rw.y - memory.r.y);
+        const tCross =
+          Math.hypot(lw.x - memory.r.x, lw.y - memory.r.y) +
+          Math.hypot(rw.x - memory.l.x, rw.y - memory.l.y);
+        if (tCross + 0.22 < tSame) {
+          shouldSwapWrists = true;
+        }
+      }
+    }
+
+    if (shouldSwapWrists) {
+      swapLandmarkPair(fixed, 15, 16);
+    }
+  }
+
+  const finalLw = fixed[15];
+  const finalRw = fixed[16];
+  memory.l = (finalLw?.visibility ?? 0) >= 0.24 ? { x: finalLw.x, y: finalLw.y } : null;
+  memory.r = (finalRw?.visibility ?? 0) >= 0.24 ? { x: finalRw.x, y: finalRw.y } : null;
+  memory.at = nowMs;
+
+  return fixed;
 }
 
 function drawSkeletonOnCtx(
@@ -162,7 +247,7 @@ interface StickyPoseAnchor {
   at: number;
 }
 
-const STICKY_IDENTITY_TTL_MS = 4500;
+const STICKY_IDENTITY_TTL_MS = 1400;
 
 function extractPoseAnchor(landmarks: NormalizedLandmark[]): {
   x: number;
@@ -246,6 +331,8 @@ export async function startPoseTrackingSession(options: {
   const detectorP2 = new FullBodyMotionDetector();
   let stickyP1: StickyPoseAnchor | null = null;
   let stickyP2: StickyPoseAnchor | null = null;
+  const wristMemP1: WristMemory = { l: null, r: null, at: 0 };
+  const wristMemP2: WristMemory = { l: null, r: null, at: 0 };
 
   try {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -372,12 +459,22 @@ export async function startPoseTrackingSession(options: {
 
           if (candidates.length === 2) {
             const [c0, c1] = candidates;
-            if (p1Fresh && p2Fresh) {
+            const sepX = Math.abs(c0.anchor.x - c1.anchor.x);
+            if (p1Fresh && p2Fresh && sepX < 0.22) {
               const cost01 =
                 anchorDistance(c0.anchor, p1Fresh) + anchorDistance(c1.anchor, p2Fresh);
               const cost10 =
                 anchorDistance(c1.anchor, p1Fresh) + anchorDistance(c0.anchor, p2Fresh);
               if (cost01 <= cost10) {
+                p1Landmarks = c0.pose;
+                p2Landmarks = c1.pose;
+              } else {
+                p1Landmarks = c1.pose;
+                p2Landmarks = c0.pose;
+              }
+            } else if (sepX >= 0.22) {
+              // Clearly side-by-side: always keep viewer-left -> P1, viewer-right -> P2
+              if (c0.anchor.x <= c1.anchor.x) {
                 p1Landmarks = c0.pose;
                 p2Landmarks = c1.pose;
               } else {
@@ -467,6 +564,13 @@ export async function startPoseTrackingSession(options: {
                 }
               : { ...a2, at: tsNow };
           }
+        }
+
+        if (p1Landmarks) {
+          p1Landmarks = sanitizeMirroredPose(p1Landmarks, wristMemP1, tsNow);
+        }
+        if (p2Landmarks) {
+          p2Landmarks = sanitizeMirroredPose(p2Landmarks, wristMemP2, tsNow);
         }
 
         const p1Packet = detectorP1.process(p1Landmarks, tsNow);
@@ -638,6 +742,12 @@ export async function startPoseTrackingSession(options: {
     recalibrate: () => {
       stickyP1 = null;
       stickyP2 = null;
+      wristMemP1.l = null;
+      wristMemP1.r = null;
+      wristMemP1.at = 0;
+      wristMemP2.l = null;
+      wristMemP2.r = null;
+      wristMemP2.at = 0;
       detectorP1.resetCalibration();
       detectorP2.resetCalibration();
     },

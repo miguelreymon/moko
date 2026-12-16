@@ -132,10 +132,8 @@ export function SingleScreenMode({
     () => initialPlayers ?? getStoredPlayerCount(),
   );
 
-  // Mobile phones automatically start in edge-to-edge fullscreen gameplay with mini camera PiP
-  const [isFullscreenPlay, setIsFullscreenPlay] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 900 : false,
-  );
+  // Start directly in edge-to-edge fullscreen gameplay without requiring a manual expand button
+  const [isFullscreenPlay, setIsFullscreenPlay] = useState<boolean>(true);
   const [showMiniCam, setShowMiniCam] = useState(true);
   const [calibrationSkipped, setCalibrationSkipped] = useState(false);
 
@@ -307,6 +305,24 @@ export function SingleScreenMode({
       liveTelemetryBus.clear();
     };
   }, [maxPoses]);
+
+  useEffect(() => {
+    if (!isFullscreenPlay) return;
+    let requested = false;
+    const enterFsOnce = () => {
+      if (requested) return;
+      requested = true;
+      if (document.fullscreenElement) return;
+      const target = stageContainerRef.current ?? document.documentElement;
+      target.requestFullscreen?.().catch(() => {});
+    };
+    window.addEventListener('pointerdown', enterFsOnce, { passive: true, once: true });
+    window.addEventListener('keydown', enterFsOnce, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', enterFsOnce);
+      window.removeEventListener('keydown', enterFsOnce);
+    };
+  }, [isFullscreenPlay]);
 
   const toggleFullscreenPlay = async () => {
     const next = !isFullscreenPlay;

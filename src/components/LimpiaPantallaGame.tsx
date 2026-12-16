@@ -14,6 +14,7 @@ import {
   type SlimeMonsterKind,
 } from '../games/limpiaPantalla/slimeCanvasArt';
 import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
+import { StabilizedHandChannel } from '../utils/handSkeleton';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
@@ -117,48 +118,34 @@ function formatClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-function extractScreenHands(
+function mapSkeletonToScreenHands(
+  channel: StabilizedHandChannel,
   pts: MiniSkeletonPoint[] | undefined,
+  nowMs: number,
   isDualMode = false,
 ): {
   left: { nx: number; ny: number } | null;
   right: { nx: number; ny: number } | null;
+  bestDual: { nx: number; ny: number } | null;
 } {
-  if (!pts || pts.length < 7) return { left: null, right: null };
-
-  const lw = pts[5]?.v >= 0.16 ? pts[5] : pts[3]?.v >= 0.22 ? pts[3] : null;
-  const rw = pts[6]?.v >= 0.16 ? pts[6] : pts[4]?.v >= 0.22 ? pts[4] : null;
-
-  const ls = pts[1];
-  const rs = pts[2];
-  const shCenterX = ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.x + rs.x) * 0.5 : 0.5;
-  const shCenterY = ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.y + rs.y) * 0.5 : 0.44;
+  const frame = channel.extractRaw(pts, nowMs);
+  if (!frame.left && !frame.right) {
+    return { left: null, right: null, bestDual: null };
+  }
 
   const gainX = isDualMode ? 2.55 : 2.15;
   const offsetX = isDualMode ? 0.55 : 0.9;
 
   const mapPt = (p: MiniSkeletonPoint) => ({
-    nx: clamp(0.5 + (p.x - shCenterX) * gainX + (shCenterX - 0.5) * offsetX, 0.05, 0.95),
-    ny: clamp(0.52 + (p.y - shCenterY) * 2.45, 0.14, 0.93),
+    nx: clamp(0.5 + (p.x - frame.shCenterX) * gainX + (frame.shCenterX - 0.5) * offsetX, 0.05, 0.95),
+    ny: clamp(0.52 + (p.y - frame.shCenterY) * 2.45, 0.14, 0.93),
   });
 
-  return {
-    left: lw ? mapPt(lw) : null,
-    right: rw ? mapPt(rw) : null,
-  };
-}
+  const left = frame.left ? mapPt(frame.left) : null;
+  const right = frame.right ? mapPt(frame.right) : null;
+  const bestDual = isDualMode ? channel.pickDualHand(frame, left, right) : null;
 
-function pickBestHand(
-  hands: { left: { nx: number; ny: number } | null; right: { nx: number; ny: number } | null },
-  prev: { nx: number; ny: number },
-): { nx: number; ny: number } | null {
-  if (!hands.left) return hands.right;
-  if (!hands.right) return hands.left;
-  if (hands.left.ny < hands.right.ny - 0.09) return hands.left;
-  if (hands.right.ny < hands.left.ny - 0.09) return hands.right;
-  const dL = Math.hypot(hands.left.nx - prev.nx, hands.left.ny - prev.ny);
-  const dR = Math.hypot(hands.right.nx - prev.nx, hands.right.ny - prev.ny);
-  return dL > dR + 0.02 ? hands.left : hands.right;
+  return { left, right, bestDual };
 }
 
 function createInitialSlots(): PopTargetSlot[] {
@@ -837,6 +824,8 @@ export function LimpiaPantallaGame({
     let rafId = 0;
     let prevTs = performance.now();
     let uiSyncAccum = 0;
+    const handCh1 = new StabilizedHandChannel();
+    const handCh2 = new StabilizedHandChannel();
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
@@ -848,29 +837,29 @@ export function LimpiaPantallaGame({
       // 1. Update Hands from Camera Pose Skeleton or Mouse/Touch/Keyboard
       const isDual = playerCountRef.current === 2;
       const p1Fresh =
-        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 680
+        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 450
           ? lastSkelP1Ref.current.pts
           : undefined;
       const p2Fresh =
-        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 680
+        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 450
           ? lastSkelP2Ref.current.pts
           : undefined;
 
-      const h1 = extractScreenHands(p1Fresh, isDual);
-      const h2 = extractScreenHands(p2Fresh, isDual);
+      const h1 = mapSkeletonToScreenHands(handCh1, p1Fresh, now, isDual);
+      const h2 = mapSkeletonToScreenHands(handCh2, p2Fresh, now, isDual);
       const hasCamHands = Boolean(
         h1.left || h1.right || (isDual && (h2.left || h2.right)),
       );
 
-      const smooth = 1 - Math.exp(-24 * dt);
+      const smooth = 1 - Math.exp(-38 * dt);
       leftHandRef.current.prevNx = leftHandRef.current.nx;
       leftHandRef.current.prevNy = leftHandRef.current.ny;
       rightHandRef.current.prevNx = rightHandRef.current.nx;
       rightHandRef.current.prevNy = rightHandRef.current.ny;
 
       if (isDual) {
-        const best1 = pickBestHand(h1, leftHandRef.current);
-        const best2 = pickBestHand(h2, rightHandRef.current);
+        const best1 = h1.bestDual;
+        const best2 = h2.bestDual;
         if (best1) {
           leftHandRef.current.nx += (best1.nx - leftHandRef.current.nx) * smooth;
           leftHandRef.current.ny += (best1.ny - leftHandRef.current.ny) * smooth;

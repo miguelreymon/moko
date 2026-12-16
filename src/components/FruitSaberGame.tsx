@@ -23,6 +23,7 @@ import {
   type SlashDirection,
 } from '../three/fruitSaber/saberWorld3d';
 import type { GameId, GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
+import { StabilizedHandChannel } from '../utils/handSkeleton';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
@@ -109,25 +110,20 @@ function dirUnitVec(dir: SlashDirection): { dx: number; dy: number } {
   }
 }
 
-function extractHandsWorld(
+function mapSkeletonToSaberHands(
+  channel: StabilizedHandChannel,
   pts: MiniSkeletonPoint[] | undefined,
+  nowMs: number,
 ): {
   left: { x: number; y: number } | null;
   right: { x: number; y: number } | null;
 } {
-  if (!pts || pts.length < 7) return { left: null, right: null };
-
-  const lw = pts[5]?.v >= 0.16 ? pts[5] : pts[3]?.v >= 0.24 ? pts[3] : null;
-  const rw = pts[6]?.v >= 0.16 ? pts[6] : pts[4]?.v >= 0.24 ? pts[4] : null;
-
-  const ls = pts[1];
-  const rs = pts[2];
-  const shCenterX = ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.x + rs.x) * 0.5 : 0.5;
-  const shCenterY = ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.y + rs.y) * 0.5 : 0.45;
+  const frame = channel.extractRaw(pts, nowMs);
+  if (!frame.left && !frame.right) return { left: null, right: null };
 
   const mapPt = (p: MiniSkeletonPoint) => {
-    const nx = clamp((p.x - shCenterX) * 2.35 + (shCenterX - 0.5) * 1.15, -1, 1);
-    const ny = clamp((shCenterY + 0.04 - p.y) * 2.55, -0.85, 1.0);
+    const nx = clamp((p.x - frame.shCenterX) * 2.35 + (frame.shCenterX - 0.5) * 1.15, -1, 1);
+    const ny = clamp((frame.shCenterY + 0.04 - p.y) * 2.55, -0.85, 1.0);
     return {
       x: nx * 2.65,
       y: 1.48 + ny * 1.18,
@@ -135,8 +131,8 @@ function extractHandsWorld(
   };
 
   return {
-    left: lw ? mapPt(lw) : null,
-    right: rw ? mapPt(rw) : null,
+    left: frame.left ? mapPt(frame.left) : null,
+    right: frame.right ? mapPt(frame.right) : null,
   };
 }
 
@@ -539,6 +535,8 @@ export function FruitSaberGame({
     let prevRightP1 = { x: 1.1, y: 1.35 };
     let prevLeftP2 = { x: 0.4, y: 1.35 };
     let prevRightP2 = { x: 1.8, y: 1.35 };
+    const handCh1 = new StabilizedHandChannel();
+    const handCh2 = new StabilizedHandChannel();
 
     const spawnFlyingTarget = (elapsed: number) => {
       const slot = targetsRef.current.find((t) => !t.active);
@@ -736,8 +734,8 @@ export function FruitSaberGame({
       const elapsedSec = now / 1000;
 
       // 1) Resolve Hand Tracking / Pointer / Keyboard Saber Positions
-      const s1Fresh = lastSkelP1Ref.current && now - lastSkelP1Ref.current.at < 700;
-      const s2Fresh = lastSkelP2Ref.current && now - lastSkelP2Ref.current.at < 700;
+      const s1Fresh = lastSkelP1Ref.current && now - lastSkelP1Ref.current.at < 450;
+      const s2Fresh = lastSkelP2Ref.current && now - lastSkelP2Ref.current.at < 450;
       const pointerFresh = now - pointerPosRef.current.activeAt < 1400;
 
       const anyHands = Boolean(s1Fresh || s2Fresh);
@@ -747,7 +745,7 @@ export function FruitSaberGame({
       }
 
       const sabers = sabersRef.current;
-      const smooth = 1 - Math.exp(-18 * dt);
+      const smooth = 1 - Math.exp(-36 * dt);
 
       const updateSaberSlot = (
         idx: 0 | 1 | 2 | 3,
@@ -774,7 +772,9 @@ export function FruitSaberGame({
         sb.y = ny;
       };
 
-      const p1Hands = s1Fresh ? extractHandsWorld(lastSkelP1Ref.current?.pts) : { left: null, right: null };
+      const p1Hands = s1Fresh
+        ? mapSkeletonToSaberHands(handCh1, lastSkelP1Ref.current?.pts, now)
+        : { left: null, right: null };
       const sweep = keySlashSweepRef.current;
 
       if (sweep) {
@@ -814,7 +814,9 @@ export function FruitSaberGame({
       }
 
       if (playerCountRef.current === 2) {
-        const p2Hands = s2Fresh ? extractHandsWorld(lastSkelP2Ref.current?.pts) : { left: null, right: null };
+        const p2Hands = s2Fresh
+          ? mapSkeletonToSaberHands(handCh2, lastSkelP2Ref.current?.pts, now)
+          : { left: null, right: null };
         if (p2Hands.left || p2Hands.right) {
           updateSaberSlot(
             2,

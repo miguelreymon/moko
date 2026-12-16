@@ -1,6 +1,4 @@
 import {
-  Suspense,
-  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -14,7 +12,6 @@ import {
   Gamepad2,
   Home,
   Lock,
-  Maximize2,
   Mic,
   MicOff,
   Pause,
@@ -22,6 +19,9 @@ import {
   RefreshCw,
   RotateCcw,
   Smartphone,
+  Trophy,
+  User,
+  Users,
   Volume2,
   VolumeX,
   Wifi,
@@ -29,8 +29,10 @@ import {
 } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import {
+  MOKO_CATEGORY_TABS,
   MOKO_GAME_BY_ID,
   MOKO_GAMES_CATALOG,
+  type GameCategory,
 } from '../data/mokoGamesCatalog';
 import {
   useMobileVoiceCommands,
@@ -48,26 +50,15 @@ import {
   ACTION_META,
   type GameId,
   type GameStateSnapshot,
-  type MokoMenuModalId,
   type RemoteCommand,
   type RoomPresence,
   type TelemetryPacket,
-  type TorneosCategoryId,
-  type TorneosModalId,
-  type UiSyncState,
 } from '../types/game';
+import { loadMokoProgress } from '../utils/mokoProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { MokoPlayAgainModal } from './MokoPlayAgainModal';
-
-import type { TournamentCup } from './TorneosHubGame';
-
-const MokoTvMenu = lazy(() =>
-  import('./mokoMenu/MokoTvMenu').then((m) => ({ default: m.MokoTvMenu })),
-);
-const TorneosHubGame = lazy(() =>
-  import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
-);
+import { MOKO_CUPS, type TournamentCup } from './TorneosHubGame';
 
 interface MobileControllerModeProps {
   initialRoomCode?: string;
@@ -103,9 +94,9 @@ export function MobileControllerMode({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [mobileSurface, setMobileSurface] = useState<MobileSurface>('remote');
+  const [selectedCategory, setSelectedCategory] = useState<GameCategory | 'torneos'>('todos');
   const [voiceBanner, setVoiceBanner] = useState<string | null>(null);
   const [localMuted, setLocalMuted] = useState(false);
-  const [isMobileFullscreen, setIsMobileFullscreen] = useState(false);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [aiReady, setAiReady] = useState(false);
@@ -126,25 +117,11 @@ export function MobileControllerMode({
   const voiceBannerTimerRef = useRef<number | null>(null);
   const lastPacketRef = useRef<TelemetryPacket | null>(null);
   const stabilityReadyRef = useRef(false);
+  const autoFsAttemptedRef = useRef(false);
 
   const sendRemoteCommand = useCallback((command: RemoteCommand) => {
     wsClientRef.current?.sendRemoteCommand(command);
   }, []);
-
-  const sendUiSync = useCallback(
-    (patch: Partial<UiSyncState>) => {
-      sendRemoteCommand({ type: 'SYNC_UI', uiSync: patch });
-      setTvGameState((prev) =>
-        prev
-          ? {
-              ...prev,
-              uiSync: { ...prev.uiSync, ...patch },
-            }
-          : prev,
-      );
-    },
-    [sendRemoteCommand],
-  );
 
   const handleBackToMenuFromRemote = useCallback(() => {
     sendRemoteCommand({ type: 'OPEN_MENU' });
@@ -202,17 +179,10 @@ export function MobileControllerMode({
       } else if (action === 'RESUME_GAME') {
         sendRemoteCommand({ type: 'RESUME_GAME' });
         showVoiceToast('Voz: «Seguir jugando» · Reanudando partida');
-      } else if (action === 'PLAY_AGAIN_YES') {
-        handlePlayAgainFromRemote();
-        showVoiceToast('Voz: «Sí» · ¡Empezando de nuevo!');
-      } else if (action === 'PLAY_AGAIN_NO') {
-        handleBackToMenuFromRemote();
-        showVoiceToast('Voz: «No» · Volviendo al menú');
       }
     },
     [
       handleBackToMenuFromRemote,
-      handlePlayAgainFromRemote,
       sendRemoteCommand,
       showVoiceToast,
     ],
@@ -220,7 +190,6 @@ export function MobileControllerMode({
 
   const voice = useMobileVoiceCommands({
     active: Boolean(joinedRoom),
-    allowFinishReply: tvGameState?.status === 'FINISHED',
     onAction: handleVoiceAction,
   });
 
@@ -251,15 +220,9 @@ export function MobileControllerMode({
     stabilityReadyRef.current = stability.isFixedAndPrepared;
   }, [stability.isFixedAndPrepared]);
 
-  useEffect(() => {
-    const onFsChange = () => {
-      setIsMobileFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
   const enterImmersiveFullscreen = useCallback(async () => {
+    if (autoFsAttemptedRef.current && document.fullscreenElement) return;
+    autoFsAttemptedRef.current = true;
     try {
       const el = document.documentElement as HTMLElement & {
         webkitRequestFullscreen?: () => Promise<void>;
@@ -283,18 +246,6 @@ export function MobileControllerMode({
       // Ignore fullscreen denial on restricted mobile browsers (e.g. iOS Safari)
     }
   }, []);
-
-  const toggleMobileFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await enterImmersiveFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen denial on restricted mobile browsers (e.g. iOS Safari)
-    }
-  }, [enterImmersiveFullscreen]);
 
   useEffect(() => {
     return () => {
@@ -388,7 +339,7 @@ export function MobileControllerMode({
       canvasEl: canvasRef.current,
       maxPoses: camMode === 'dual' ? 2 : 1,
       playerSlot: camMode === 'p2' ? 2 : 1,
-      minSendIntervalMs: 42,
+      minSendIntervalMs: 28,
       onReady: () => {
         if (!cancelled) setCameraReady(true);
       },
@@ -571,6 +522,12 @@ export function MobileControllerMode({
   const supportsLevels = Boolean(
     tvGameState?.supportsLevels || activeGameEntry?.supportsLevels,
   );
+  const filteredCatalogGames = useMemo(() => {
+    if (selectedCategory === 'torneos') return [];
+    if (selectedCategory === 'todos') return MOKO_GAMES_CATALOG;
+    return MOKO_GAMES_CATALOG.filter((g) => g.category === selectedCategory);
+  }, [selectedCategory]);
+
   const currentLevel = tvGameState?.level ?? 1;
 
   // Room entry view (before camera activates)
@@ -656,7 +613,7 @@ export function MobileControllerMode({
   return (
     <div
       onPointerDownCapture={() => {
-        if (!document.fullscreenElement) {
+        if (!autoFsAttemptedRef.current && !document.fullscreenElement) {
           void enterImmersiveFullscreen();
         }
       }}
@@ -984,140 +941,297 @@ export function MobileControllerMode({
         </>
       )}
 
-      {/* ==================== SURFACE 2: EXACT TV MENU MIRROR & GAME LAUNCHER ==================== */}
+      {/* ==================== SURFACE 2: TOUCH-FIRST MOBILE LAUNCHER & REMOTE ==================== */}
       {mobileSurface === 'remote' && (
         isMenuOrHub ? (
-          <div className="absolute inset-0 z-30 bg-[#061529] overflow-hidden">
-            {/* Compact Top-Right Status Pill (sits in open sky, preserves menu layout) */}
-            <div className="fixed top-2 right-2 z-[60] flex items-center gap-1.5">
-              {stability.sensorStatus === 'needs-permission' ? (
+          <div
+            className="absolute inset-0 z-30 flex flex-col overflow-hidden"
+            style={{
+              background:
+                'linear-gradient(180deg, #0EA5E9 0%, #2563EB 45%, #0033AA 100%)',
+            }}
+          >
+            {/* Clean Touch Remote Top Header (zero overlapping floating pills, zero expand button) */}
+            <header className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#002880]/92 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void stability.requestSensorPermission()}
-                  className="h-9 px-2.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 border border-white text-[11px] font-extrabold shadow-lg cursor-pointer"
+                  onClick={onBack}
+                  className="h-10 px-3 rounded-2xl bg-white/15 hover:bg-white/25 border-2 border-white/40 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  Activar sensor puntero
+                  <ArrowLeft className="w-4 h-4" />
+                  <span className="hidden sm:inline">Salir</span>
                 </button>
-              ) : (
-                <div
-                  title="El puntero de mano en la TV solo se activa cuando el móvil está preparado y quieto durante 3 segundos"
-                  className={`h-9 px-2.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg ${
-                    stability.isFixedAndPrepared
-                      ? 'bg-emerald-500 text-slate-950 border-white'
-                      : cameraReady && stability.isCurrentlyStill
+
+                <button
+                  type="button"
+                  onClick={() => setJoinedRoom(null)}
+                  className="h-10 px-3 rounded-2xl bg-[#001E66] border-2 border-[#60A5FA] text-left cursor-pointer"
+                >
+                  <div className="text-[10px] font-bold text-sky-200 leading-none">
+                    Sala {joinedRoom}
+                  </div>
+                  <div className="text-xs font-extrabold text-[#FDE047] leading-tight">
+                    {presence?.tvConnected ? 'TV conectada' : 'Esperando TV'}
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={voice.toggleEnabled}
+                  className={`h-10 px-2.5 sm:px-3 rounded-2xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                    voice.enabled && voice.listening
+                      ? 'bg-emerald-400 text-slate-950 border-white'
+                      : voice.enabled
                         ? 'bg-amber-400 text-slate-950 border-white'
-                        : 'bg-slate-950/85 text-slate-200 border-white/30'
+                        : 'bg-slate-800 text-slate-200 border-slate-500'
                   }`}
                 >
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span className="whitespace-nowrap">
-                    {stability.isFixedAndPrepared
-                      ? 'Puntero TV ON'
-                      : cameraReady && stability.isCurrentlyStill
-                        ? `Fija ${stability.secondsRemaining}s...`
-                        : 'En mano · Puntero OFF'}
+                  {voice.enabled ? (
+                    <Mic className="w-4 h-4" />
+                  ) : (
+                    <MicOff className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {voice.enabled ? 'Voz ON' : 'Voz OFF'}
                   </span>
-                </div>
-              )}
+                </button>
 
-              <button
-                type="button"
-                onClick={voice.toggleEnabled}
-                title='Di "Pausa" o "Salir del juego"'
-                className={`h-9 px-2.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer ${
-                  voice.enabled && voice.listening
-                    ? 'bg-emerald-400 text-slate-950 border-white'
-                    : voice.enabled
-                      ? 'bg-amber-400 text-slate-950 border-white'
-                      : 'bg-slate-950/85 text-slate-200 border-white/30'
-                }`}
-              >
-                {voice.enabled ? (
-                  <Mic className="w-3.5 h-3.5" />
-                ) : (
-                  <MicOff className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {voice.enabled ? 'Voz ON' : 'Voz OFF'}
-                </span>
-              </button>
-
-              {!isMobileFullscreen && (
                 <button
                   type="button"
-                  onClick={() => void enterImmersiveFullscreen()}
-                  aria-label="Pantalla completa"
-                  title="Pantalla completa"
-                  className="h-9 px-2.5 rounded-full bg-slate-950/85 text-amber-300 border border-white/35 text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer"
+                  onClick={handleToggleMute}
+                  aria-label={localMuted ? 'Activar sonido TV' : 'Silenciar TV'}
+                  className="h-10 w-10 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-2 border-white text-[#0033AA] inline-flex items-center justify-center cursor-pointer"
                 >
-                  <Maximize2 className="w-3.5 h-3.5" />
+                  {localMuted ? (
+                    <VolumeX className="w-5 h-5" />
+                  ) : (
+                    <Volume2 className="w-5 h-5" />
+                  )}
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => setMobileSurface('motion')}
+                  aria-label="Ver cámara de movimiento"
+                  className="h-10 px-3 rounded-2xl bg-white text-[#0033AA] border-2 border-[#93C5FD] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Cámara</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Quick Player Count + Hand Pointer Status Bar */}
+            <div className="shrink-0 px-3 sm:px-5 py-2 bg-[#001F6B]/85 border-b border-[#60A5FA]/40 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSetPlayers(1)}
+                  className={`h-9 px-3 rounded-xl font-cartoon text-xs font-bold border-2 inline-flex items-center gap-1.5 cursor-pointer ${
+                    activePlayerCount === 1
+                      ? 'bg-[#0055FF] text-white border-white shadow'
+                      : 'bg-white/10 text-sky-100 border-white/25'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  1 Niño
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetPlayers(2)}
+                  className={`h-9 px-3 rounded-xl font-cartoon text-xs font-bold border-2 inline-flex items-center gap-1.5 cursor-pointer ${
+                    activePlayerCount === 2
+                      ? 'bg-emerald-400 text-slate-950 border-white shadow'
+                      : 'bg-white/10 text-sky-100 border-white/25'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  2 Niños
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {stability.sensorStatus === 'needs-permission' ? (
+                  <button
+                    type="button"
+                    onClick={() => void stability.requestSensorPermission()}
+                    className="h-8 px-3 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                  >
+                    Activar puntero TV por mano
+                  </button>
+                ) : (
+                  <div
+                    className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                      stability.isFixedAndPrepared
+                        ? 'bg-emerald-400 text-slate-950 border-white'
+                        : cameraReady && stability.isCurrentlyStill
+                          ? 'bg-amber-400 text-slate-950 border-white'
+                          : 'bg-slate-950/60 text-sky-100 border-white/25'
+                    }`}
+                  >
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>
+                      {stability.isFixedAndPrepared
+                        ? 'Puntero TV activo'
+                        : cameraReady && stability.isCurrentlyStill
+                          ? `Fija ${stability.secondsRemaining}s...`
+                          : 'Modo táctil directo'}
+                    </span>
+                  </div>
+                )}
+
+                {isTorneosHub && (
+                  <button
+                    type="button"
+                    onClick={handleBackToMenuFromRemote}
+                    className="h-8 px-3 rounded-xl bg-white text-[#0033AA] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Home className="w-3.5 h-3.5" />
+                    Menú TV
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Category Filter Chips */}
+            <div className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#002880]/60 border-b border-white/15 flex items-center gap-2 overflow-x-auto">
+              {MOKO_CATEGORY_TABS.map((tab) => {
+                const active = selectedCategory === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(tab.id)}
+                    className={`shrink-0 h-10 px-4 rounded-2xl font-cartoon text-xs sm:text-sm font-bold border-2 transition-all cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] border-white shadow-[0_3px_0_#B45309]'
+                        : 'bg-white/15 hover:bg-white/25 text-white border-white/30'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
 
               <button
                 type="button"
-                onClick={() => setMobileSurface('motion')}
-                aria-label="Ver cámara de movimiento"
-                className="h-9 px-2.5 rounded-full bg-white text-[#0033AA] border border-[#93C5FD] text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer"
+                onClick={() => setSelectedCategory('torneos')}
+                className={`shrink-0 h-10 px-4 rounded-2xl font-cartoon text-xs sm:text-sm font-bold border-2 inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  selectedCategory === 'torneos'
+                    ? 'bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] border-white shadow-[0_3px_0_#B45309]'
+                    : 'bg-white/15 hover:bg-white/25 text-white border-white/30'
+                }`}
               >
-                <Camera className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Cámara</span>
+                <Trophy className="w-4 h-4" />
+                Copas y Torneos
               </button>
             </div>
 
-            <Suspense fallback={null}>
-              {isTorneosHub ? (
-                <TorneosHubGame
-                  disableHandCursor
-                  externalCategory={tvGameState?.uiSync?.hubCategory}
-                  onCategoryChange={(hubCategory: TorneosCategoryId) =>
-                    sendUiSync({ hubCategory })
-                  }
-                  externalModal={tvGameState?.uiSync?.hubModal}
-                  onModalChange={(hubModal: TorneosModalId) =>
-                    sendUiSync({ hubModal })
-                  }
-                  externalFocusedIdx={tvGameState?.uiSync?.hubFocusedIdx}
-                  onFocusedIdxChange={(hubFocusedIdx: number) =>
-                    sendUiSync({ hubFocusedIdx })
-                  }
-                  onLaunchGame={handleLaunchGameFromRemote}
-                  onStartCup={handleStartCupFromRemote}
-                  onBackToMenu={handleBackToMenuFromRemote}
-                />
-              ) : (
-                <MokoTvMenu
-                  mirrorMode
-                  disableHandCursor
-                  externalModal={tvGameState?.uiSync?.menuModal}
-                  onModalChange={(menuModal: MokoMenuModalId) =>
-                    sendUiSync({ menuModal })
-                  }
-                  externalFocusedIdx={tvGameState?.uiSync?.menuFocusedIdx}
-                  onFocusedIdxChange={(menuFocusedIdx: number) =>
-                    sendUiSync({ menuFocusedIdx })
-                  }
-                  roomCode={joinedRoom}
-                  transport={transport}
-                  presence={{
-                    roomCode: joinedRoom,
-                    tvConnected: Boolean(presence?.tvConnected),
-                    mobileConnected: true,
-                  }}
-                  qrDataUrl=""
-                  mobileJoinUrl=""
-                  playerCount={activePlayerCount}
-                  muted={localMuted}
-                  isFullscreen={isMobileFullscreen}
-                  onPlayerCountChange={handleSetPlayers}
-                  onToggleMute={handleToggleMute}
-                  onToggleFullscreen={() => void toggleMobileFullscreen()}
-                  onRecalibrateMobile={handleRecalibrate}
-                  onLaunchGame={handleLaunchGameFromRemote}
-                  onBackHome={onBack}
-                />
+            {/* Scrollable Games & Tournament Cups Grid */}
+            <main className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-5">
+              {(selectedCategory === 'todos' || selectedCategory === 'torneos') && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-cartoon text-base sm:text-lg font-bold text-[#FDE047] flex items-center gap-1.5">
+                      <Trophy className="w-5 h-5" />
+                      Copas Rápidas en TV
+                    </h2>
+                    {!isTorneosHub && (
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchGameFromRemote('tournaments')}
+                        className="h-8 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/35 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Abrir Torneos en TV
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {MOKO_CUPS.map((cup) => (
+                      <button
+                        key={cup.id}
+                        type="button"
+                        onClick={() => handleStartCupFromRemote(cup)}
+                        className={`text-left rounded-3xl p-4 bg-gradient-to-br ${cup.accentClass} border-[3px] border-white shadow-[0_6px_0_rgba(0,34,128,0.55)] active:translate-y-0.5 transition-transform cursor-pointer flex items-center justify-between gap-3`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-cartoon text-lg font-extrabold text-white leading-tight">
+                            {cup.title}
+                          </div>
+                          <div className="text-xs font-semibold text-white/90 mt-1 line-clamp-2">
+                            {cup.subtitle}
+                          </div>
+                        </div>
+                        <div className="w-11 h-11 rounded-2xl bg-white text-[#0033AA] flex items-center justify-center shrink-0 shadow">
+                          <Play className="w-5 h-5 fill-[#0033AA] ml-0.5" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
               )}
-            </Suspense>
+
+              {filteredCatalogGames.length > 0 && (
+                <section className="space-y-2.5 pb-4">
+                  <h2 className="font-cartoon text-base sm:text-lg font-bold text-white">
+                    Toca un juego para abrirlo en la TV
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {filteredCatalogGames.map((entry) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => handleLaunchGameFromRemote(entry.id)}
+                        className="text-left bg-white rounded-3xl border-[3px] border-[#93C5FD] shadow-[0_6px_0_#002280] overflow-hidden hover:brightness-105 active:translate-y-0.5 transition-all cursor-pointer flex flex-col"
+                      >
+                        <div
+                          className={`relative h-28 sm:h-32 w-full bg-gradient-to-br ${entry.accentGradient}`}
+                        >
+                          {entry.imageUrl ? (
+                            <img
+                              src={entry.imageUrl}
+                              alt={entry.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-white font-cartoon text-xl font-bold p-3 text-center">
+                              {entry.shortTitle}
+                            </div>
+                          )}
+                          <span
+                            className={`absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border border-white/80 shadow ${entry.badgeColor}`}
+                          >
+                            {entry.categoryLabel}
+                          </span>
+                          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/80 text-white text-[10px] font-bold">
+                            {entry.playersText}
+                          </span>
+                        </div>
+
+                        <div className="p-3.5 flex-1 flex items-center justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <div className="font-cartoon text-base font-extrabold text-[#0033AA] leading-tight truncate">
+                              {entry.shortTitle}
+                            </div>
+                            <p className="text-[11px] font-semibold text-slate-600 mt-0.5 line-clamp-2">
+                              {entry.subtitle}
+                            </p>
+                          </div>
+                          <div className="w-10 h-10 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 text-white border-2 border-white shadow-[0_3px_0_#15803D] flex items-center justify-center shrink-0">
+                            <Play className="w-4 h-4 fill-white ml-0.5" />
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </main>
           </div>
         ) : (
           <div
@@ -1300,61 +1414,31 @@ export function MobileControllerMode({
                         </div>
                       </div>
                     ) : tvGameState.status === 'FINISHED' ? (
-                      isGoalkeeperGame(tvGameState.game) ? (
-                        <MokoPlayAgainModal
-                          compact
-                          scoreLabel="Paradas"
-                          scoreText={
-                            tvGameState.playerCount === 2 &&
-                            tvGameState.jumpsP2 !== undefined
-                              ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2}`
-                              : String(tvGameState.jumps)
-                          }
-                          rightLabel="Récord"
-                          rightValue={String(
-                            tvGameState.bestScore ??
-                              tvGameState.jumps +
-                                (tvGameState.playerCount === 2
-                                  ? (tvGameState.jumpsP2 ?? 0)
-                                  : 0),
-                          )}
-                          onYes={handlePlayAgainFromRemote}
-                          onNo={handleBackToMenuFromRemote}
-                        />
-                      ) : (
-                        /* UNIVERSAL PLAY AGAIN PROMPT */
-                        <div className="space-y-4 text-center py-2">
-                          <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl p-4 space-y-1.5">
-                            <div className="font-cartoon text-2xl sm:text-3xl font-bold text-[#0033AA]">
-                              ¿Quieres jugar otra vez?
-                            </div>
-                            <p className="text-xs sm:text-sm font-semibold text-slate-600">
-                              Di <strong>«Sí»</strong> para empezar de nuevo o{' '}
-                              <strong>«No»</strong> para volver al menú. Si no contestas, el aviso esperará aquí.
-                            </p>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <button
-                              type="button"
-                              onClick={handlePlayAgainFromRemote}
-                              className="h-16 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-2xl font-bold border-[3px] border-white shadow-[0_6px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
-                            >
-                              <Play className="w-6 h-6 fill-white" />
-                              Sí, jugar otra vez
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={handleBackToMenuFromRemote}
-                              className="h-16 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-cartoon text-xl font-bold border-[3px] border-rose-300 shadow-[0_6px_0_#FDA4AF] inline-flex items-center justify-center gap-2 cursor-pointer"
-                            >
-                              <Home className="w-6 h-6" />
-                              No, volver al menú
-                            </button>
-                          </div>
-                        </div>
-                      )
+                      <MokoPlayAgainModal
+                        compact
+                        scoreLabel={
+                          isGoalkeeperGame(tvGameState.game) ? 'Paradas' : 'Puntuación'
+                        }
+                        scoreText={
+                          tvGameState.playerCount === 2 &&
+                          tvGameState.jumpsP2 !== undefined
+                            ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2}`
+                            : String(tvGameState.jumps)
+                        }
+                        rightLabel="Récord"
+                        rightValue={String(
+                          Math.max(
+                            loadMokoProgress().records[tvGameState.game]?.bestScore ?? 0,
+                            tvGameState.bestScore ?? 0,
+                            tvGameState.jumps +
+                              (tvGameState.playerCount === 2
+                                ? (tvGameState.jumpsP2 ?? 0)
+                                : 0),
+                          ),
+                        )}
+                        onYes={handlePlayAgainFromRemote}
+                        onNo={handleBackToMenuFromRemote}
+                      />
                     ) : (
                       /* PRE-START MODE SELECTOR & LAUNCHER */
                       <>

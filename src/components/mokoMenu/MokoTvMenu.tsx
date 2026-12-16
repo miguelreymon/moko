@@ -766,12 +766,23 @@ export function MokoTvMenu({
       lastMs = now;
 
       const sk = latestSkelRef.current;
-      const isFresh = Boolean(sk && now - sk.at < 750);
+      const isFresh = Boolean(sk && now - sk.at < 500);
 
       if (isFresh && sk) {
         const pts = sk.pts;
-        const lw = pts[5]?.v >= 0.18 ? pts[5] : pts[3]?.v >= 0.25 ? pts[3] : null;
-        const rw = pts[6]?.v >= 0.18 ? pts[6] : pts[4]?.v >= 0.25 ? pts[4] : null;
+        let ls = pts[1];
+        let rs = pts[2];
+        let le = pts[3];
+        let re = pts[4];
+        let lwPt = pts[5];
+        let rwPt = pts[6];
+        if ((ls?.v ?? 0) >= 0.24 && (rs?.v ?? 0) >= 0.24 && ls.x > rs.x + 0.05) {
+          [ls, rs] = [rs, ls];
+          [le, re] = [re, le];
+          [lwPt, rwPt] = [rwPt, lwPt];
+        }
+        const lw = (lwPt?.v ?? 0) >= 0.24 ? lwPt : (le?.v ?? 0) >= 0.34 ? le : null;
+        const rw = (rwPt?.v ?? 0) >= 0.24 ? rwPt : (re?.v ?? 0) >= 0.34 ? re : null;
 
         if (lw || rw) {
           if (!wasActive) {
@@ -779,17 +790,15 @@ export function MokoTvMenu({
             setHandActive(true);
           }
 
-          // Pick active hand with mild hysteresis (prefer whichever hand is raised higher)
+          // Pick active hand with strong hysteresis (prefer whichever hand is clearly raised higher)
           if (lw && rw) {
-            const bias = activeSide === 'right' ? 0.065 : -0.065;
+            const bias = activeSide === 'right' ? 0.085 : -0.085;
             activeSide = rw.y - bias < lw.y ? 'right' : 'left';
           } else {
             activeSide = rw ? 'right' : 'left';
           }
 
           const handPt = activeSide === 'right' ? rw! : lw!;
-          const ls = pts[1];
-          const rs = pts[2];
           const hasShoulders = Boolean(ls?.v >= 0.22 && rs?.v >= 0.22);
           const shCenterX = hasShoulders ? (ls.x + rs.x) * 0.5 : 0.5;
           const shCenterY = hasShoulders ? (ls.y + rs.y) * 0.5 : 0.45;
@@ -798,7 +807,7 @@ export function MokoTvMenu({
           const targetX = clamp01(0.5 + (handPt.x - shCenterX) * 2.15 + (shCenterX - 0.5) * 0.85);
           const targetY = clamp01(0.54 + (handPt.y - (shCenterY - 0.04)) * 2.35);
 
-          const alpha = 1 - Math.exp(-15 * dt);
+          const alpha = 1 - Math.exp(-22 * dt);
           smoothX += (targetX - smoothX) * alpha;
           smoothY += (targetY - smoothY) * alpha;
 

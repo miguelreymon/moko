@@ -8,6 +8,7 @@ import {
   type GloveTargetState,
 } from '../three/superPortero/porteroWorld3d';
 import type { GameId, GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
+import { StabilizedHandChannel } from '../utils/handSkeleton';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
@@ -64,56 +65,37 @@ function formatClock(sec: number, countUp = false): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-function extractHandsFromSkeleton(
+function mapSkeletonToPorteroHands(
+  channel: StabilizedHandChannel,
   pts: MiniSkeletonPoint[] | undefined,
+  nowMs: number,
   isDualMode = false,
 ): {
   left: { x: number; y: number } | null;
   right: { x: number; y: number } | null;
+  bestDual: { x: number; y: number } | null;
 } {
-  if (!pts || pts.length < 7) return { left: null, right: null };
-
-  // Prefer wrists [5, 6]; fallback to elbows [3, 4] if wrists are temporarily occluded
-  const lw = pts[5]?.v >= 0.16 ? pts[5] : pts[3]?.v >= 0.22 ? pts[3] : null;
-  const rw = pts[6]?.v >= 0.16 ? pts[6] : pts[4]?.v >= 0.22 ? pts[4] : null;
-
-  // Center around shoulders if visible so standing slightly left/right still feels natural
-  const ls = pts[1];
-  const rs = pts[2];
-  const shCenterX =
-    ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.x + rs.x) * 0.5 : 0.5;
-  const shCenterY =
-    ls?.v >= 0.2 && rs?.v >= 0.2 ? (ls.y + rs.y) * 0.5 : 0.45;
+  const frame = channel.extractRaw(pts, nowMs);
+  if (!frame.left && !frame.right) {
+    return { left: null, right: null, bestDual: null };
+  }
 
   const armGainX = isDualMode ? 1.85 : 1.38;
   const offsetGainX = isDualMode ? 0.38 : 0.85;
 
   const mapPoint = (p: MiniSkeletonPoint) => {
-    // Map normalized screen coordinates (0..1) into goal mouth world coordinates
-    const relX = (p.x - shCenterX) * armGainX + (shCenterX - 0.5) * offsetGainX;
+    const relX = (p.x - frame.shCenterX) * armGainX + (frame.shCenterX - 0.5) * offsetGainX;
     const worldX = clamp(relX * 7.8, -3.15, 3.15);
-    const relY = shCenterY - p.y;
+    const relY = frame.shCenterY - p.y;
     const worldY = clamp(1.52 + relY * 4.5, 0.45, 3.05);
     return { x: worldX, y: worldY };
   };
 
-  return {
-    left: lw ? mapPoint(lw) : null,
-    right: rw ? mapPoint(rw) : null,
-  };
-}
+  const left = frame.left ? mapPoint(frame.left) : null;
+  const right = frame.right ? mapPoint(frame.right) : null;
+  const bestDual = isDualMode ? channel.pickDualHand(frame, left, right) : null;
 
-function pickMostActiveGlove(
-  hands: { left: { x: number; y: number } | null; right: { x: number; y: number } | null },
-  prev: { x: number; y: number },
-): { x: number; y: number } | null {
-  if (!hands.left) return hands.right;
-  if (!hands.right) return hands.left;
-  if (hands.left.y > hands.right.y + 0.26) return hands.left;
-  if (hands.right.y > hands.left.y + 0.26) return hands.right;
-  const moveL = Math.hypot(hands.left.x - prev.x, hands.left.y - prev.y);
-  const moveR = Math.hypot(hands.right.x - prev.x, hands.right.y - prev.y);
-  return moveL > moveR + 0.14 ? hands.left : moveR > moveL + 0.14 ? hands.right : hands.right.y >= hands.left.y ? hands.right : hands.left;
+  return { left, right, bestDual };
 }
 
 function SuperPorteroLogoSvg() {
@@ -628,6 +610,8 @@ export function SuperPorteroGame({
     let rafId = 0;
     let prevTs = performance.now();
     let uiSyncAccum = 0;
+    const handCh1 = new StabilizedHandChannel();
+    const handCh2 = new StabilizedHandChannel();
 
     const launchBallFrom = (
       startX: number,
@@ -737,25 +721,25 @@ export function SuperPorteroGame({
       // 1. Update Glove Targets from Mobile Pose Skeleton (or Mouse/Keyboard fallback)
       const isDual = playerCountRef.current === 2;
       const p1Fresh =
-        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 680
+        lastSkelP1Ref.current && now - lastSkelP1Ref.current.at <= 450
           ? lastSkelP1Ref.current.pts
           : undefined;
       const p2Fresh =
-        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 680
+        lastSkelP2Ref.current && now - lastSkelP2Ref.current.at <= 450
           ? lastSkelP2Ref.current.pts
           : undefined;
 
-      const hands1 = extractHandsFromSkeleton(p1Fresh, isDual);
-      const hands2 = extractHandsFromSkeleton(p2Fresh, isDual);
+      const hands1 = mapSkeletonToPorteroHands(handCh1, p1Fresh, now, isDual);
+      const hands2 = mapSkeletonToPorteroHands(handCh2, p2Fresh, now, isDual);
       const hasCamHands = Boolean(
         hands1.left || hands1.right || (isDual && (hands2.left || hands2.right)),
       );
 
-      const smooth = 1 - Math.exp(-22 * dt);
+      const smooth = 1 - Math.exp(-38 * dt);
       if (isDual) {
-        // 2P Co-op: P1 controls Left Blue Glove, P2 controls Right Red Glove (whichever hand is raised/active)
-        const h1 = pickMostActiveGlove(hands1, leftGloveRef.current);
-        const h2 = pickMostActiveGlove(hands2, rightGloveRef.current);
+        // 2P Co-op: P1 controls Left Blue Glove, P2 controls Right Red Glove (locked active hand with hysteresis)
+        const h1 = hands1.bestDual;
+        const h2 = hands2.bestDual;
         if (h1) {
           leftGloveRef.current.x += (h1.x - leftGloveRef.current.x) * smooth;
           leftGloveRef.current.y += (h1.y - leftGloveRef.current.y) * smooth;

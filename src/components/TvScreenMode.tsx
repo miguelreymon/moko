@@ -628,6 +628,24 @@ export function TvScreenMode({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  // Automatically enter fullscreen on TV on first valid user interaction (without requiring expand button)
+  useEffect(() => {
+    let attempted = false;
+    const enterFsOnce = () => {
+      if (attempted) return;
+      attempted = true;
+      if (document.fullscreenElement) return;
+      const target = stageRef.current ?? document.documentElement;
+      target.requestFullscreen?.().catch(() => {});
+    };
+    window.addEventListener('pointerdown', enterFsOnce, { passive: true, once: true });
+    window.addEventListener('keydown', enterFsOnce, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', enterFsOnce);
+      window.removeEventListener('keydown', enterFsOnce);
+    };
+  }, []);
+
   const toggleFullscreen = async () => {
     const target = stageRef.current ?? document.documentElement;
     try {
@@ -1699,16 +1717,15 @@ export function TvScreenMode({
           </div>
         )}
 
-        {/* Universal Play-Again Popup when ANY game finishes (responds to touch or "Sí" / "No" voice) */}
+        {/* Universal Victory & Play-Again Popup on TV when ANY game finishes */}
         {finishedSnapshot &&
           !cupSession &&
           !gamePaused &&
           !showGameSettings &&
           !showPairingModal &&
-          activeGame !== 'tournaments' &&
-          (isGoalkeeperGame(finishedSnapshot.game) ? (
+          activeGame !== 'tournaments' && (
             <MokoPlayAgainModal
-              scoreLabel="Paradas"
+              scoreLabel={isGoalkeeperGame(finishedSnapshot.game) ? 'Paradas' : 'Puntuación'}
               scoreText={
                 finishedSnapshot.playerCount === 2 &&
                 finishedSnapshot.jumpsP2 !== undefined
@@ -1719,6 +1736,7 @@ export function TvScreenMode({
               rightValue={String(
                 Math.max(
                   loadMokoProgress().records[finishedSnapshot.game]?.bestScore ?? 0,
+                  finishedSnapshot.bestScore ?? 0,
                   finishedSnapshot.jumps +
                     (finishedSnapshot.playerCount === 2
                       ? (finishedSnapshot.jumpsP2 ?? 0)
@@ -1733,51 +1751,7 @@ export function TvScreenMode({
               }}
               onNo={navigateCleanMenu}
             />
-          ) : (
-            <div className="fixed inset-0 z-40 bg-[#061529]/70 flex items-center justify-center p-4">
-              <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[34px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_14px_0_#002280] space-y-5">
-                <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-100 border-2 border-amber-300 text-amber-800 text-xs font-extrabold uppercase tracking-wide">
-                  Partida terminada
-                </div>
-
-                <h2 className="font-cartoon text-3xl sm:text-4xl font-bold text-[#0033AA] leading-tight">
-                  ¿Quieres jugar otra vez?
-                </h2>
-
-                <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl px-4 py-3 font-mono tabular-nums text-lg font-extrabold text-[#0044CC]">
-                  {finishedSnapshot.jumpsP2 !== undefined
-                    ? `🔵 J1: ${finishedSnapshot.jumps} · 🔴 J2: ${finishedSnapshot.jumpsP2}`
-                    : `Puntuación: ${finishedSnapshot.jumps}`}
-                </div>
-
-                <div className="text-xs font-bold text-slate-600">
-                  🎤 Di <strong>«Sí»</strong> para empezar de nuevo o <strong>«No»</strong> para volver al menú
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFinishedSnapshot(null);
-                      lastSnapshotRef.current = null;
-                      autoStartOnRemountRef.current = true;
-                      setGameInstanceKey((k) => k + 1);
-                    }}
-                    className="h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-xl font-bold border-[3px] border-white shadow-[0_5px_0_#15803D] cursor-pointer"
-                  >
-                    Sí
-                  </button>
-                  <button
-                    type="button"
-                    onClick={navigateCleanMenu}
-                    className="h-14 rounded-2xl bg-gradient-to-b from-[#FF6B4A] to-[#DC2626] hover:brightness-105 text-white font-cartoon text-xl font-bold border-[3px] border-white shadow-[0_5px_0_#7F1D1D] cursor-pointer"
-                  >
-                    No
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+          )}
 
         {showCameraPreview && (
           <div className="pointer-events-none fixed bottom-3 right-3 z-30">
