@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowLeft,
   Camera,
   CheckCircle2,
   Gamepad2,
   Home,
+  Lock,
   Mic,
   MicOff,
   Pause,
@@ -12,25 +21,25 @@ import {
   RefreshCw,
   RotateCcw,
   Smartphone,
-  Trophy,
   Users,
   Volume2,
   VolumeX,
   Wifi,
   WifiOff,
-  Youtube,
 } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import {
-  MOKO_CATEGORY_TABS,
   MOKO_GAME_BY_ID,
   MOKO_GAMES_CATALOG,
-  type GameCategory,
 } from '../data/mokoGamesCatalog';
 import {
   useMobileVoiceCommands,
   type VoiceActionId,
 } from '../hooks/useMobileVoiceCommands';
+import {
+  requestDeviceMotionAccess,
+  usePhoneStability,
+} from '../hooks/usePhoneStability';
 import {
   startPoseTrackingSession,
   type PoseSessionController,
@@ -47,6 +56,15 @@ import { useRealLoadProgress } from '../utils/loadingProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { MokoLoadingScreen } from './MokoLoadingScreen';
+
+import type { TournamentCup } from './TorneosHubGame';
+
+const MokoTvMenu = lazy(() =>
+  import('./mokoMenu/MokoTvMenu').then((m) => ({ default: m.MokoTvMenu })),
+);
+const TorneosHubGame = lazy(() =>
+  import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
+);
 
 interface MobileControllerModeProps {
   initialRoomCode?: string;
@@ -74,10 +92,9 @@ export function MobileControllerMode({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [mobileSurface, setMobileSurface] = useState<MobileSurface>('remote');
-  const [remoteCategory, setRemoteCategory] = useState<GameCategory>('todos');
   const [voiceBanner, setVoiceBanner] = useState<string | null>(null);
   const [localMuted, setLocalMuted] = useState(false);
-  const [pendingGameLaunch, setPendingGameLaunch] = useState<GameId | null>(null);
+  const [isMobileFullscreen, setIsMobileFullscreen] = useState(false);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -102,6 +119,8 @@ export function MobileControllerMode({
   const lastUiActionRef = useRef<string>('IDLE');
   const latestPreviewCfgRef = useRef({ hq: false, enabled: true });
   const voiceBannerTimerRef = useRef<number | null>(null);
+  const lastPacketRef = useRef<TelemetryPacket | null>(null);
+  const stabilityReadyRef = useRef(false);
 
   const sendRemoteCommand = useCallback((command: RemoteCommand) => {
     wsClientRef.current?.sendRemoteCommand(command);
@@ -135,6 +154,53 @@ export function MobileControllerMode({
     onAction: handleVoiceAction,
   });
 
+  const stability = usePhoneStability({
+    enabled: Boolean(joinedRoom),
+    cameraReady,
+    holdMs: 3000,
+    onStabilityChange: (fixed) => {
+      stabilityReadyRef.current = fixed;
+      const base: TelemetryPacket = lastPacketRef.current ?? {
+        ts: Date.now(),
+        calibrated: false,
+        calibrationProgress: 0,
+        lane: 'CENTER',
+        activeActions: [],
+        primaryAction: 'IDLE',
+        energy: 0,
+      };
+      wsClientRef.current?.sendTelemetry({
+        ...base,
+        ts: Date.now(),
+        handPointerReady: fixed,
+      });
+    },
+  });
+
+  useEffect(() => {
+    stabilityReadyRef.current = stability.isFixedAndPrepared;
+  }, [stability.isFixedAndPrepared]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsMobileFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleMobileFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial on restricted mobile browsers (e.g. iOS Safari)
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       if (voiceBannerTimerRef.current !== null) {
@@ -159,7 +225,6 @@ export function MobileControllerMode({
       onPresence: (pres) => setPresence(pres),
       onGameState: (snapshot) => {
         setTvGameState(snapshot);
-        setPendingGameLaunch(null);
         if (typeof snapshot.muted === 'boolean') {
           setLocalMuted(snapshot.muted);
         }
@@ -244,7 +309,12 @@ export function MobileControllerMode({
       },
       onTelemetry: (packet) => {
         if (cancelled) return;
-        wsClientRef.current?.sendTelemetry(packet);
+        const enrichedPacket: TelemetryPacket = {
+          ...packet,
+          handPointerReady: stabilityReadyRef.current,
+        };
+        lastPacketRef.current = enrichedPacket;
+        wsClientRef.current?.sendTelemetry(enrichedPacket);
 
         const isCalibrated =
           camMode === 'dual'
@@ -306,6 +376,7 @@ export function MobileControllerMode({
       return;
     }
     setErrorMsg(null);
+    void requestDeviceMotionAccess();
     setJoinedRoom(cleaned);
 
     // Best-effort landscape orientation hint on Android Chrome / supported browsers
@@ -337,14 +408,46 @@ export function MobileControllerMode({
   };
 
   const handleLaunchGameFromRemote = (game: GameId) => {
-    setPendingGameLaunch(game);
     sendRemoteCommand({ type: 'LAUNCH_GAME', game });
+    setTvGameState((prev) => ({
+      ...(prev ?? {
+        jumps: 0,
+        remainingSec: 0,
+        durationSec: 0,
+        playerCount: camMode === 'dual' ? 2 : 1,
+      }),
+      view: 'playing',
+      game,
+      status: 'READY',
+      paused: false,
+    }));
   };
 
-  const filteredCatalog = useMemo(() => {
-    if (remoteCategory === 'todos') return MOKO_GAMES_CATALOG;
-    return MOKO_GAMES_CATALOG.filter((g) => g.category === remoteCategory);
-  }, [remoteCategory]);
+  const handleStartCupFromRemote = (cup: TournamentCup) => {
+    sendRemoteCommand({ type: 'START_CUP', cupId: cup.id });
+    const firstGame = cup.games[0]?.id;
+    if (firstGame) {
+      setTvGameState((prev) => ({
+        ...(prev ?? {
+          jumps: 0,
+          remainingSec: 0,
+          durationSec: 0,
+          playerCount: camMode === 'dual' ? 2 : 1,
+        }),
+        view: 'playing',
+        game: firstGame,
+        status: 'READY',
+        paused: false,
+      }));
+    }
+  };
+
+  const handleBackToMenuFromRemote = () => {
+    sendRemoteCommand({ type: 'OPEN_MENU' });
+    setTvGameState((prev) =>
+      prev ? { ...prev, view: 'menu', status: 'READY', paused: false } : prev,
+    );
+  };
 
   const activeGameEntry = tvGameState ? MOKO_GAME_BY_ID[tvGameState.game] : undefined;
   const variantSiblings = useMemo(() => {
@@ -373,10 +476,10 @@ export function MobileControllerMode({
         (dualCalSkipped && Boolean(telemetry?.calibrated || telemetry?.p2?.calibrated))
       : Boolean(telemetry?.calibrated);
 
-  const isMenuOrHub =
-    !tvGameState ||
-    tvGameState.view === 'menu' ||
-    tvGameState.game === 'tournaments';
+  const isMainMenu = !tvGameState || tvGameState.view === 'menu';
+  const isTorneosHub =
+    tvGameState?.view === 'playing' && tvGameState.game === 'tournaments';
+  const isMenuOrHub = isMainMenu || isTorneosHub;
   const activePlayerCount: 1 | 2 =
     tvGameState?.playerCount ?? (camMode === 'dual' ? 2 : 1);
   const levelLabels =
@@ -612,13 +715,47 @@ export function MobileControllerMode({
             </div>
           )}
 
-          {/* Voice hint bar when active */}
-          {voice.enabled && voice.isSupported && tvGameState?.status !== 'COUNTDOWN' && (
-            <div className="pointer-events-none hidden sm:flex absolute top-15 left-3 z-20 bg-slate-950/70 border border-slate-700/70 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-slate-200 items-center gap-1.5">
-              <Mic className="w-3 h-3 text-emerald-400" />
-              <span>Di «Pausa» o «Salir del juego»</span>
-            </div>
-          )}
+          {/* Voice & Phone Stability hint bar */}
+          {(isMenuOrHub || (voice.enabled && voice.isSupported)) &&
+            tvGameState?.status !== 'COUNTDOWN' && (
+              <div className="pointer-events-auto hidden sm:flex absolute top-15 left-3 z-20 flex-wrap items-center gap-2">
+                {voice.enabled && voice.isSupported && (
+                  <div className="pointer-events-none bg-slate-950/75 border border-slate-700/70 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Mic className="w-3 h-3 text-emerald-400" />
+                    <span>Di «Pausa» o «Salir del juego»</span>
+                  </div>
+                )}
+
+                {isMenuOrHub && (
+                  stability.sensorStatus === 'needs-permission' ? (
+                    <button
+                      type="button"
+                      onClick={() => void stability.requestSensorPermission()}
+                      className="h-7 px-2.5 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                    >
+                      Activar sensor para puntero TV
+                    </button>
+                  ) : (
+                    <div
+                      className={`pointer-events-none rounded-xl px-2.5 py-1 text-[11px] font-bold border flex items-center gap-1.5 ${
+                        stability.isFixedAndPrepared
+                          ? 'bg-emerald-500/90 text-slate-950 border-emerald-200'
+                          : 'bg-slate-950/80 text-amber-200 border-amber-400/50'
+                      }`}
+                    >
+                      <Lock className="w-3 h-3" />
+                      <span>
+                        {stability.isFixedAndPrepared
+                          ? 'Móvil fijado · Puntero TV activo'
+                          : cameraReady && stability.isCurrentlyStill
+                            ? `Fija el móvil ${stability.secondsRemaining}s para activar puntero`
+                            : 'Móvil en uso · Puntero TV desactivado'}
+                      </span>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
 
           {/* Portrait orientation prompt */}
           <div className="portrait:flex hidden landscape:hidden absolute top-16 left-1/2 -translate-x-1/2 z-20 bg-amber-400 text-slate-950 rounded-xl px-3 py-1 text-[11px] font-extrabold shadow-lg whitespace-nowrap">
@@ -751,272 +888,214 @@ export function MobileControllerMode({
         </>
       )}
 
-      {/* ==================== SURFACE 2: TOUCH REMOTE LAUNCHER & MODE SELECTOR ==================== */}
+      {/* ==================== SURFACE 2: EXACT TV MENU MIRROR & GAME LAUNCHER ==================== */}
       {mobileSurface === 'remote' && (
-        <div
-          className="absolute inset-0 z-30 flex flex-col overflow-hidden"
-          style={{
-            background:
-              'linear-gradient(180deg, #0EA5E9 0%, #2563EB 45%, #0033AA 100%)',
-          }}
-        >
-          {/* Remote Header Bar */}
-          <header className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#002880]/90 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onBack}
-                className="h-11 px-3 rounded-2xl bg-white/15 hover:bg-white/25 border-2 border-white/40 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span className="hidden sm:inline">Desconectar</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setJoinedRoom(null)}
-                className="h-11 px-3 rounded-2xl bg-[#001E66] border-2 border-[#60A5FA] text-left cursor-pointer"
-              >
-                <div className="text-[10px] font-bold text-sky-200 leading-none">
-                  Sala {joinedRoom}
+        isMenuOrHub ? (
+          <div className="absolute inset-0 z-30 bg-[#061529] overflow-hidden">
+            {/* Compact Top-Right Status Pill (sits in open sky, preserves menu layout) */}
+            <div className="fixed top-2 right-2 z-[60] flex items-center gap-1.5">
+              {stability.sensorStatus === 'needs-permission' ? (
+                <button
+                  type="button"
+                  onClick={() => void stability.requestSensorPermission()}
+                  className="h-9 px-2.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 border border-white text-[11px] font-extrabold shadow-lg cursor-pointer"
+                >
+                  Activar sensor puntero
+                </button>
+              ) : (
+                <div
+                  title="El puntero de mano en la TV solo se activa cuando el móvil está preparado y quieto durante 3 segundos"
+                  className={`h-9 px-2.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg ${
+                    stability.isFixedAndPrepared
+                      ? 'bg-emerald-500 text-slate-950 border-white'
+                      : cameraReady && stability.isCurrentlyStill
+                        ? 'bg-amber-400 text-slate-950 border-white'
+                        : 'bg-slate-950/85 text-slate-200 border-white/30'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">
+                    {stability.isFixedAndPrepared
+                      ? 'Puntero TV ON'
+                      : cameraReady && stability.isCurrentlyStill
+                        ? `Fija ${stability.secondsRemaining}s...`
+                        : 'En mano · Puntero OFF'}
+                  </span>
                 </div>
-                <div className="text-xs font-extrabold text-[#FDE047] leading-tight">
-                  {presence?.tvConnected ? 'TV conectada' : 'Esperando TV'}
-                </div>
-              </button>
-            </div>
+              )}
 
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={voice.toggleEnabled}
                 title='Di "Pausa" o "Salir del juego"'
-                className={`h-11 px-3 rounded-2xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`h-9 px-2.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer ${
                   voice.enabled && voice.listening
                     ? 'bg-emerald-400 text-slate-950 border-white'
                     : voice.enabled
                       ? 'bg-amber-400 text-slate-950 border-white'
-                      : 'bg-slate-800 text-slate-200 border-slate-500'
+                      : 'bg-slate-950/85 text-slate-200 border-white/30'
                 }`}
               >
                 {voice.enabled ? (
-                  <Mic className="w-4 h-4" />
+                  <Mic className="w-3.5 h-3.5" />
                 ) : (
-                  <MicOff className="w-4 h-4" />
+                  <MicOff className="w-3.5 h-3.5" />
                 )}
-                <span>{voice.enabled ? 'Voz ON' : 'Voz OFF'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-label={localMuted ? 'Activar sonido TV' : 'Silenciar TV'}
-                className="h-11 w-11 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-2 border-white text-[#0033AA] inline-flex items-center justify-center cursor-pointer"
-              >
-                {localMuted ? (
-                  <VolumeX className="w-5 h-5" />
-                ) : (
-                  <Volume2 className="w-5 h-5" />
-                )}
+                <span className="hidden sm:inline">
+                  {voice.enabled ? 'Voz ON' : 'Voz OFF'}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setMobileSurface('motion')}
-                className="h-11 px-3 rounded-2xl bg-white text-[#0033AA] border-2 border-[#93C5FD] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                aria-label="Ver cámara de movimiento"
+                className="h-9 px-2.5 rounded-full bg-white text-[#0033AA] border border-[#93C5FD] text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer"
               >
-                <Camera className="w-4 h-4" />
-                <span className="hidden sm:inline">Ver Cámara</span>
+                <Camera className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Cámara</span>
               </button>
             </div>
-          </header>
 
-          {/* Voice Status / Error Strip */}
-          {(voice.error || (voice.enabled && voice.isSupported)) && (
-            <div className="shrink-0 px-3 sm:px-5 py-1.5 bg-[#001F6B] border-b border-[#60A5FA]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
-              {voice.error ? (
-                <span className="text-rose-300 font-bold">{voice.error}</span>
+            <Suspense fallback={null}>
+              {isTorneosHub ? (
+                <TorneosHubGame
+                  disableHandCursor
+                  onLaunchGame={handleLaunchGameFromRemote}
+                  onStartCup={handleStartCupFromRemote}
+                  onBackToMenu={handleBackToMenuFromRemote}
+                />
               ) : (
-                <span className="text-sky-100 font-semibold flex items-center gap-1.5">
-                  <Mic className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span>
-                    Comandos de voz: <strong>«Pausa»</strong> ·{' '}
-                    <strong>«Salir del juego»</strong>
-                  </span>
-                </span>
+                <MokoTvMenu
+                  mirrorMode
+                  disableHandCursor
+                  roomCode={joinedRoom}
+                  transport={transport}
+                  presence={{
+                    roomCode: joinedRoom,
+                    tvConnected: Boolean(presence?.tvConnected),
+                    mobileConnected: true,
+                  }}
+                  qrDataUrl=""
+                  mobileJoinUrl=""
+                  playerCount={activePlayerCount}
+                  muted={localMuted}
+                  isFullscreen={isMobileFullscreen}
+                  onPlayerCountChange={handleSetPlayers}
+                  onToggleMute={handleToggleMute}
+                  onToggleFullscreen={() => void toggleMobileFullscreen()}
+                  onRecalibrateMobile={handleRecalibrate}
+                  onLaunchGame={handleLaunchGameFromRemote}
+                  onBackHome={onBack}
+                />
               )}
-              <span className="text-[11px] font-bold text-amber-200">
-                {cameraReady && isAnyCalibrated
-                  ? 'Cámara calibrada ✅'
-                  : cameraReady
-                    ? 'Cámara lista'
-                    : 'Iniciando cámara...'}
-              </span>
-            </div>
-          )}
+            </Suspense>
+          </div>
+        ) : (
+          <div
+            className="absolute inset-0 z-30 flex flex-col overflow-hidden"
+            style={{
+              background:
+                'linear-gradient(180deg, #0EA5E9 0%, #2563EB 45%, #0033AA 100%)',
+            }}
+          >
+            {/* Active Game Remote Header Bar */}
+            <header className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#002880]/90 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="h-11 px-3 rounded-2xl bg-white/15 hover:bg-white/25 border-2 border-white/40 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span className="hidden sm:inline">Desconectar</span>
+                </button>
 
-          {/* Main Scrollable Remote Body */}
-          <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
-            {isMenuOrHub ? (
-              /* ---------- MENU / TORNEOS DIRECT LAUNCHER ---------- */
-              <div className="max-w-6xl mx-auto space-y-4">
-                {/* Quick Toolbar: Title + 1/2 Players + Torneos / Menu Switch */}
-                <div className="bg-white/95 text-slate-900 border-[4px] border-[#0044CC] rounded-[26px] p-3.5 sm:p-4 shadow-[0_8px_0_#002280] flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#0055FF]">
-                      Mando Moko TV · Selección directa
-                    </div>
-                    <h1 className="font-cartoon text-xl sm:text-2xl font-bold text-[#0033AA]">
-                      {tvGameState?.game === 'tournaments'
-                        ? 'Torneos y Todos los Juegos'
-                        : 'Elige un juego para la TV'}
-                    </h1>
+                <button
+                  type="button"
+                  onClick={() => setJoinedRoom(null)}
+                  className="h-11 px-3 rounded-2xl bg-[#001E66] border-2 border-[#60A5FA] text-left cursor-pointer"
+                >
+                  <div className="text-[10px] font-bold text-sky-200 leading-none">
+                    Sala {joinedRoom}
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex rounded-2xl bg-sky-100 p-1 border-2 border-[#93C5FD]">
-                      <button
-                        type="button"
-                        onClick={() => handleSetPlayers(1)}
-                        className={`h-10 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
-                          activePlayerCount === 1
-                            ? 'bg-[#0055FF] text-white shadow'
-                            : 'text-[#0044CC]'
-                        }`}
-                      >
-                        <Users className="w-3.5 h-3.5" />
-                        1 Niño
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSetPlayers(2)}
-                        className={`h-10 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
-                          activePlayerCount === 2
-                            ? 'bg-emerald-500 text-slate-950 shadow'
-                            : 'text-[#0044CC]'
-                        }`}
-                      >
-                        <Users className="w-3.5 h-3.5" />
-                        2 Niños
-                      </button>
-                    </div>
-
-                    {tvGameState?.game === 'tournaments' ? (
-                      <button
-                        type="button"
-                        onClick={() => sendRemoteCommand({ type: 'OPEN_MENU' })}
-                        className="h-12 px-4 rounded-2xl bg-gradient-to-b from-[#38BDF8] to-[#0284C7] text-white font-cartoon text-sm font-bold border-2 border-white shadow-[0_4px_0_#0369A1] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Home className="w-4 h-4" />
-                        Menú TV
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleLaunchGameFromRemote('tournaments')}
-                        className="h-12 px-4 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] font-cartoon text-sm font-bold border-2 border-white shadow-[0_4px_0_#B45309] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Trophy className="w-4 h-4" />
-                        Torneos en TV
-                      </button>
-                    )}
+                  <div className="text-xs font-extrabold text-[#FDE047] leading-tight">
+                    {presence?.tvConnected ? 'TV conectada' : 'Esperando TV'}
                   </div>
-                </div>
-
-                {/* Category Filter Tabs */}
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {MOKO_CATEGORY_TABS.map((tab) => {
-                    const active = remoteCategory === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setRemoteCategory(tab.id)}
-                        className={`shrink-0 h-11 px-4 rounded-2xl font-cartoon text-sm font-bold border-[3px] transition-all cursor-pointer ${
-                          active
-                            ? 'bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] border-white shadow-[0_4px_0_#B45309]'
-                            : 'bg-white/90 text-[#0044CC] border-[#93C5FD] hover:bg-white'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* All-Games Visual Card Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 pb-4">
-                  {filteredCatalog.map((game) => {
-                    const isLaunching = pendingGameLaunch === game.id;
-                    return (
-                      <button
-                        key={game.id}
-                        type="button"
-                        onClick={() => handleLaunchGameFromRemote(game.id)}
-                        className="group text-left bg-white border-[4px] border-[#0044CC] rounded-[24px] overflow-hidden shadow-[0_6px_0_#002280] active:translate-y-0.5 hover:brightness-[1.02] transition-all flex flex-col cursor-pointer"
-                      >
-                        <div
-                          className={`relative aspect-video w-full bg-gradient-to-br ${game.accentGradient} overflow-hidden`}
-                        >
-                          {game.imageUrl ? (
-                            <img
-                              src={game.imageUrl}
-                              alt={game.title}
-                              loading="lazy"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                          ) : game.id === 'ar-blocks' ? (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-white p-2">
-                              <div className="flex gap-2 mb-1">
-                                <span className="w-5 h-5 rounded-md bg-white/90 border-2 border-rose-900" />
-                                <span className="w-5 h-5 rounded-md bg-amber-300 border-2 border-rose-900" />
-                              </div>
-                              <span className="font-cartoon text-xs font-bold drop-shadow">
-                                Silueta AR
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-white p-2">
-                              <Youtube className="w-8 h-8 mb-1 drop-shadow" />
-                              <span className="font-cartoon text-xs font-bold drop-shadow">
-                                YouTube Retos
-                              </span>
-                            </div>
-                          )}
-
-                          <span
-                            className={`absolute top-2 left-2 px-2 py-0.5 rounded-lg text-[10px] font-extrabold shadow ${game.badgeColor}`}
-                          >
-                            {game.categoryLabel}
-                          </span>
-                        </div>
-
-                        <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between gap-2 text-slate-900">
-                          <div>
-                            <div className="font-cartoon text-sm sm:text-base font-bold text-[#0033AA] leading-tight">
-                              {game.shortTitle}
-                            </div>
-                            <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5 leading-snug">
-                              {game.subtitle}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <span className="text-[10px] font-extrabold text-slate-500">
-                              {game.playersText}
-                            </span>
-                            <span className="px-2.5 py-1 rounded-xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-cartoon text-xs font-bold shadow">
-                              {isLaunching ? 'Abriendo...' : 'Abrir'}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                </button>
               </div>
-            ) : (
-              /* ---------- ACTIVE GAME MODE & COUNTDOWN LAUNCHER ---------- */
+
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={voice.toggleEnabled}
+                  title='Di "Pausa" o "Salir del juego"'
+                  className={`h-11 px-3 rounded-2xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                    voice.enabled && voice.listening
+                      ? 'bg-emerald-400 text-slate-950 border-white'
+                      : voice.enabled
+                        ? 'bg-amber-400 text-slate-950 border-white'
+                        : 'bg-slate-800 text-slate-200 border-slate-500'
+                  }`}
+                >
+                  {voice.enabled ? (
+                    <Mic className="w-4 h-4" />
+                  ) : (
+                    <MicOff className="w-4 h-4" />
+                  )}
+                  <span>{voice.enabled ? 'Voz ON' : 'Voz OFF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  aria-label={localMuted ? 'Activar sonido TV' : 'Silenciar TV'}
+                  className="h-11 w-11 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-2 border-white text-[#0033AA] inline-flex items-center justify-center cursor-pointer"
+                >
+                  {localMuted ? (
+                    <VolumeX className="w-5 h-5" />
+                  ) : (
+                    <Volume2 className="w-5 h-5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMobileSurface('motion')}
+                  className="h-11 px-3 rounded-2xl bg-white text-[#0033AA] border-2 border-[#93C5FD] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span className="hidden sm:inline">Ver Cámara</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Voice Status / Error Strip */}
+            {(voice.error || (voice.enabled && voice.isSupported)) && (
+              <div className="shrink-0 px-3 sm:px-5 py-1.5 bg-[#001F6B] border-b border-[#60A5FA]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                {voice.error ? (
+                  <span className="text-rose-300 font-bold">{voice.error}</span>
+                ) : (
+                  <span className="text-sky-100 font-semibold flex items-center gap-1.5">
+                    <Mic className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <span>
+                      Comandos de voz: <strong>«Pausa»</strong> ·{' '}
+                      <strong>«Salir del juego»</strong>
+                    </span>
+                  </span>
+                )}
+                <span className="text-[11px] font-bold text-amber-200">
+                  {cameraReady && isAnyCalibrated
+                    ? 'Cámara calibrada ✅'
+                    : cameraReady
+                      ? 'Cámara lista'
+                      : 'Iniciando cámara...'}
+                </span>
+              </div>
+            )}
+
+            {/* Focused Active Game Mode & Countdown Launcher */}
+            <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
               <div className="max-w-3xl mx-auto space-y-4 pb-4">
                 <div className="bg-white border-[4px] border-[#0044CC] rounded-[28px] overflow-hidden shadow-[0_10px_0_#002280] text-slate-900">
                   {/* Top Selected Game Banner */}
@@ -1240,22 +1319,22 @@ export function MobileControllerMode({
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => sendRemoteCommand({ type: 'EXIT_TO_MENU' })}
-                          className="w-full h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0044CC] font-cartoon text-base font-bold border-2 border-slate-300 inline-flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <Home className="w-5 h-5" />
-                          Elegir otro juego (Volver al menú)
-                        </button>
-                      </>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={handleBackToMenuFromRemote}
+                        className="w-full h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0044CC] font-cartoon text-base font-bold border-2 border-slate-300 inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Home className="w-5 h-5" />
+                        Elegir otro juego (Volver al menú)
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-            )}
+            </div>
           </main>
         </div>
+        )
       )}
     </div>
   );

@@ -67,6 +67,8 @@ export interface TelemetryPacket {
   // Compact 11-point subset [nose(0), lShoulder(11), rShoulder(12), lElbow(13), rElbow(14), lWrist(15), rWrist(16), lHip(23), rHip(24), lKnee(25), rKnee(26)]
   skeleton?: MiniSkeletonPoint[];
   p2?: Player2Telemetry;
+  /** True only when the mobile phone is camera-ready and physically stationary/fixed */
+  handPointerReady?: boolean;
 }
 
 export interface RoomPresence {
@@ -105,6 +107,7 @@ export type GameId =
 
 export type RemoteCommand =
   | { type: 'LAUNCH_GAME'; game: GameId }
+  | { type: 'START_CUP'; cupId: string }
   | { type: 'OPEN_MENU' }
   | { type: 'EXIT_TO_MENU' }
   | { type: 'START_GAME' }

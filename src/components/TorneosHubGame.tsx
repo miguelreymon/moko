@@ -370,12 +370,14 @@ interface TorneosHubGameProps {
   onLaunchGame: (game: GameId) => void;
   onStartCup: (cup: TournamentCup) => void;
   onBackToMenu: () => void;
+  disableHandCursor?: boolean;
 }
 
 export function TorneosHubGame({
   onLaunchGame,
   onStartCup,
   onBackToMenu,
+  disableHandCursor = false,
 }: TorneosHubGameProps) {
   const [selectedCategory, setSelectedCategory] = useState<ScreenCategory>('todos');
   const [focusedIdx, setFocusedIdx] = useState(6);
@@ -514,8 +516,26 @@ export function TorneosHubGame({
 
   // Mobile hand-skeleton air cursor support matching Moko Main Menu
   useEffect(() => {
-    const pushSkel = (pkt: { playerSlot?: 1 | 2; skeleton?: MiniSkeletonPoint[] } | null) => {
+    if (disableHandCursor) {
+      latestSkelRef.current = null;
+      setHandActive(false);
+      setHandHovering(false);
+      setHandTapping(false);
+      return;
+    }
+
+    const pushSkel = (
+      pkt: {
+        playerSlot?: 1 | 2;
+        skeleton?: MiniSkeletonPoint[];
+        handPointerReady?: boolean;
+      } | null,
+    ) => {
       if (!pkt || pkt.playerSlot === 2) return;
+      if (pkt.handPointerReady !== true) {
+        latestSkelRef.current = null;
+        return;
+      }
       if (pkt.skeleton && pkt.skeleton.length >= 7) {
         latestSkelRef.current = { pts: pkt.skeleton, at: performance.now() };
       }
@@ -674,7 +694,7 @@ export function TorneosHubGame({
       unsub();
       if (lastHoveredEl) lastHoveredEl.removeAttribute('data-hand-hover');
     };
-  }, []);
+  }, [disableHandCursor]);
 
   const quickCategoryButtons = useMemo(() => {
     if (selectedCategory === 'todos') return null;

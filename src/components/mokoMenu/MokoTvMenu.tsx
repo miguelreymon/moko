@@ -96,6 +96,8 @@ interface MokoTvMenuProps {
   onRecalibrateMobile: () => void;
   onLaunchGame: (gameId: GameId) => void;
   onBackHome: () => void;
+  disableHandCursor?: boolean;
+  mirrorMode?: boolean;
 }
 
 function clamp01(v: number): number {
@@ -454,6 +456,8 @@ export function MokoTvMenu({
   onRecalibrateMobile,
   onLaunchGame,
   onBackHome,
+  disableHandCursor = false,
+  mirrorMode = false,
 }: MokoTvMenuProps) {
   const [focusedIdx, setFocusedIdx] = useState(0);
   const [pressedIdx, setPressedIdx] = useState<number | null>(null);
@@ -657,8 +661,26 @@ export function MokoTvMenu({
 
   // Hand-skeleton cursor & air-tap navigation via mobile camera telemetry
   useEffect(() => {
-    const pushSkel = (pkt: { playerSlot?: 1 | 2; skeleton?: MiniSkeletonPoint[] } | null) => {
+    if (disableHandCursor) {
+      latestSkelRef.current = null;
+      setHandActive(false);
+      setHandHovering(false);
+      setHandTapping(false);
+      return;
+    }
+
+    const pushSkel = (
+      pkt: {
+        playerSlot?: 1 | 2;
+        skeleton?: MiniSkeletonPoint[];
+        handPointerReady?: boolean;
+      } | null,
+    ) => {
       if (!pkt || pkt.playerSlot === 2) return;
+      if (pkt.handPointerReady !== true) {
+        latestSkelRef.current = null;
+        return;
+      }
       if (pkt.skeleton && pkt.skeleton.length >= 7) {
         latestSkelRef.current = { pts: pkt.skeleton, at: performance.now() };
       }
@@ -822,7 +844,7 @@ export function MokoTvMenu({
       unsub();
       if (lastHoveredEl) lastHoveredEl.removeAttribute('data-hand-hover');
     };
-  }, []);
+  }, [disableHandCursor]);
 
   const unlockedCount = progress.unlockedAchievementIds.length;
 
@@ -982,61 +1004,65 @@ export function MokoTvMenu({
               </button>
             </div>
 
-            {/* Pairing Box */}
-            <div className="bg-gradient-to-br from-purple-50 to-sky-50 border-2 border-purple-200 rounded-3xl p-5 flex flex-col sm:flex-row items-center gap-6">
-              {qrDataUrl && (
-                <div className="bg-white p-3 rounded-2xl border-2 border-slate-200 shrink-0 shadow-sm">
-                  <img
-                    src={qrDataUrl}
-                    alt="Código QR para vincular el móvil"
-                    className="w-36 h-36 block"
-                  />
-                </div>
-              )}
-
-              <div className="flex-1 text-center sm:text-left space-y-2">
-                <div className="text-xs font-extrabold text-purple-700 uppercase tracking-wide">
-                  Código de sala para el móvil
-                </div>
-                <div className="font-mono tabular-nums text-5xl sm:text-6xl font-extrabold tracking-widest text-purple-950">
-                  {roomCode}
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  En tu móvil abre esta web en horizontal, pulsa <strong>Cámara Móvil</strong> e
-                  introduce este código de 4 dígitos o escanea el QR.
-                </p>
-
-                <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  {presence.mobileConnected ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Móvil vinculado y listo
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold">
-                      <QrCode className="w-4 h-4" />
-                      Esperando cámara del móvil...
-                    </span>
+            {/* Pairing Box (hidden when mirrored on already-paired mobile controller) */}
+            {!mirrorMode && (
+              <>
+                <div className="bg-gradient-to-br from-purple-50 to-sky-50 border-2 border-purple-200 rounded-3xl p-5 flex flex-col sm:flex-row items-center gap-6">
+                  {qrDataUrl && (
+                    <div className="bg-white p-3 rounded-2xl border-2 border-slate-200 shrink-0 shadow-sm">
+                      <img
+                        src={qrDataUrl}
+                        alt="Código QR para vincular el móvil"
+                        className="w-36 h-36 block"
+                      />
+                    </div>
                   )}
 
-                  {presence.mobileConnected && (
-                    <button
-                      type="button"
-                      onClick={onRecalibrateMobile}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      Recalibrar móvil
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+                  <div className="flex-1 text-center sm:text-left space-y-2">
+                    <div className="text-xs font-extrabold text-purple-700 uppercase tracking-wide">
+                      Código de sala para el móvil
+                    </div>
+                    <div className="font-mono tabular-nums text-5xl sm:text-6xl font-extrabold tracking-widest text-purple-950">
+                      {roomCode}
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      En tu móvil abre esta web en horizontal, pulsa <strong>Cámara Móvil</strong> e
+                      introduce este código de 4 dígitos o escanea el QR.
+                    </p>
 
-            {mobileJoinUrl && (
-              <div className="text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 break-all text-center">
-                {mobileJoinUrl}
-              </div>
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      {presence.mobileConnected ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Móvil vinculado y listo
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold">
+                          <QrCode className="w-4 h-4" />
+                          Esperando cámara del móvil...
+                        </span>
+                      )}
+
+                      {presence.mobileConnected && (
+                        <button
+                          type="button"
+                          onClick={onRecalibrateMobile}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Recalibrar móvil
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {mobileJoinUrl && (
+                  <div className="text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 break-all text-center">
+                    {mobileJoinUrl}
+                  </div>
+                )}
+              </>
             )}
 
             {/* Quick TV Options */}
@@ -1102,7 +1128,18 @@ export function MokoTvMenu({
               </button>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-1">
+            <div className="flex items-center justify-between gap-3 pt-1">
+              {mirrorMode ? (
+                <button
+                  type="button"
+                  onClick={onBackHome}
+                  className="h-11 px-4 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-display font-extrabold text-sm cursor-pointer"
+                >
+                  Desconectar móvil
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => setModal('none')}

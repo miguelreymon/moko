@@ -59,7 +59,7 @@ import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
-import type { TournamentCup } from './TorneosHubGame';
+import { MOKO_CUPS, type TournamentCup } from './TorneosHubGame';
 
 const MokoTvMenu = lazy(() =>
   import('./mokoMenu/MokoTvMenu').then((m) => ({ default: m.MokoTvMenu })),
@@ -244,6 +244,7 @@ export function TvScreenMode({
   const mutedRef = useRef<boolean>(muted);
   const navigateCleanMenuRef = useRef<() => void>(() => {});
   const handleLaunchGameRef = useRef<(game: GameId) => void>(() => {});
+  const handleStartCupRef = useRef<(cup: TournamentCup) => void>(() => {});
   tvViewRef.current = tvView;
   activeGameRef.current = activeGame;
   playerCountRef.current = playerCount;
@@ -401,6 +402,15 @@ export function TvScreenMode({
           setShowPairingModal(false);
           setShowStartupQr(false);
           handleLaunchGameRef.current(command.game);
+        } else if (command.type === 'START_CUP') {
+          const targetCup = MOKO_CUPS.find((c) => c.id === command.cupId);
+          if (targetCup) {
+            setGamePaused(false);
+            setShowGameSettings(false);
+            setShowPairingModal(false);
+            setShowStartupQr(false);
+            handleStartCupRef.current(targetCup);
+          }
         } else if (command.type === 'PAUSE_GAME') {
           if (tvViewRef.current === 'playing' && activeGameRef.current !== 'tournaments') {
             setGamePaused(true);
@@ -638,6 +648,7 @@ export function TvScreenMode({
     },
     [muted, playerCount, roomCode],
   );
+  handleStartCupRef.current = handleStartCup;
 
   const handleAdvanceCup = () => {
     if (!cupSession) return;
