@@ -479,6 +479,12 @@ export function MokoTvMenu({
 
   const focusedIdx = externalFocusedIdx ?? localFocusedIdx;
   const modal = externalModal ?? localModal;
+  const focusedIdxRef = useRef(focusedIdx);
+  focusedIdxRef.current = focusedIdx;
+  const onFocusedIdxChangeRef = useRef(onFocusedIdxChange);
+  onFocusedIdxChangeRef.current = onFocusedIdxChange;
+  const onModalChangeRef = useRef(onModalChange);
+  onModalChangeRef.current = onModalChange;
 
   useEffect(() => {
     if (externalFocusedIdx !== undefined) {
@@ -494,22 +500,20 @@ export function MokoTvMenu({
 
   const setFocusedIdx = useCallback(
     (updater: number | ((prev: number) => number)) => {
-      setLocalFocusedIdx((prev) => {
-        const next = typeof updater === 'function' ? updater(prev) : updater;
-        if (next !== prev) onFocusedIdxChange?.(next);
-        return next;
-      });
+      const prev = focusedIdxRef.current;
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next === prev) return;
+      focusedIdxRef.current = next;
+      setLocalFocusedIdx(next);
+      onFocusedIdxChangeRef.current?.(next);
     },
-    [onFocusedIdxChange],
+    [],
   );
 
-  const setModal = useCallback(
-    (next: ActiveModal) => {
-      setLocalModal(next);
-      onModalChange?.(next);
-    },
-    [onModalChange],
-  );
+  const setModal = useCallback((next: ActiveModal) => {
+    setLocalModal(next);
+    onModalChangeRef.current?.(next);
+  }, []);
 
   // Hand skeleton cursor state
   const [handActive, setHandActive] = useState(false);

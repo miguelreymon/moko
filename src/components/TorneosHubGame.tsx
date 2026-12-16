@@ -405,6 +405,14 @@ export function TorneosHubGame({
   const selectedCategory = externalCategory ?? localCategory;
   const focusedIdx = externalFocusedIdx ?? localFocusedIdx;
   const activeModal = externalModal ?? localModal;
+  const focusedIdxRef = useRef(focusedIdx);
+  focusedIdxRef.current = focusedIdx;
+  const onCategoryChangeRef = useRef(onCategoryChange);
+  onCategoryChangeRef.current = onCategoryChange;
+  const onFocusedIdxChangeRef = useRef(onFocusedIdxChange);
+  onFocusedIdxChangeRef.current = onFocusedIdxChange;
+  const onModalChangeRef = useRef(onModalChange);
+  onModalChangeRef.current = onModalChange;
 
   useEffect(() => {
     if (externalCategory !== undefined) setLocalCategory(externalCategory);
@@ -418,32 +426,27 @@ export function TorneosHubGame({
     if (externalModal !== undefined) setLocalModal(externalModal);
   }, [externalModal]);
 
-  const setSelectedCategory = useCallback(
-    (next: ScreenCategory) => {
-      setLocalCategory(next);
-      onCategoryChange?.(next);
-    },
-    [onCategoryChange],
-  );
+  const setSelectedCategory = useCallback((next: ScreenCategory) => {
+    setLocalCategory(next);
+    onCategoryChangeRef.current?.(next);
+  }, []);
 
   const setFocusedIdx = useCallback(
     (updater: number | ((prev: number) => number)) => {
-      setLocalFocusedIdx((prev) => {
-        const next = typeof updater === 'function' ? updater(prev) : updater;
-        if (next !== prev) onFocusedIdxChange?.(next);
-        return next;
-      });
+      const prev = focusedIdxRef.current;
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next === prev) return;
+      focusedIdxRef.current = next;
+      setLocalFocusedIdx(next);
+      onFocusedIdxChangeRef.current?.(next);
     },
-    [onFocusedIdxChange],
+    [],
   );
 
-  const setActiveModal = useCallback(
-    (next: 'none' | 'cups' | 'all-games') => {
-      setLocalModal(next);
-      onModalChange?.(next);
-    },
-    [onModalChange],
-  );
+  const setActiveModal = useCallback((next: 'none' | 'cups' | 'all-games') => {
+    setLocalModal(next);
+    onModalChangeRef.current?.(next);
+  }, []);
 
   const [handActive, setHandActive] = useState(false);
   const [handHovering, setHandHovering] = useState(false);
