@@ -26,7 +26,14 @@ export const VOICE_COMMAND_RULES: VoiceCommandRule[] = [
   {
     action: 'RESUME_GAME',
     label: 'Seguir jugando',
-    phrases: ['seguir jugando', 'sigue jugando', 'continuar jugando', 'reanudar', 'quitar pausa', 'quita la pausa'],
+    phrases: [
+      'seguir jugando',
+      'sigue jugando',
+      'continuar jugando',
+      'reanudar',
+      'quitar pausa',
+      'quita la pausa',
+    ],
   },
   {
     action: 'PAUSE_GAME',
@@ -36,13 +43,13 @@ export const VOICE_COMMAND_RULES: VoiceCommandRule[] = [
   {
     action: 'START_GAME',
     label: 'Jugar',
-    regex: /\b(jugar|juega|a jugar|empezar|comenzar|iniciar)\b/,
+    regex: /\b(jugar|juega|a jugar|empezar|comenzar|iniciar|start|play)\b/,
     onlyWhenReady: true,
   },
   {
     action: 'PLAY_AGAIN_YES',
     label: 'Sí, jugar otra vez',
-    regex: /\b(si|claro|vale|otra vez|jugar otra vez|repetir|venga|dale)\b/,
+    regex: /\b(si+|yes|claro|vale|ok|okey|otra vez|jugar otra vez|repetir|venga|dale|volver a jugar)\b/,
     onlyWhenFinished: true,
   },
   {
@@ -138,6 +145,7 @@ export function useMobileVoiceCommands({
   allowFinishReplyRef.current = allowFinishReply;
   const lastFiredAtRef = useRef<Record<string, number>>({});
   const matchClearTimerRef = useRef<number | null>(null);
+  const ensureWakeRef = useRef<() => void>(() => {});
 
   const triggerMatchedRule = useCallback((rule: VoiceCommandRule) => {
     const now = Date.now();
@@ -170,84 +178,130 @@ export function useMobileVoiceCommands({
     let restartTimer: number | null = null;
     let recognition: SpeechRecognitionLike | null = null;
     let blockedByPerm = false;
+    let isRecognizing = false;
+
+    const scheduleRestart = (delayMs: number) => {
+      if (disposed || blockedByPerm || restartTimer !== null) return;
+      restartTimer = window.setTimeout(() => {
+        restartTimer = null;
+        startRecognizer();
+      }, delayMs);
+    };
 
     const startRecognizer = () => {
-      if (disposed || blockedByPerm) return;
+      if (disposed || blockedByPerm || isRecognizing) return;
       try {
-        recognition = new Ctor();
-        recognition.lang = 'es-ES';
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
+        const rec = new Ctor();
+        recognition = rec;
+        rec.lang = 'es-ES';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 3;
 
-        recognition.onstart = () => {
-          if (!disposed) {
-            setListening(true);
-            setError(null);
-          }
+        rec.onstart = () => {
+          if (disposed || recognition !== rec) return;
+          isRecognizing = true;
+          setListening(true);
+          setError(null);
         };
 
-        recognition.onresult = (event) => {
-          if (disposed) return;
+        rec.onresult = (event) => {
+          if (disposed || recognition !== rec) return;
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const res = event.results[i];
-            const transcript = res[0]?.transcript ?? '';
-            const norm = normalizeSpeech(transcript);
-            if (!norm) continue;
+            const altCount = Math.min(3, res.length || 1);
 
-            setLastHeardText(transcript.trim());
+            for (let alt = 0; alt < altCount; alt++) {
+              const transcript = res[alt]?.transcript ?? '';
+              const norm = normalizeSpeech(transcript);
+              if (!norm) continue;
 
-            for (const rule of VOICE_COMMAND_RULES) {
-              if (rule.onlyWhenReady && !allowReadyStartRef.current) continue;
-              if (rule.onlyWhenFinished && !allowFinishReplyRef.current) continue;
-              const matched = rule.regex
-                ? rule.regex.test(norm)
-                : Boolean(rule.phrases?.some((p) => norm.includes(p)));
-              if (matched) {
-                triggerMatchedRule(rule);
-                break;
+              if (alt === 0) {
+                setLastHeardText(transcript.trim());
               }
+
+              let matchedAny = false;
+              for (const rule of VOICE_COMMAND_RULES) {
+                if (rule.onlyWhenReady && !allowReadyStartRef.current) continue;
+                if (rule.onlyWhenFinished && !allowFinishReplyRef.current) continue;
+                const matched = rule.regex
+                  ? rule.regex.test(norm)
+                  : Boolean(rule.phrases?.some((p) => norm.includes(p)));
+                if (matched) {
+                  triggerMatchedRule(rule);
+                  matchedAny = true;
+                  break;
+                }
+              }
+              if (matchedAny) break;
             }
           }
         };
 
-        recognition.onerror = (ev) => {
-          if (disposed) return;
+        rec.onerror = (ev) => {
+          if (disposed || recognition !== rec) return;
+          isRecognizing = false;
+          setListening(false);
           if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
             blockedByPerm = true;
-            setListening(false);
             setError('Permiso de micrófono denegado para comandos de voz.');
           } else if (ev.error === 'audio-capture') {
-            setListening(false);
             setError('No se detectó micrófono disponible.');
+            scheduleRestart(1200);
+          } else if (ev.error === 'network') {
+            scheduleRestart(900);
           }
         };
 
-        recognition.onend = () => {
-          if (disposed) return;
+        rec.onend = () => {
+          if (disposed || recognition !== rec) return;
+          isRecognizing = false;
           setListening(false);
           if (!blockedByPerm) {
-            restartTimer = window.setTimeout(() => {
-              startRecognizer();
-            }, 350);
+            scheduleRestart(260);
           }
         };
 
-        recognition.start();
+        rec.start();
       } catch {
+        isRecognizing = false;
         setListening(false);
-        if (!disposed && !blockedByPerm) {
-          restartTimer = window.setTimeout(() => {
-            startRecognizer();
-          }, 1000);
-        }
+        scheduleRestart(900);
       }
     };
 
+    const handleUserGestureRetry = () => {
+      if (disposed) return;
+      if (blockedByPerm) {
+        blockedByPerm = false;
+        setError(null);
+      }
+      if (!isRecognizing) {
+        scheduleRestart(80);
+      }
+    };
+
+    ensureWakeRef.current = () => {
+      if (!disposed && !blockedByPerm && !isRecognizing) {
+        scheduleRestart(60);
+      }
+    };
+
+    // Keep Chrome Android SpeechRecognition alive across long rounds & finish transitions
+    const watchdogId = window.setInterval(() => {
+      if (!disposed && !blockedByPerm && !isRecognizing && restartTimer === null) {
+        startRecognizer();
+      }
+    }, 2400);
+
+    window.addEventListener('pointerdown', handleUserGestureRetry, { passive: true });
     startRecognizer();
 
     return () => {
       disposed = true;
+      ensureWakeRef.current = () => {};
+      window.clearInterval(watchdogId);
+      window.removeEventListener('pointerdown', handleUserGestureRetry);
       if (restartTimer !== null) window.clearTimeout(restartTimer);
       if (matchClearTimerRef.current !== null) {
         window.clearTimeout(matchClearTimerRef.current);
@@ -257,9 +311,17 @@ export function useMobileVoiceCommands({
       } catch {
         // Ignore cleanup abort errors
       }
+      recognition = null;
       setListening(false);
     };
   }, [active, enabled, triggerMatchedRule]);
+
+  // Wake recognizer immediately when game enters READY or FINISHED states
+  useEffect(() => {
+    if (active && enabled && (allowReadyStart || allowFinishReply)) {
+      ensureWakeRef.current();
+    }
+  }, [active, enabled, allowReadyStart, allowFinishReply]);
 
   const toggleEnabled = useCallback(() => {
     setError(null);

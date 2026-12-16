@@ -13,12 +13,15 @@ interface MiniSkeletonViewProps {
 // Indices in compact 11-point skeleton array:
 // 0: nose, 1: lShoulder, 2: rShoulder, 3: lElbow, 4: rElbow,
 // 5: lWrist, 6: rWrist, 7: lHip, 8: rHip, 9: lKnee, 10: rKnee
-const COMPACT_LINKS: Array<[number, number]> = [
+const UPPER_COMPACT_LINKS: Array<[number, number]> = [
   [1, 2],
   [1, 3],
   [3, 5],
   [2, 4],
   [4, 6],
+];
+
+const LOWER_COMPACT_LINKS: Array<[number, number]> = [
   [1, 7],
   [2, 8],
   [7, 8],
@@ -38,14 +41,33 @@ function drawCompactSkeleton(
 
   ctx.lineCap = 'round';
   ctx.beginPath();
-  for (let i = 0; i < COMPACT_LINKS.length; i++) {
-    const [a, b] = COMPACT_LINKS[i];
+
+  const nose = pts[0];
+  const ls = pts[1];
+  const rs = pts[2];
+  if (nose && ls && rs && nose.v >= 0.25 && ls.v >= 0.25 && rs.v >= 0.25) {
+    ctx.moveTo(nose.x * w, nose.y * h);
+    ctx.lineTo(((ls.x + rs.x) * 0.5) * w, ((ls.y + rs.y) * 0.5) * h);
+  }
+
+  for (let i = 0; i < UPPER_COMPACT_LINKS.length; i++) {
+    const [a, b] = UPPER_COMPACT_LINKS[i];
     const p1 = pts[a];
     const p2 = pts[b];
-    if (!p1 || !p2 || p1.v < 0.2 || p2.v < 0.2) continue;
+    if (!p1 || !p2 || p1.v < 0.22 || p2.v < 0.22) continue;
     ctx.moveTo(p1.x * w, p1.y * h);
     ctx.lineTo(p2.x * w, p2.y * h);
   }
+
+  for (let i = 0; i < LOWER_COMPACT_LINKS.length; i++) {
+    const [a, b] = LOWER_COMPACT_LINKS[i];
+    const p1 = pts[a];
+    const p2 = pts[b];
+    if (!p1 || !p2 || p1.v < 0.42 || p2.v < 0.42) continue;
+    ctx.moveTo(p1.x * w, p1.y * h);
+    ctx.lineTo(p2.x * w, p2.y * h);
+  }
+
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
   ctx.lineWidth = 4.5;
   ctx.stroke();
@@ -58,7 +80,8 @@ function drawCompactSkeleton(
   ctx.beginPath();
   for (let i = 1; i < pts.length; i++) {
     const p = pts[i];
-    if (!p || p.v < 0.2) continue;
+    const minVis = i >= 7 ? 0.42 : 0.22;
+    if (!p || p.v < minVis) continue;
     const x = p.x * w;
     const y = p.y * h;
     ctx.moveTo(x + 2.5, y);
@@ -66,8 +89,7 @@ function drawCompactSkeleton(
   }
   ctx.fill();
 
-  const nose = pts[0];
-  if (nose && nose.v >= 0.2) {
+  if (nose && nose.v >= 0.22) {
     ctx.fillStyle = headColor;
     ctx.beginPath();
     ctx.arc(nose.x * w, nose.y * h, 4.2, 0, Math.PI * 2);

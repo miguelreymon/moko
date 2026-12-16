@@ -832,7 +832,10 @@ export function JurassicEscapeGame({
         if (target.finished) continue;
         if (ev.action === 'LEFT') target.laneIdx = Math.max(0, target.laneIdx - 1);
         if (ev.action === 'RIGHT') target.laneIdx = Math.min(2, target.laneIdx + 1);
-        if (ev.action === 'JUMP') triggerJump(target);
+        if (ev.action === 'JUMP') {
+          triggerJump(target);
+          target.jumpEdgeCooldown = 0.35;
+        }
         if (ev.action === 'DUCK') target.duckTimer = 0.78;
         if (ev.action === 'BOOST') target.boostTimer = Math.max(target.boostTimer, 0.85);
       }
@@ -844,6 +847,7 @@ export function JurassicEscapeGame({
         runner: RunnerRuntime,
         actions: string[] | undefined,
         laneHint: 'MOVE_LEFT' | 'CENTER' | 'MOVE_RIGHT' | null,
+        hasJumpSeq: boolean,
       ) => {
         if (!actions || runner.finished) return;
 
@@ -862,9 +866,9 @@ export function JurassicEscapeGame({
           }
         }
 
-        if (actions.includes('JUMP') && runner.jumpEdgeCooldown <= 0) {
+        if (!hasJumpSeq && actions.includes('JUMP') && runner.jumpEdgeCooldown <= 0) {
           triggerJump(runner);
-          runner.jumpEdgeCooldown = 0.32;
+          runner.jumpEdgeCooldown = 0.35;
         }
 
         if (actions.includes('DUCK')) {
@@ -877,17 +881,28 @@ export function JurassicEscapeGame({
       };
 
       if (t1) {
-        processMotion(r1, t1.activeActions, t1.calibrated ? t1.lane : null);
+        processMotion(
+          r1,
+          t1.activeActions,
+          t1.calibrated ? t1.lane : null,
+          typeof t1.jumpSeq === 'number',
+        );
       }
 
       if (playerCountRef.current === 2) {
         if (t2) {
-          processMotion(r2, t2.activeActions, t2.calibrated ? t2.lane : null);
+          processMotion(
+            r2,
+            t2.activeActions,
+            t2.calibrated ? t2.lane : null,
+            typeof t2.jumpSeq === 'number',
+          );
         } else if (t1?.p2) {
           processMotion(
             r2,
             t1.p2.activeActions,
             t1.p2.calibrated ? (t1.p2.lane ?? null) : null,
+            typeof t1.p2.jumpSeq === 'number',
           );
         }
       }

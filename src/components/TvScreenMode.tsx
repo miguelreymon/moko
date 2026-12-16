@@ -289,12 +289,6 @@ export function TvScreenMode({
       next.add(key);
       return next;
     });
-    if (autoStartOnRemountRef.current) {
-      autoStartOnRemountRef.current = false;
-      window.setTimeout(() => {
-        remoteCommandBus.publish({ type: 'START_GAME' });
-      }, 90);
-    }
   }, []);
 
   const effectiveSceneReady =
@@ -348,6 +342,8 @@ export function TvScreenMode({
   const mutedRef = useRef<boolean>(muted);
   const uiSyncRef = useRef<UiSyncState>(uiSync);
   const autoStartOnRemountRef = useRef<boolean>(false);
+  const autoStartTimerRef = useRef<number | null>(null);
+  const autoStartAttemptsRef = useRef<number>(0);
   const navigateCleanMenuRef = useRef<() => void>(() => {});
   const handleLaunchGameRef = useRef<(game: GameId) => void>(() => {});
   const handleStartCupRef = useRef<(cup: TournamentCup) => void>(() => {});
@@ -603,16 +599,27 @@ export function TvScreenMode({
           setGamePaused(false);
           setShowGameSettings(false);
         } else if (command.type === 'RESTART_GAME') {
+          if (autoStartTimerRef.current !== null) {
+            window.clearTimeout(autoStartTimerRef.current);
+            autoStartTimerRef.current = null;
+          }
+          autoStartOnRemountRef.current = false;
+          autoStartAttemptsRef.current = 0;
           setGamePaused(false);
           setShowGameSettings(false);
           setFinishedSnapshot(null);
           lastSnapshotRef.current = null;
           setGameInstanceKey((k) => k + 1);
         } else if (command.type === 'PLAY_AGAIN') {
+          if (autoStartTimerRef.current !== null) {
+            window.clearTimeout(autoStartTimerRef.current);
+            autoStartTimerRef.current = null;
+          }
           setGamePaused(false);
           setShowGameSettings(false);
           setFinishedSnapshot(null);
           lastSnapshotRef.current = null;
+          autoStartAttemptsRef.current = 0;
           autoStartOnRemountRef.current = true;
           setGameInstanceKey((k) => k + 1);
         } else if (command.type === 'SET_PLAYER_COUNT') {
@@ -650,6 +657,10 @@ export function TvScreenMode({
 
     return () => {
       unregister();
+      if (autoStartTimerRef.current !== null) {
+        window.clearTimeout(autoStartTimerRef.current);
+        autoStartTimerRef.current = null;
+      }
       client.disconnect();
       wsClientRef.current = null;
       liveTelemetryBus.clear();
@@ -793,7 +804,12 @@ export function TvScreenMode({
     setShowPairingModal(false);
     setFinishedSnapshot(null);
     lastSnapshotRef.current = null;
+    if (autoStartTimerRef.current !== null) {
+      window.clearTimeout(autoStartTimerRef.current);
+      autoStartTimerRef.current = null;
+    }
     autoStartOnRemountRef.current = false;
+    autoStartAttemptsRef.current = 0;
     setUiSync((prev) => ({
       ...prev,
       menuModal: 'none',
@@ -827,7 +843,12 @@ export function TvScreenMode({
       setShowStartupQr(false);
       setFinishedSnapshot(null);
       lastSnapshotRef.current = null;
+      if (autoStartTimerRef.current !== null) {
+        window.clearTimeout(autoStartTimerRef.current);
+        autoStartTimerRef.current = null;
+      }
       autoStartOnRemountRef.current = false;
+      autoStartAttemptsRef.current = 0;
       setUiSync((prev) => ({
         ...prev,
         menuModal: 'none',
@@ -1022,8 +1043,43 @@ export function TvScreenMode({
 
   const handleGameStateChange = useCallback(
     (snapshot: GameStateSnapshot) => {
+      if (snapshot.status === 'COUNTDOWN' || snapshot.status === 'PLAYING') {
+        autoStartOnRemountRef.current = false;
+        autoStartAttemptsRef.current = 0;
+        if (autoStartTimerRef.current !== null) {
+          window.clearTimeout(autoStartTimerRef.current);
+          autoStartTimerRef.current = null;
+        }
+      } else if (
+        autoStartOnRemountRef.current &&
+        snapshot.status === 'READY' &&
+        tvViewRef.current === 'playing' &&
+        activeGameRef.current !== 'tournaments'
+      ) {
+        if (autoStartTimerRef.current === null && autoStartAttemptsRef.current < 5) {
+          const triggerStart = () => {
+            autoStartTimerRef.current = null;
+            if (!autoStartOnRemountRef.current) return;
+            autoStartAttemptsRef.current += 1;
+            remoteCommandBus.publish({ type: 'START_GAME' });
+            if (autoStartAttemptsRef.current < 5) {
+              autoStartTimerRef.current = window.setTimeout(triggerStart, 140);
+            } else {
+              autoStartOnRemountRef.current = false;
+            }
+          };
+          autoStartTimerRef.current = window.setTimeout(triggerStart, 45);
+        }
+      }
+
+      const effectiveStatus =
+        autoStartOnRemountRef.current && snapshot.status === 'READY'
+          ? 'COUNTDOWN'
+          : snapshot.status;
+
       const enriched: GameStateSnapshot = {
         ...snapshot,
+        status: effectiveStatus,
         view: tvViewRef.current,
         paused: gamePausedRef.current,
         muted: mutedRef.current,
@@ -1862,8 +1918,13 @@ export function TvScreenMode({
                 ),
               )}
               onYes={() => {
+                if (autoStartTimerRef.current !== null) {
+                  window.clearTimeout(autoStartTimerRef.current);
+                  autoStartTimerRef.current = null;
+                }
                 setFinishedSnapshot(null);
                 lastSnapshotRef.current = null;
+                autoStartAttemptsRef.current = 0;
                 autoStartOnRemountRef.current = true;
                 setGameInstanceKey((k) => k + 1);
               }}

@@ -116,35 +116,10 @@ function detectLandscape(): boolean {
   return window.innerWidth > window.innerHeight;
 }
 
-function triggerFullscreenSync(): void {
-  if (typeof document === 'undefined' || isDocumentFullscreen() || isStandaloneFullscreenApp()) {
-    return;
-  }
-  const rootEl = document.documentElement as FullscreenElement;
-  const bodyEl = document.body as FullscreenElement;
-  try {
-    if (rootEl.requestFullscreen) {
-      const p = rootEl.requestFullscreen({ navigationUI: 'hide' });
-      Promise.resolve(p).catch(() => {
-        try {
-          Promise.resolve(rootEl.requestFullscreen()).catch(() => {});
-        } catch {
-          // Ignore fullscreen error
-        }
-      });
-    } else if (rootEl.webkitRequestFullscreen) {
-      Promise.resolve(rootEl.webkitRequestFullscreen()).catch(() => {});
-    } else if (rootEl.mozRequestFullScreen) {
-      Promise.resolve(rootEl.mozRequestFullScreen()).catch(() => {});
-    } else if (rootEl.msRequestFullscreen) {
-      Promise.resolve(rootEl.msRequestFullscreen()).catch(() => {});
-    } else if (bodyEl?.requestFullscreen) {
-      Promise.resolve(bodyEl.requestFullscreen()).catch(() => {});
-    }
-  } catch {
-    // Ignore sync fullscreen denial
-  }
+let fsRequestInFlight = false;
+let lastFsRequestAtMs = 0;
 
+function lockLandscapeOrientation(): void {
   try {
     const orientation = screen.orientation as
       | { lock?: (mode: string) => Promise<void> }
@@ -153,6 +128,55 @@ function triggerFullscreenSync(): void {
   } catch {
     // Ignore orientation lock denial
   }
+}
+
+async function requestImmersiveFullscreenAndLock(force = false): Promise<void> {
+  if (typeof document === 'undefined') return;
+  if (isDocumentFullscreen() || isStandaloneFullscreenApp()) {
+    lockLandscapeOrientation();
+    return;
+  }
+
+  const now = Date.now();
+  if (fsRequestInFlight) return;
+  if (now - lastFsRequestAtMs < (force ? 120 : 380)) return;
+  lastFsRequestAtMs = now;
+  fsRequestInFlight = true;
+
+  const rootEl = document.documentElement as FullscreenElement;
+  const bodyEl = document.body as FullscreenElement;
+
+  try {
+    if (rootEl.requestFullscreen) {
+      try {
+        await rootEl.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        await rootEl.requestFullscreen();
+      }
+    } else if (rootEl.webkitRequestFullscreen) {
+      await Promise.resolve(rootEl.webkitRequestFullscreen());
+    } else if (rootEl.mozRequestFullScreen) {
+      await Promise.resolve(rootEl.mozRequestFullScreen());
+    } else if (rootEl.msRequestFullscreen) {
+      await Promise.resolve(rootEl.msRequestFullscreen());
+    } else if (bodyEl?.requestFullscreen) {
+      await bodyEl.requestFullscreen();
+    }
+  } catch {
+    try {
+      window.scrollTo(0, 1);
+    } catch {
+      // Ignore scroll fallback error
+    }
+  } finally {
+    fsRequestInFlight = false;
+  }
+
+  lockLandscapeOrientation();
+}
+
+function triggerFullscreenSync(): void {
+  void requestImmersiveFullscreenAndLock(true);
 }
 
 export function MobileControllerMode({
@@ -176,6 +200,7 @@ export function MobileControllerMode({
   const [mobileSurface, setMobileSurface] = useState<MobileSurface>('remote');
   const [voiceBanner, setVoiceBanner] = useState<string | null>(null);
   const [localMuted, setLocalMuted] = useState(false);
+  const [permissionsUnlocked, setPermissionsUnlocked] = useState(false);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [aiReady, setAiReady] = useState(false);
@@ -196,8 +221,6 @@ export function MobileControllerMode({
   const voiceBannerTimerRef = useRef<number | null>(null);
   const lastPacketRef = useRef<TelemetryPacket | null>(null);
   const stabilityReadyRef = useRef(false);
-  const lastFsAttemptMsRef = useRef(0);
-  const fsInFlightRef = useRef(false);
   const lastLocalUiSyncAtRef = useRef(0);
   const joinedRoomRef = useRef<string | null>(joinedRoom);
   joinedRoomRef.current = joinedRoom;
@@ -289,15 +312,16 @@ export function MobileControllerMode({
       !tvGameState.paused,
   );
 
+  // Defer ALL permissions (mic, camera, motion) until user selects the first playable game!
   const voice = useMobileVoiceCommands({
-    active: Boolean(joinedRoom),
+    active: Boolean(joinedRoom && permissionsUnlocked),
     allowReadyStart: canVoiceStartReadyGame,
     allowFinishReply: tvGameState?.status === 'FINISHED',
     onAction: handleVoiceAction,
   });
 
   const stability = usePhoneStability({
-    enabled: Boolean(joinedRoom),
+    enabled: Boolean(joinedRoom && permissionsUnlocked),
     cameraReady,
     holdMs: 500,
     onStabilityChange: (fixed) => {
@@ -323,52 +347,18 @@ export function MobileControllerMode({
     stabilityReadyRef.current = stability.isFixedAndPrepared;
   }, [stability.isFixedAndPrepared]);
 
-  const enterImmersiveFullscreen = useCallback(async (force = false) => {
-    const now = Date.now();
-    if (!force && now - lastFsAttemptMsRef.current < 180) return;
-    if (fsInFlightRef.current) return;
-    lastFsAttemptMsRef.current = now;
-
-    if (!isDocumentFullscreen() && !isStandaloneFullscreenApp()) {
-      fsInFlightRef.current = true;
-      try {
-        const rootEl = document.documentElement as FullscreenElement;
-        const bodyEl = document.body as FullscreenElement;
-        if (rootEl.requestFullscreen) {
-          try {
-            await rootEl.requestFullscreen({ navigationUI: 'hide' });
-          } catch {
-            await rootEl.requestFullscreen();
-          }
-        } else if (rootEl.webkitRequestFullscreen) {
-          await Promise.resolve(rootEl.webkitRequestFullscreen());
-        } else if (rootEl.mozRequestFullScreen) {
-          await Promise.resolve(rootEl.mozRequestFullScreen());
-        } else if (rootEl.msRequestFullscreen) {
-          await Promise.resolve(rootEl.msRequestFullscreen());
-        } else if (bodyEl?.requestFullscreen) {
-          await bodyEl.requestFullscreen();
-        }
-      } catch {
-        // Mobile browsers without PWA install block fullscreen until first touch
-        try {
-          window.scrollTo(0, 1);
-        } catch {
-          // Ignore scroll error
-        }
-      } finally {
-        fsInFlightRef.current = false;
-      }
+  useEffect(() => {
+    if (!joinedRoom) {
+      setPermissionsUnlocked(false);
+      return;
     }
-
-    try {
-      const orientation = screen.orientation as
-        | { lock?: (mode: string) => Promise<void> }
-        | undefined;
-      orientation?.lock?.('landscape')?.catch(() => {});
-    } catch {
-      // Ignore orientation lock denial
+    if (tvGameState?.view === 'playing' && tvGameState.game !== 'tournaments') {
+      setPermissionsUnlocked(true);
     }
+  }, [joinedRoom, tvGameState?.view, tvGameState?.game]);
+
+  const enterImmersiveFullscreen = useCallback((force = false) => {
+    return requestImmersiveFullscreenAndLock(force);
   }, []);
 
   // Lock outer document viewport & eliminate browser pull-to-refresh / native scrollbars while in Mobile Mode
@@ -425,11 +415,11 @@ export function MobileControllerMode({
 
     const handleUserActivation = () => {
       if (!isDocumentFullscreen()) {
-        triggerFullscreenSync();
+        void enterImmersiveFullscreen(false);
       }
     };
 
-    const handleVisibility = () => {
+    const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible' && !isDocumentFullscreen()) {
         void enterImmersiveFullscreen(true);
       }
@@ -439,34 +429,22 @@ export function MobileControllerMode({
       capture: true,
       passive: true,
     });
-    window.addEventListener('pointerup', handleUserActivation, {
-      capture: true,
-      passive: true,
-    });
     window.addEventListener('click', handleUserActivation, {
       capture: true,
       passive: true,
     });
-    window.addEventListener('keydown', handleUserActivation, {
-      capture: true,
-      passive: true,
-    });
-    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       window.removeEventListener('touchend', handleUserActivation, {
         capture: true,
       });
-      window.removeEventListener('pointerup', handleUserActivation, {
-        capture: true,
-      });
       window.removeEventListener('click', handleUserActivation, {
         capture: true,
       });
-      window.removeEventListener('keydown', handleUserActivation, {
-        capture: true,
-      });
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [joinedRoom, enterImmersiveFullscreen]);
 
@@ -561,9 +539,9 @@ export function MobileControllerMode({
     tvGameState?.paused,
   ]);
 
-  // Start MediaPipe WASM pose tracking continuously while joined (restarts cleanly if camMode changes)
+  // Start MediaPipe WASM pose tracking ONLY once user selects a playable game (deferred permissions!)
   useEffect(() => {
-    if (!joinedRoom || !videoRef.current) return;
+    if (!joinedRoom || !permissionsUnlocked || !videoRef.current) return;
 
     let cancelled = false;
     setCameraReady(false);
@@ -643,7 +621,14 @@ export function MobileControllerMode({
       poseCtrlRef.current?.stop();
       poseCtrlRef.current = null;
     };
-  }, [joinedRoom, camMode]);
+  }, [joinedRoom, permissionsUnlocked, camMode]);
+
+  // Restore fullscreen automatically right after OS camera permission modal settles
+  useEffect(() => {
+    if (joinedRoom && cameraReady && !isDocumentFullscreen()) {
+      void enterImmersiveFullscreen(true);
+    }
+  }, [joinedRoom, cameraReady, enterImmersiveFullscreen]);
 
   useEffect(() => {
     const isAr = tvGameState?.game === 'ar-blocks';
@@ -663,9 +648,8 @@ export function MobileControllerMode({
       return;
     }
     setErrorMsg(null);
-    // Synchronous call inside click/submit handler so mobile browsers grant true fullscreen
+    // Enter true fullscreen cleanly with ZERO permission dialogs interrupting Chrome!
     triggerFullscreenSync();
-    void requestDeviceMotionAccess();
     setIsLandscape(detectLandscape());
     setJoinedRoom(cleaned);
   };
@@ -731,6 +715,10 @@ export function MobileControllerMode({
 
   const handleLaunchGameFromRemote = useCallback(
     (game: GameId) => {
+      if (game !== 'tournaments') {
+        setPermissionsUnlocked(true);
+        void requestDeviceMotionAccess();
+      }
       lastLocalUiSyncAtRef.current = Date.now();
       sendRemoteCommand({ type: 'LAUNCH_GAME', game });
       setTvGameState((prev) => ({
@@ -756,6 +744,8 @@ export function MobileControllerMode({
 
   const handleStartCupFromRemote = useCallback(
     (cup: { id: string; games: { id: GameId; label: string }[] }) => {
+      setPermissionsUnlocked(true);
+      void requestDeviceMotionAccess();
       lastLocalUiSyncAtRef.current = Date.now();
       sendRemoteCommand({ type: 'START_CUP', cupId: cup.id });
       const firstGame = cup.games[0]?.id;
@@ -827,7 +817,7 @@ export function MobileControllerMode({
   if (!joinedRoom) {
     if (hasQrRoom) {
       return (
-        <div className="fixed inset-0 w-screen h-[100dvh] bg-[#061529] text-white flex flex-col items-center justify-center p-6 text-center select-none overflow-hidden">
+        <div className="fixed inset-0 w-full h-full bg-[#061529] text-white flex flex-col items-center justify-center p-6 text-center select-none overflow-hidden">
           <div className="space-y-6 max-w-xs w-full flex flex-col items-center">
             <div className="text-xs font-mono font-bold tracking-widest uppercase text-sky-300/80">
               Sala {initialRoomCode}
@@ -910,12 +900,12 @@ export function MobileControllerMode({
   }
 
   return (
-    <div className="fixed inset-0 z-40 w-screen h-[100dvh] bg-black text-slate-50 overflow-hidden overscroll-none select-none touch-manipulation">
+    <div className="fixed inset-0 z-40 w-full h-full bg-black text-slate-50 overflow-hidden overscroll-none select-none touch-manipulation">
       {/* Pure black rotate-to-horizontal screen whenever phone is still in portrait */}
       {!isLandscape && (
         <div
           onClick={triggerFullscreenSync}
-          className="fixed inset-0 z-[100] w-screen h-[100dvh] bg-black text-white flex flex-col items-center justify-center p-6 text-center select-none"
+          className="fixed inset-0 z-[100] w-full h-full bg-black text-white flex flex-col items-center justify-center p-6 text-center select-none"
         >
           <div className="relative flex items-center justify-center w-28 h-28 mb-5">
             <RotateCw className="w-28 h-28 text-amber-400/35 absolute inset-0" strokeWidth={1.5} />
@@ -939,9 +929,9 @@ export function MobileControllerMode({
         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
       />
 
-      {/* Voice Command Toast Feedback (visible on BOTH Remote & Motion Visor) */}
+      {/* Voice Command Toast Feedback (visible on BOTH Remote & Motion Visor & over Finish modal) */}
       {(voiceBanner || voice.lastMatchedLabel) && (
-        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-emerald-500 text-slate-950 border-2 border-white rounded-2xl px-4 py-2 shadow-2xl font-display text-xs sm:text-sm font-extrabold whitespace-nowrap flex items-center gap-2">
+        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[110] bg-emerald-500 text-slate-950 border-2 border-white rounded-2xl px-4 py-2 shadow-2xl font-display text-xs sm:text-sm font-extrabold whitespace-nowrap flex items-center gap-2">
           <Mic className="w-4 h-4" />
           <span>{voiceBanner ?? `Voz: «${voice.lastMatchedLabel}»`}</span>
         </div>
@@ -1406,6 +1396,11 @@ export function MobileControllerMode({
                           Di <strong>«Jugar»</strong> para empezar ·{' '}
                           <strong>«Salir del juego»</strong>
                         </>
+                      ) : tvGameState.status === 'FINISHED' ? (
+                        <>
+                          Di <strong>«Sí»</strong> para volver a jugar o{' '}
+                          <strong>«No»</strong> para salir
+                        </>
                       ) : (
                         <>
                           Comandos de voz: <strong>«Pausa»</strong> ·{' '}
@@ -1421,7 +1416,9 @@ export function MobileControllerMode({
                     ? 'Cámara calibrada ✅'
                     : cameraReady
                       ? 'Cámara lista'
-                      : 'Iniciando cámara...'}
+                      : permissionsUnlocked
+                        ? 'Iniciando cámara...'
+                        : 'Listo'}
                 </span>
               </div>
             )}

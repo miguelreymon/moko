@@ -11,6 +11,7 @@ export interface BodyMotionBaseline {
   centerX: number;
   noseY: number;
   shoulderY: number;
+  coreY: number;
   hipY: number;
   shoulderWidth: number;
   torsoHeight: number;
@@ -21,9 +22,16 @@ interface FrameSample {
   centerX: number;
   noseY: number;
   shoulderY: number;
+  coreY: number;
   hipY: number;
   shoulderWidth: number;
   torsoHeight: number;
+}
+
+interface CoreHistorySample {
+  t: number;
+  coreY: number;
+  shoulderY: number;
 }
 
 interface RunSample {
@@ -37,8 +45,10 @@ interface EnergySample {
   energy: number;
 }
 
-const CALIBRATION_TARGET_FRAMES = 12;
+const CALIBRATION_TARGET_FRAMES = 14;
 const SKELETON_INDICES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26] as const;
+
+type JumpPhase = 'GROUNDED' | 'AIRBORNE';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -48,22 +58,38 @@ function vis(lm?: NormalizedLandmark): number {
   return lm?.visibility ?? 0;
 }
 
+function lerp(a: number, b: number, alpha: number): number {
+  return a + (b - a) * alpha;
+}
+
 export class FullBodyMotionDetector {
   private calibrationSamples: FrameSample[] = [];
   private baseline: BodyMotionBaseline | null = null;
 
+  // Temporal EMA smoothed upper-body anchors (eliminates MediaPipe jitter)
+  private smoothCenterX: number | null = null;
+  private smoothShoulderY: number | null = null;
+  private smoothNoseY: number | null = null;
+  private smoothCoreY: number | null = null;
+  private smoothShoulderWidth: number | null = null;
+
   private prevTimestampMs: number | null = null;
-  private prevShoulderY: number | null = null;
   private prevNose: { x: number; y: number } | null = null;
   private prevLWrist: { x: number; y: number } | null = null;
   private prevRWrist: { x: number; y: number } | null = null;
 
-  private jumpLatchUntilMs = 0;
+  private coreHistory: CoreHistorySample[] = [];
+  private jumpPhase: JumpPhase = 'GROUNDED';
+  private airborneStartMs = 0;
+  private jumpEmitUntilMs = 0;
   private lastJumpTriggerMs = 0;
   private jumpCount = 0;
+
+  private isDuckLatched = false;
   private duckLatchUntilMs = 0;
   private punchLatchUntilMs = 0;
   private freezeStartMs: number | null = null;
+  private activeLane: LanePosition = 'CENTER';
 
   private runWindow: RunSample[] = [];
   private energyWindow: EnergySample[] = [];
@@ -71,17 +97,26 @@ export class FullBodyMotionDetector {
   public resetCalibration(): void {
     this.calibrationSamples = [];
     this.baseline = null;
+    this.smoothCenterX = null;
+    this.smoothShoulderY = null;
+    this.smoothNoseY = null;
+    this.smoothCoreY = null;
+    this.smoothShoulderWidth = null;
     this.prevTimestampMs = null;
-    this.prevShoulderY = null;
     this.prevNose = null;
     this.prevLWrist = null;
     this.prevRWrist = null;
-    this.jumpLatchUntilMs = 0;
+    this.coreHistory = [];
+    this.jumpPhase = 'GROUNDED';
+    this.airborneStartMs = 0;
+    this.jumpEmitUntilMs = 0;
     this.lastJumpTriggerMs = 0;
     this.jumpCount = 0;
+    this.isDuckLatched = false;
     this.duckLatchUntilMs = 0;
     this.punchLatchUntilMs = 0;
     this.freezeStartMs = null;
+    this.activeLane = 'CENTER';
     this.runWindow = [];
     this.energyWindow = [];
   }
@@ -106,11 +141,14 @@ export class FullBodyMotionDetector {
         lane: 'CENTER',
         activeActions: [],
         primaryAction: 'IDLE',
+        jumpSeq: this.jumpCount,
         energy: 0,
       };
     }
 
     const nose = landmarks[0];
+    const lEye = landmarks[2];
+    const rEye = landmarks[5];
     const lShoulder = landmarks[11];
     const rShoulder = landmarks[12];
     const lWrist = landmarks[15];
@@ -120,43 +158,91 @@ export class FullBodyMotionDetector {
     const lKnee = landmarks[25];
     const rKnee = landmarks[26];
 
+    // Build clean compact skeleton; mask off-frame hallucinated hips/knees with low confidence
     const skeleton: MiniSkeletonPoint[] = SKELETON_INDICES.map((idx) => {
       const lm = landmarks[idx];
+      let v = lm.visibility ?? 0;
+      if (idx >= 23 && (v < 0.42 || lm.y > 0.99 || lm.y < 0.05)) {
+        v = 0;
+      }
       return {
         x: Math.round(lm.x * 10000) / 10000,
         y: Math.round(lm.y * 10000) / 10000,
-        v: Math.round((lm.visibility ?? 0) * 100) / 100,
+        v: Math.round(v * 100) / 100,
       };
     });
 
-    const coreVisible =
-      vis(lShoulder) >= 0.28 && vis(rShoulder) >= 0.28 && vis(nose) >= 0.28;
+    const shouldersVisible = vis(lShoulder) >= 0.36 && vis(rShoulder) >= 0.36;
+    const headVisible =
+      vis(nose) >= 0.34 || (vis(lEye) >= 0.34 && vis(rEye) >= 0.34);
+    const coreVisible = shouldersVisible && headVisible;
 
-    const shoulderCenterX = (lShoulder.x + rShoulder.x) / 2;
-    const hipsVisible = vis(lHip) >= 0.25 && vis(rHip) >= 0.25;
-    const centerX = hipsVisible
-      ? (shoulderCenterX + (lHip.x + rHip.x) / 2) / 2
-      : shoulderCenterX;
-    const shoulderY = (lShoulder.y + rShoulder.y) / 2;
-    const shoulderWidth = Math.max(Math.abs(lShoulder.x - rShoulder.x), 0.10);
-    const hipY = hipsVisible
-      ? (lHip.y + rHip.y) / 2
-      : shoulderY + shoulderWidth * 1.35;
-    const torsoHeight = Math.max(hipY - shoulderY, shoulderWidth * 1.1);
+    // Fallback head Y using eyes if nose briefly occluded
+    const rawNoseY =
+      vis(nose) >= 0.3
+        ? nose.y
+        : vis(lEye) >= 0.3 && vis(rEye) >= 0.3
+          ? (lEye.y + rEye.y) * 0.5 + 0.018
+          : lShoulder.y - 0.1;
+    const rawNoseX =
+      vis(nose) >= 0.3 ? nose.x : (lShoulder.x + rShoulder.x) * 0.5;
 
-    // A) Real vertical upright posture calibration
+    // Upper-body-first anchor: NEVER jumps abruptly when hips enter/leave bottom of frame!
+    const rawShoulderCenterX = (lShoulder.x + rShoulder.x) * 0.5;
+    const rawShoulderY = (lShoulder.y + rShoulder.y) * 0.5;
+    const rawShoulderWidth = clamp(Math.abs(lShoulder.x - rShoulder.x), 0.08, 0.52);
+    const rawCoreY = rawShoulderY * 0.62 + rawNoseY * 0.38;
+
+    const hipsTrulyVisible =
+      vis(lHip) >= 0.48 &&
+      vis(rHip) >= 0.48 &&
+      lHip.y > rawShoulderY + 0.08 &&
+      lHip.y < 0.98 &&
+      rHip.y < 0.98;
+    const hipY = hipsTrulyVisible
+      ? (lHip.y + rHip.y) * 0.5
+      : rawShoulderY + rawShoulderWidth * 1.32;
+    const torsoHeight = Math.max(hipY - rawShoulderY, rawShoulderWidth * 1.12);
+
+    // Smooth upper-body core signals cleanly (responsive EMA, ~1 frame lag, kills MediaPipe jitter)
+    if (coreVisible) {
+      if (this.smoothCenterX === null) {
+        this.smoothCenterX = rawShoulderCenterX;
+        this.smoothShoulderY = rawShoulderY;
+        this.smoothNoseY = rawNoseY;
+        this.smoothCoreY = rawCoreY;
+        this.smoothShoulderWidth = rawShoulderWidth;
+      } else {
+        this.smoothCenterX = lerp(this.smoothCenterX, rawShoulderCenterX, 0.48);
+        this.smoothShoulderY = lerp(this.smoothShoulderY!, rawShoulderY, 0.52);
+        this.smoothNoseY = lerp(this.smoothNoseY!, rawNoseY, 0.5);
+        this.smoothCoreY = lerp(this.smoothCoreY!, rawCoreY, 0.52);
+        this.smoothShoulderWidth = lerp(this.smoothShoulderWidth!, rawShoulderWidth, 0.24);
+      }
+    }
+
+    const centerX = this.smoothCenterX ?? rawShoulderCenterX;
+    const shoulderY = this.smoothShoulderY ?? rawShoulderY;
+    const noseY = this.smoothNoseY ?? rawNoseY;
+    const coreY = this.smoothCoreY ?? rawCoreY;
+    const shoulderWidth = this.smoothShoulderWidth ?? rawShoulderWidth;
+
+    // A) Real upright upper-body calibration (works waist-up, chest-up, or full-body!)
     if (!this.baseline) {
       let calStatus: CalibrationStatus = 'SEARCHING';
 
       if (coreVisible) {
-        const uprightHeadAboveShoulders = shoulderY > nose.y + 0.02;
+        const uprightHeadAboveShoulders = shoulderY > noseY + 0.025;
         const shouldersLevel =
-          Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.14, shoulderWidth * 0.72);
-        const insideFrame = centerX >= 0.05 && centerX <= 0.95;
+          Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.12, shoulderWidth * 0.65);
+        const insideFrame =
+          centerX >= 0.08 &&
+          centerX <= 0.92 &&
+          noseY >= 0.04 &&
+          shoulderY <= 0.92;
 
         if (!uprightHeadAboveShoulders || !shouldersLevel || !insideFrame) {
           calStatus = 'NOT_VERTICAL';
-          // Decay partial samples if child is crooked or stepping out of frame
           if (this.calibrationSamples.length > 0) {
             this.calibrationSamples.pop();
           }
@@ -164,19 +250,18 @@ export class FullBodyMotionDetector {
           const prev = this.calibrationSamples[this.calibrationSamples.length - 1];
           const isSteady =
             !prev ||
-            (Math.abs(shoulderY - prev.shoulderY) < 0.045 &&
-              Math.abs(centerX - prev.centerX) < 0.055);
+            (Math.abs(coreY - prev.coreY) < 0.032 &&
+              Math.abs(centerX - prev.centerX) < 0.045);
 
+          calStatus = 'HOLD_STILL';
           if (!isSteady) {
-            calStatus = 'HOLD_STILL';
-            // Keep latest steady anchor so kid doesn't lose everything on tiny fidget
             this.calibrationSamples = this.calibrationSamples.slice(-4);
           } else {
-            calStatus = 'HOLD_STILL';
             this.calibrationSamples.push({
               centerX,
-              noseY: nose.y,
+              noseY,
               shoulderY,
+              coreY,
               hipY,
               shoulderWidth,
               torsoHeight,
@@ -198,6 +283,7 @@ export class FullBodyMotionDetector {
             centerX: acc.centerX + s.centerX / count,
             noseY: acc.noseY + s.noseY / count,
             shoulderY: acc.shoulderY + s.shoulderY / count,
+            coreY: acc.coreY + s.coreY / count,
             hipY: acc.hipY + s.hipY / count,
             shoulderWidth: acc.shoulderWidth + s.shoulderWidth / count,
             torsoHeight: acc.torsoHeight + s.torsoHeight / count,
@@ -206,6 +292,7 @@ export class FullBodyMotionDetector {
             centerX: 0,
             noseY: 0,
             shoulderY: 0,
+            coreY: 0,
             hipY: 0,
             shoulderWidth: 0,
             torsoHeight: 0,
@@ -214,11 +301,11 @@ export class FullBodyMotionDetector {
 
         this.baseline = {
           ...avg,
-          scale: clamp(Math.max(avg.torsoHeight, avg.shoulderWidth * 1.2), 0.12, 0.45),
+          scale: clamp(avg.shoulderWidth * 1.45, 0.14, 0.45),
         };
         this.prevTimestampMs = nowMs;
-        this.prevShoulderY = shoulderY;
-        this.prevNose = { x: nose.x, y: nose.y };
+        this.coreHistory = [{ t: nowMs, coreY: avg.coreY, shoulderY: avg.shoulderY }];
+        this.prevNose = { x: rawNoseX, y: noseY };
         this.prevLWrist = { x: lWrist.x, y: lWrist.y };
         this.prevRWrist = { x: rWrist.x, y: rWrist.y };
         calStatus = 'READY';
@@ -232,6 +319,24 @@ export class FullBodyMotionDetector {
         lane: 'CENTER',
         activeActions: [],
         primaryAction: 'IDLE',
+        jumpSeq: this.jumpCount,
+        energy: 0,
+        skeleton,
+      };
+    }
+
+    // If person briefly steps completely out of camera view, emit safe IDLE without false actions
+    if (!coreVisible) {
+      this.prevTimestampMs = nowMs;
+      return {
+        ts: nowMs,
+        calibrated: true,
+        calibrationProgress: 1,
+        calibrationStatus: 'READY',
+        lane: this.activeLane,
+        activeActions: [],
+        primaryAction: 'IDLE',
+        jumpSeq: this.jumpCount,
         energy: 0,
         skeleton,
       };
@@ -242,65 +347,120 @@ export class FullBodyMotionDetector {
       ? clamp((nowMs - this.prevTimestampMs) / 1000, 0.008, 0.25)
       : 0.033;
 
-    // 1. Lateral lane (MOVE_LEFT, CENTER, MOVE_RIGHT)
+    // 1. Lateral lane (MOVE_LEFT, CENTER, MOVE_RIGHT) with hysteresis so leaning/stepping never flickers
     const deltaX = centerX - ref.centerX;
-    const laneThreshold = clamp(ref.shoulderWidth * 0.42, 0.06, 0.135);
-    let lane: LanePosition = 'CENTER';
-    if (deltaX < -laneThreshold) lane = 'MOVE_LEFT';
-    else if (deltaX > laneThreshold) lane = 'MOVE_RIGHT';
+    const enterLaneThreshold = clamp(ref.shoulderWidth * 0.42, 0.062, 0.135);
+    const exitLaneThreshold = enterLaneThreshold * 0.64;
 
-    // 2. Jump (JUMP) with responsive event counter (jumpSeq) + 220ms latch
-    const upwardVelocity =
-      this.prevShoulderY !== null ? (this.prevShoulderY - shoulderY) / dtSec : 0;
-    const jumpLiftThreshold = clamp(ref.scale * 0.1, 0.02, 0.07);
+    if (this.activeLane === 'CENTER') {
+      if (deltaX < -enterLaneThreshold) this.activeLane = 'MOVE_LEFT';
+      else if (deltaX > enterLaneThreshold) this.activeLane = 'MOVE_RIGHT';
+    } else if (this.activeLane === 'MOVE_LEFT') {
+      if (deltaX > enterLaneThreshold) this.activeLane = 'MOVE_RIGHT';
+      else if (deltaX > -exitLaneThreshold) this.activeLane = 'CENTER';
+    } else if (this.activeLane === 'MOVE_RIGHT') {
+      if (deltaX < -enterLaneThreshold) this.activeLane = 'MOVE_LEFT';
+      else if (deltaX < exitLaneThreshold) this.activeLane = 'CENTER';
+    }
+    const lane = this.activeLane;
+
+    // Maintain ~160ms core history window for noise-free upward jump velocity
+    this.coreHistory.push({ t: nowMs, coreY, shoulderY });
+    while (this.coreHistory.length > 2 && nowMs - this.coreHistory[0].t > 160) {
+      this.coreHistory.shift();
+    }
+    const oldest = this.coreHistory[0];
+    const windowDtSec = Math.max(0.03, (nowMs - oldest.t) / 1000);
+    const upwardVel = (oldest.coreY - coreY) / windowDtSec;
+    const shoulderUpVel = (oldest.shoulderY - shoulderY) / windowDtSec;
+    const effectiveUpVel = Math.max(upwardVel, shoulderUpVel * 0.9);
+
+    // 2. Real Jump Detection (works upper-body only OR full-body, ZERO continuous false jumping!)
+    // Scale thresholds off always-visible shoulderWidth (~0.048..0.11 of frame height)
+    const jumpLiftThreshold = clamp(ref.shoulderWidth * 0.24, 0.048, 0.11);
+    const coreLift = ref.coreY - coreY;
     const shoulderLift = ref.shoulderY - shoulderY;
-    const noseLift = ref.noseY - nose.y;
+    const noseLift = ref.noseY - noseY;
 
-    const jumpTrigger =
-      (shoulderLift > jumpLiftThreshold ||
-        (vis(nose) > 0.35 && noseLift > jumpLiftThreshold * 1.02)) &&
-      (upwardVelocity > 0.088 || shoulderLift > jumpLiftThreshold * 1.15);
+    // Both shoulders AND head must rise together, AND there must be genuine upward jump velocity
+    const bodyRoseTogether =
+      coreLift >= jumpLiftThreshold &&
+      shoulderLift >= jumpLiftThreshold * 0.72 &&
+      noseLift >= jumpLiftThreshold * 0.68;
 
-    // Release latch quickly once child lands back down so consecutive hops count every time
-    if (
-      nowMs - this.lastJumpTriggerMs > 120 &&
-      shoulderLift < jumpLiftThreshold * 0.48 &&
-      noseLift < jumpLiftThreshold * 0.5
-    ) {
-      this.jumpLatchUntilMs = 0;
-    }
+    const strongImpulseJump =
+      effectiveUpVel >= 0.24 &&
+      coreLift >= jumpLiftThreshold * 0.78 &&
+      shoulderLift >= jumpLiftThreshold * 0.58;
 
-    if (jumpTrigger) {
-      if (nowMs > this.jumpLatchUntilMs && nowMs - this.lastJumpTriggerMs >= 200) {
-        this.jumpCount += 1;
-        this.lastJumpTriggerMs = nowMs;
+    if (this.jumpPhase === 'GROUNDED') {
+      if (
+        (bodyRoseTogether && effectiveUpVel >= 0.16) ||
+        strongImpulseJump
+      ) {
+        if (nowMs - this.lastJumpTriggerMs >= 280) {
+          this.jumpCount += 1;
+          this.lastJumpTriggerMs = nowMs;
+          this.jumpEmitUntilMs = nowMs + 220;
+          this.jumpPhase = 'AIRBORNE';
+          this.airborneStartMs = nowMs;
+        }
       }
-      this.jumpLatchUntilMs = nowMs + 220;
+    } else {
+      // AIRBORNE: Wait until body lands back near baseline OR timeout if camera/posture shifted permanently
+      const landed =
+        coreLift < jumpLiftThreshold * 0.42 && effectiveUpVel < 0.12;
+      const staleAirborne = nowMs - this.airborneStartMs > 900;
+      if ((landed && nowMs - this.airborneStartMs > 150) || staleAirborne) {
+        this.jumpPhase = 'GROUNDED';
+        if (staleAirborne && coreLift > jumpLiftThreshold * 0.5) {
+          // User permanently moved higher/closer; smoothly re-anchor baseline so it never locks
+          ref.coreY = lerp(ref.coreY, coreY, 0.45);
+          ref.shoulderY = lerp(ref.shoulderY, shoulderY, 0.45);
+          ref.noseY = lerp(ref.noseY, noseY, 0.45);
+        }
+      }
     }
-    const isJumping = nowMs <= this.jumpLatchUntilMs;
 
-    // 3. Duck / Squat (DUCK) with 280ms latch
-    const duckDropThreshold = clamp(ref.scale * 0.22, 0.050, 0.14);
+    const isJumping = nowMs <= this.jumpEmitUntilMs;
+
+    // 3. Duck / Squat (DUCK) using upper-body drop relative to calibrated standing posture
+    const duckEnterThreshold = clamp(ref.shoulderWidth * 0.29, 0.062, 0.145);
+    const duckExitThreshold = duckEnterThreshold * 0.58;
+    const coreDrop = coreY - ref.coreY;
     const shoulderDrop = shoulderY - ref.shoulderY;
-    const noseDrop = nose.y - ref.noseY;
-    const isDuckPose =
-      shoulderDrop > duckDropThreshold &&
-      (vis(nose) < 0.3 || noseDrop > duckDropThreshold * 0.85);
+    const noseDrop = noseY - ref.noseY;
 
-    if (isDuckPose) {
-      this.duckLatchUntilMs = nowMs + 280;
+    if (!this.isDuckLatched) {
+      if (
+        !isJumping &&
+        coreDrop >= duckEnterThreshold &&
+        shoulderDrop >= duckEnterThreshold * 0.7 &&
+        noseDrop >= duckEnterThreshold * 0.65
+      ) {
+        this.isDuckLatched = true;
+        this.duckLatchUntilMs = nowMs + 240;
+      }
+    } else {
+      if (coreDrop < duckExitThreshold && nowMs > this.duckLatchUntilMs) {
+        this.isDuckLatched = false;
+      } else if (coreDrop >= duckExitThreshold) {
+        this.duckLatchUntilMs = nowMs + 160;
+      }
     }
-    const isDucking = !isJumping && (isDuckPose || nowMs <= this.duckLatchUntilMs);
+    const isDucking = !isJumping && this.isDuckLatched;
 
     // 4. Punch (PUNCH) with 420ms latch
     let lWristSpeed = 0;
     let rWristSpeed = 0;
 
     if (this.prevLWrist) {
-      lWristSpeed = Math.hypot(lWrist.x - this.prevLWrist.x, lWrist.y - this.prevLWrist.y) / dtSec;
+      lWristSpeed =
+        Math.hypot(lWrist.x - this.prevLWrist.x, lWrist.y - this.prevLWrist.y) / dtSec;
     }
     if (this.prevRWrist) {
-      rWristSpeed = Math.hypot(rWrist.x - this.prevRWrist.x, rWrist.y - this.prevRWrist.y) / dtSec;
+      rWristSpeed =
+        Math.hypot(rWrist.x - this.prevRWrist.x, rWrist.y - this.prevRWrist.y) / dtSec;
     }
 
     const lArmReach = Math.hypot(lWrist.x - lShoulder.x, lWrist.y - lShoulder.y);
@@ -329,12 +489,12 @@ export class FullBodyMotionDetector {
     const isHandsUp =
       vis(lWrist) > 0.35 &&
       vis(rWrist) > 0.35 &&
-      lWrist.y < lShoulder.y - 0.04 &&
-      rWrist.y < rShoulder.y - 0.04;
+      lWrist.y < lShoulder.y - 0.045 &&
+      rWrist.y < rShoulder.y - 0.045;
 
-    // 6. Run In Place (RUN_IN_PLACE) - 650ms sliding window
+    // 6. Run In Place (RUN_IN_PLACE) - rhythmic bounce or visible knee alternation
     const kneeDiff =
-      vis(lKnee) > 0.25 && vis(rKnee) > 0.25 ? Math.abs(lKnee.y - rKnee.y) : 0;
+      vis(lKnee) > 0.42 && vis(rKnee) > 0.42 ? Math.abs(lKnee.y - rKnee.y) : 0;
     this.runWindow.push({ t: nowMs, shoulderY, kneeDiff });
     while (this.runWindow.length > 0 && nowMs - this.runWindow[0].t > 650) {
       this.runWindow.shift();
@@ -343,22 +503,38 @@ export class FullBodyMotionDetector {
     let minShoulder = shoulderY;
     let maxShoulder = shoulderY;
     let maxKneeDiff = 0;
-    for (const sample of this.runWindow) {
+    let dirChanges = 0;
+    let prevDir = 0;
+    for (let i = 0; i < this.runWindow.length; i++) {
+      const sample = this.runWindow[i];
       if (sample.shoulderY < minShoulder) minShoulder = sample.shoulderY;
       if (sample.shoulderY > maxShoulder) maxShoulder = sample.shoulderY;
       if (sample.kneeDiff > maxKneeDiff) maxKneeDiff = sample.kneeDiff;
+      if (i > 0) {
+        const diff = sample.shoulderY - this.runWindow[i - 1].shoulderY;
+        const dir = diff > 0.0025 ? 1 : diff < -0.0025 ? -1 : 0;
+        if (dir !== 0 && prevDir !== 0 && dir !== prevDir) {
+          dirChanges += 1;
+        }
+        if (dir !== 0) prevDir = dir;
+      }
     }
     const shoulderAmp = maxShoulder - minShoulder;
+    const runMinAmp = clamp(ref.shoulderWidth * 0.11, 0.02, 0.04);
     const isRunningInPlace =
+      !isJumping &&
       !isDucking &&
-      ((shoulderAmp >= 0.018 && shoulderAmp <= 0.11) || maxKneeDiff > 0.045);
+      ((shoulderAmp >= runMinAmp && shoulderAmp <= 0.11 && dirChanges >= 2) ||
+        maxKneeDiff > 0.055);
 
     // 7. Freeze (FREEZE) - 500ms energy window, >= 420ms continuous still
     const noseDelta = this.prevNose
-      ? Math.abs(nose.x - this.prevNose.x) + Math.abs(nose.y - this.prevNose.y)
+      ? Math.abs(rawNoseX - this.prevNose.x) + Math.abs(noseY - this.prevNose.y)
       : 0;
     const shoulderDelta =
-      this.prevShoulderY !== null ? Math.abs(shoulderY - this.prevShoulderY) : 0;
+      this.coreHistory.length >= 2
+        ? Math.abs(shoulderY - this.coreHistory[this.coreHistory.length - 2].shoulderY)
+        : 0;
     const frameEnergy =
       noseDelta + shoulderDelta + (lWristSpeed + rWristSpeed) * dtSec * 0.25;
 
@@ -380,27 +556,31 @@ export class FullBodyMotionDetector {
     const isFrozen =
       this.freezeStartMs !== null && nowMs - this.freezeStartMs >= 420;
 
-    // Slow baseline adaptation when child stands still in center
-    if (
-      coreVisible &&
-      avgEnergy < 0.015 &&
+    // Gentle baseline adaptation whenever player stands calm vertically (prevents slow drift locks!)
+    const calmVertical =
+      this.jumpPhase === 'GROUNDED' &&
       !isJumping &&
       !isDucking &&
-      lane === 'CENTER'
-    ) {
-      ref.centerX = 0.992 * ref.centerX + 0.008 * centerX;
-      ref.noseY = 0.992 * ref.noseY + 0.008 * nose.y;
-      ref.shoulderY = 0.992 * ref.shoulderY + 0.008 * shoulderY;
-      ref.hipY = 0.992 * ref.hipY + 0.008 * hipY;
-      ref.shoulderWidth = 0.992 * ref.shoulderWidth + 0.008 * shoulderWidth;
-      ref.torsoHeight = 0.992 * ref.torsoHeight + 0.008 * torsoHeight;
-      ref.scale = clamp(Math.max(ref.torsoHeight, ref.shoulderWidth * 1.2), 0.12, 0.45);
+      Math.abs(effectiveUpVel) < 0.09 &&
+      Math.abs(coreLift) < jumpLiftThreshold * 0.85 &&
+      Math.abs(coreDrop) < duckEnterThreshold * 0.7;
+
+    if (calmVertical) {
+      ref.noseY = lerp(ref.noseY, noseY, 0.015);
+      ref.shoulderY = lerp(ref.shoulderY, shoulderY, 0.015);
+      ref.coreY = lerp(ref.coreY, coreY, 0.015);
+      ref.hipY = lerp(ref.hipY, hipY, 0.012);
+      ref.shoulderWidth = lerp(ref.shoulderWidth, shoulderWidth, 0.01);
+      ref.torsoHeight = lerp(ref.torsoHeight, torsoHeight, 0.01);
+      ref.scale = clamp(ref.shoulderWidth * 1.45, 0.14, 0.45);
+      if (lane === 'CENTER' && avgEnergy < 0.016) {
+        ref.centerX = lerp(ref.centerX, centerX, 0.01);
+      }
     }
 
     // Update previous frame state
     this.prevTimestampMs = nowMs;
-    this.prevShoulderY = shoulderY;
-    this.prevNose = { x: nose.x, y: nose.y };
+    this.prevNose = { x: rawNoseX, y: noseY };
     this.prevLWrist = { x: lWrist.x, y: lWrist.y };
     this.prevRWrist = { x: rWrist.x, y: rWrist.y };
 
@@ -414,7 +594,6 @@ export class FullBodyMotionDetector {
     if (isRunningInPlace) activeActions.push('RUN_IN_PLACE');
     if (isFrozen) activeActions.push('FREEZE');
 
-    // Priority order for primary visual indicator
     let primaryAction: MotionAction | 'IDLE' = 'IDLE';
     if (isJumping) primaryAction = 'JUMP';
     else if (isDucking) primaryAction = 'DUCK';

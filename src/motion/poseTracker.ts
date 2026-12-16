@@ -12,12 +12,15 @@ const LOCAL_MODEL_URL = '/api/mediapipe/pose_landmarker_lite.task';
 const CDN_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
-const SKELETON_CONNECTIONS: Array<[number, number]> = [
+const UPPER_BODY_CONNECTIONS: Array<[number, number]> = [
   [11, 12],
   [11, 13],
   [13, 15],
   [12, 14],
   [14, 16],
+];
+
+const LOWER_BODY_CONNECTIONS: Array<[number, number]> = [
   [11, 23],
   [12, 24],
   [23, 24],
@@ -199,10 +202,36 @@ function drawSkeletonOnCtx(
   ctx.lineCap = 'round';
   ctx.strokeStyle = activeColor;
 
-  for (const [a, b] of SKELETON_CONNECTIONS) {
+  // Connect head (0) smoothly to shoulder midpoint so upper-body skeleton always reads clearly
+  const nose = landmarks[0];
+  const ls = landmarks[11];
+  const rs = landmarks[12];
+  if (
+    (nose?.visibility ?? 0) >= 0.3 &&
+    (ls?.visibility ?? 0) >= 0.3 &&
+    (rs?.visibility ?? 0) >= 0.3
+  ) {
+    ctx.beginPath();
+    ctx.moveTo(nose.x * width, nose.y * height);
+    ctx.lineTo(((ls.x + rs.x) * 0.5) * width, ((ls.y + rs.y) * 0.5) * height);
+    ctx.stroke();
+  }
+
+  for (const [a, b] of UPPER_BODY_CONNECTIONS) {
     const p1 = landmarks[a];
     const p2 = landmarks[b];
-    if ((p1?.visibility ?? 0) < 0.22 || (p2?.visibility ?? 0) < 0.22) continue;
+    if ((p1?.visibility ?? 0) < 0.25 || (p2?.visibility ?? 0) < 0.25) continue;
+    ctx.beginPath();
+    ctx.moveTo(p1.x * width, p1.y * height);
+    ctx.lineTo(p2.x * width, p2.y * height);
+    ctx.stroke();
+  }
+
+  for (const [a, b] of LOWER_BODY_CONNECTIONS) {
+    const p1 = landmarks[a];
+    const p2 = landmarks[b];
+    if ((p1?.visibility ?? 0) < 0.42 || (p2?.visibility ?? 0) < 0.42) continue;
+    if (p1.y > 0.99 || p2.y > 0.99) continue;
     ctx.beginPath();
     ctx.moveTo(p1.x * width, p1.y * height);
     ctx.lineTo(p2.x * width, p2.y * height);
@@ -211,7 +240,9 @@ function drawSkeletonOnCtx(
 
   for (const idx of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26]) {
     const p = landmarks[idx];
-    if ((p?.visibility ?? 0) < 0.22) continue;
+    const minVis = idx >= 23 ? 0.42 : 0.25;
+    if ((p?.visibility ?? 0) < minVis) continue;
+    if (idx >= 23 && p.y > 0.99) continue;
     ctx.fillStyle = idx === 0 ? headColor : '#ffffff';
     ctx.beginPath();
     ctx.arc(p.x * width, p.y * height, idx === 0 ? 7 : 5, 0, Math.PI * 2);
