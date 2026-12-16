@@ -54,6 +54,17 @@ const ARCHETYPE_BY_GAME: Partial<Record<GameId, Omit<ShowcaseGamePreset, 'id' | 
     secondaryActionLabel: '⬇️ Pasar Semáforo',
     summary: 'Sprint urbano de 30 segundos por la avenida esquivando coches, furgonetas y semáforos.',
   },
+  'action-fit-city': {
+    archetype: 'runner-clouds',
+    primaryHex: '#F59E0B',
+    secondaryHex: '#06B6D4',
+    skyHex: '#1E293B',
+    floorHex: '#0F172A',
+    accentHex: '#EF4444',
+    actionLabel: '⚡ ¡Pies Rápidos!',
+    secondaryActionLabel: '⬇️ Sentadilla Láser',
+    summary: 'Cardio HIIT cinematográfico en 1ª persona con emboscada en ventana, láseres de drones y boxeo.',
+  },
   'huida-jurasica-jungla': {
     archetype: 'runner-jungle-trex',
     primaryHex: '#0EA5E9',

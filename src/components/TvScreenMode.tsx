@@ -71,6 +71,9 @@ const SpeedRun3DGame = lazy(() =>
 const CitySpeedRun3DGame = lazy(() =>
   import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
 );
+const ActionFitCityGame = lazy(() =>
+  import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
+);
 const JurassicEscapeGame = lazy(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
@@ -1322,6 +1325,16 @@ export function TvScreenMode({
               />
             ) : activeGame === 'speed-run-ciudad' ? (
               <CitySpeedRun3DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'action-fit-city' ? (
+              <ActionFitCityGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}

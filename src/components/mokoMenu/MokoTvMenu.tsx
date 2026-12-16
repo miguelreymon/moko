@@ -1449,6 +1449,28 @@ export function MokoTvMenu({
                 type="button"
                 onClick={() => {
                   setModal('none');
+                  onLaunchGame('action-fit-city');
+                }}
+                className="text-left rounded-3xl border-4 border-[#F59E0B] bg-gradient-to-b from-slate-900 to-slate-800 hover:brightness-110 p-5 shadow-[0_6px_0_#92400E] transition-transform hover:scale-[1.02] cursor-pointer space-y-2 text-white"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F59E0B] text-slate-950 text-[11px] font-extrabold">
+                  FITNESS ACCIÓN · 1ª PERSONA
+                </span>
+                <div className="font-display text-xl font-extrabold text-white">
+                  🔥 Action Fit: Misión Ciudad
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Cardio HIIT cinematográfico: emboscada en ventana a tus pies, láseres de dron y boxeo 3D.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-amber-400">
+                  ¡Empezar Misión HIIT! →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
                   onLaunchGame('speed-run-ciudad');
                 }}
                 className="text-left rounded-3xl border-4 border-[#0284C7] bg-gradient-to-b from-cyan-100 to-sky-100 hover:brightness-105 p-5 shadow-[0_6px_0_#0369A1] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"

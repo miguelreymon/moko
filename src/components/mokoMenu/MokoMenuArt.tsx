@@ -227,6 +227,44 @@ export function MokoCardIllustration({ gameId }: { gameId: GameId }) {
     );
   }
 
+  if (gameId === 'action-fit-city') {
+    return (
+      <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">
+        <defs>
+          <linearGradient id="afCityDusk" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#0F172A" />
+            <stop offset="60%" stopColor="#1E293B" />
+            <stop offset="100%" stopColor="#EA580C" />
+          </linearGradient>
+        </defs>
+        <rect width="320" height="180" fill="url(#afCityDusk)" />
+        {/* Urban skyline */}
+        <rect x="8" y="28" width="52" height="122" rx="3" fill="#0F172A" />
+        <rect x="64" y="48" width="44" height="102" rx="3" fill="#1E293B" />
+        <rect x="214" y="24" width="54" height="126" rx="3" fill="#0F172A" />
+        <rect x="272" y="42" width="42" height="108" rx="3" fill="#1E293B" />
+        {/* Lit Ambush Window */}
+        <rect x="226" y="48" width="30" height="24" rx="2" fill="#FDE047" />
+        <circle cx="241" cy="59" r="6" fill="#0F172A" />
+        {/* Tracer streaks to road */}
+        <line x1="234" y1="64" x2="146" y2="152" stroke="#FACC15" strokeWidth="3" strokeDasharray="8 6" />
+        <line x1="238" y1="66" x2="178" y2="158" stroke="#F59E0B" strokeWidth="2.5" strokeDasharray="6 6" />
+        {/* Road perspective */}
+        <polygon points="74,180 128,104 192,104 246,180" fill="#1E293B" />
+        <line x1="160" y1="108" x2="160" y2="176" stroke="#F59E0B" strokeWidth="3.5" strokeDasharray="10 8" />
+        {/* Assault drone silhouette */}
+        <ellipse cx="160" cy="64" rx="26" ry="11" fill="#0F172A" stroke="#06B6D4" strokeWidth="2.5" />
+        <circle cx="160" cy="64" r="5" fill="#EF4444" />
+        <line x1="88" y1="92" x2="232" y2="92" stroke="#EF4444" strokeWidth="3.5" opacity="0.9" />
+        {/* Tactical HUD label */}
+        <rect x="12" y="12" width="96" height="22" rx="6" fill="#F59E0B" />
+        <text x="60" y="27" textAnchor="middle" fill="#0F172A" fontSize="11" fontWeight="900">
+          HIIT · 1ª PERS
+        </text>
+      </svg>
+    );
+  }
+
   if (gameId === 'speed-run-ciudad') {
     return (
       <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">
