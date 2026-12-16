@@ -467,6 +467,9 @@ export class PorteroWorld3D {
 
   private leftGlove: ReturnType<typeof createGoalkeeperGloveModel>;
   private rightGlove: ReturnType<typeof createGoalkeeperGloveModel>;
+  private p2LeftGlove: ReturnType<typeof createGoalkeeperGloveModel>;
+  private p2RightGlove: ReturnType<typeof createGoalkeeperGloveModel>;
+  private isTwoPlayers: boolean;
   private goalFrameGroup = new THREE.Group();
   private crowdBodyInst: THREE.InstancedMesh | null = null;
   private crowdEyesInst: THREE.InstancedMesh | null = null;
@@ -663,16 +666,31 @@ export class PorteroWorld3D {
       this.buildMokoStadium();
     }
 
-    // Two semi-transparent Goalkeeper Gloves in front of the camera (z = 2.6)
-    // In 2P mode, right glove is Moko Red so J1 = Blue Glove, J2 = Red Glove!
+    // Semi-transparent Goalkeeper Gloves in front of the camera (z ~ 2.6)
+    // J1 always wears 2 Moko Blue gloves; in 2P mode J2 also wears 2 Moko Red gloves on the same goal!
+    this.isTwoPlayers = playerCount === 2;
     this.leftGlove = createGoalkeeperGloveModel('left', 0x1166ff);
-    this.rightGlove = createGoalkeeperGloveModel(
-      'right',
-      playerCount === 2 ? 0xf03a17 : 0x1166ff,
+    this.rightGlove = createGoalkeeperGloveModel('right', 0x1166ff);
+    this.p2LeftGlove = createGoalkeeperGloveModel('left', 0xf03a17);
+    this.p2RightGlove = createGoalkeeperGloveModel('right', 0xf03a17);
+
+    if (this.isTwoPlayers) {
+      this.leftGlove.group.position.set(-2.15, 1.35, 2.6);
+      this.rightGlove.group.position.set(-0.75, 1.35, 2.6);
+    } else {
+      this.leftGlove.group.position.set(-1.1, 1.35, 2.6);
+      this.rightGlove.group.position.set(1.1, 1.35, 2.6);
+    }
+    this.p2LeftGlove.group.position.set(0.75, 1.35, 2.55);
+    this.p2RightGlove.group.position.set(2.15, 1.35, 2.55);
+    this.p2LeftGlove.group.visible = this.isTwoPlayers;
+    this.p2RightGlove.group.visible = this.isTwoPlayers;
+    this.scene.add(
+      this.leftGlove.group,
+      this.rightGlove.group,
+      this.p2LeftGlove.group,
+      this.p2RightGlove.group,
     );
-    this.leftGlove.group.position.set(-1.1, 1.35, 2.6);
-    this.rightGlove.group.position.set(1.1, 1.35, 2.6);
-    this.scene.add(this.leftGlove.group, this.rightGlove.group);
 
     if (enableStrikers) {
       this.strikers = new MokoStrikersController(
@@ -720,7 +738,11 @@ export class PorteroWorld3D {
 
   public setPlayerColors(playerCount: 1 | 2): void {
     if (this.disposed) return;
-    this.rightGlove.shellMat.color.setHex(playerCount === 2 ? 0xf03a17 : 0x1166ff);
+    this.isTwoPlayers = playerCount === 2;
+    this.leftGlove.shellMat.color.setHex(0x1166ff);
+    this.rightGlove.shellMat.color.setHex(0x1166ff);
+    this.p2LeftGlove.group.visible = this.isTwoPlayers;
+    this.p2RightGlove.group.visible = this.isTwoPlayers;
   }
 
   private setupLighting(): void {
@@ -1498,12 +1520,23 @@ export class PorteroWorld3D {
     balls: BallVisualState[];
     leftGlove: GloveTargetState;
     rightGlove: GloveTargetState;
+    p2LeftGlove?: GloveTargetState;
+    p2RightGlove?: GloveTargetState;
     nowMs: number;
     dtSec: number;
     freezeStrikers?: boolean;
   }): void {
     if (this.disposed) return;
-    const { balls, leftGlove, rightGlove, nowMs, dtSec, freezeStrikers = false } = params;
+    const {
+      balls,
+      leftGlove,
+      rightGlove,
+      p2LeftGlove,
+      p2RightGlove,
+      nowMs,
+      dtSec,
+      freezeStrikers = false,
+    } = params;
     this.scaler.recordFrame(dtSec * 1000);
 
     if (this.crowdCheer > 0) {
@@ -1558,16 +1591,17 @@ export class PorteroWorld3D {
       f.mesh.rotation.y = f.baseRotY + Math.sin(nowMs * 0.005 + f.phase) * 0.22;
     }
 
-    // 2. Smoothly position Left & Right semi-transparent gloves
+    // 2. Smoothly position Left & Right semi-transparent gloves (2 in 1P, 4 in 2P)
     const updateGloveRig = (
       rig: ReturnType<typeof createGoalkeeperGloveModel>,
       target: GloveTargetState,
+      baseZ: number,
     ) => {
       rig.group.position.x = THREE.MathUtils.damp(rig.group.position.x, target.x, 18, dtSec);
       rig.group.position.y = THREE.MathUtils.damp(rig.group.position.y, target.y, 18, dtSec);
       rig.group.position.z = THREE.MathUtils.damp(
         rig.group.position.z,
-        2.6 - target.recoil * 0.35,
+        baseZ - target.recoil * 0.35,
         18,
         dtSec,
       );
@@ -1583,8 +1617,17 @@ export class PorteroWorld3D {
       rig.shellMat.emissive.setHex(target.flash > 0.05 ? 0xfacc15 : 0x000000);
       rig.shellMat.emissiveIntensity = target.flash * 0.7;
     };
-    updateGloveRig(this.leftGlove, leftGlove);
-    updateGloveRig(this.rightGlove, rightGlove);
+    updateGloveRig(this.leftGlove, leftGlove, 2.6);
+    updateGloveRig(this.rightGlove, rightGlove, 2.6);
+    if (this.isTwoPlayers && p2LeftGlove && p2RightGlove) {
+      this.p2LeftGlove.group.visible = true;
+      this.p2RightGlove.group.visible = true;
+      updateGloveRig(this.p2LeftGlove, p2LeftGlove, 2.55);
+      updateGloveRig(this.p2RightGlove, p2RightGlove, 2.55);
+    } else {
+      this.p2LeftGlove.group.visible = false;
+      this.p2RightGlove.group.visible = false;
+    }
 
     // 3. Update active 3D soccer balls & speed trails (zero allocations via rig pool)
     for (const [id, rig] of this.ballRigs.entries()) {
@@ -1728,6 +1771,8 @@ export class PorteroWorld3D {
 
     this.leftGlove.materials.forEach((m) => m.dispose());
     this.rightGlove.materials.forEach((m) => m.dispose());
+    this.p2LeftGlove.materials.forEach((m) => m.dispose());
+    this.p2RightGlove.materials.forEach((m) => m.dispose());
     this.strikers?.dispose();
     this.strikers = null;
 

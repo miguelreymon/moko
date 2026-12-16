@@ -179,10 +179,17 @@ export function MobileControllerMode({
       } else if (action === 'RESUME_GAME') {
         sendRemoteCommand({ type: 'RESUME_GAME' });
         showVoiceToast('Voz: «Seguir jugando» · Reanudando partida');
+      } else if (action === 'PLAY_AGAIN_YES') {
+        handlePlayAgainFromRemote();
+        showVoiceToast('Voz: «Sí» · ¡Empezando de nuevo!');
+      } else if (action === 'PLAY_AGAIN_NO') {
+        handleBackToMenuFromRemote();
+        showVoiceToast('Voz: «No» · Volviendo al menú');
       }
     },
     [
       handleBackToMenuFromRemote,
+      handlePlayAgainFromRemote,
       sendRemoteCommand,
       showVoiceToast,
     ],
@@ -190,6 +197,7 @@ export function MobileControllerMode({
 
   const voice = useMobileVoiceCommands({
     active: Boolean(joinedRoom),
+    allowFinishReply: tvGameState?.status === 'FINISHED',
     onAction: handleVoiceAction,
   });
 

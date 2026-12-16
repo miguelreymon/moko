@@ -37,7 +37,7 @@ interface EnergySample {
   energy: number;
 }
 
-const CALIBRATION_TARGET_FRAMES = 16;
+const CALIBRATION_TARGET_FRAMES = 12;
 const SKELETON_INDICES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26] as const;
 
 function clamp(val: number, min: number, max: number): number {
@@ -130,7 +130,7 @@ export class FullBodyMotionDetector {
     });
 
     const coreVisible =
-      vis(lShoulder) >= 0.35 && vis(rShoulder) >= 0.35 && vis(nose) >= 0.35;
+      vis(lShoulder) >= 0.28 && vis(rShoulder) >= 0.28 && vis(nose) >= 0.28;
 
     const shoulderCenterX = (lShoulder.x + rShoulder.x) / 2;
     const hipsVisible = vis(lHip) >= 0.25 && vis(rHip) >= 0.25;
@@ -149,10 +149,10 @@ export class FullBodyMotionDetector {
       let calStatus: CalibrationStatus = 'SEARCHING';
 
       if (coreVisible) {
-        const uprightHeadAboveShoulders = shoulderY > nose.y + 0.025;
+        const uprightHeadAboveShoulders = shoulderY > nose.y + 0.02;
         const shouldersLevel =
           Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.14, shoulderWidth * 0.72);
-        const insideFrame = centerX >= 0.08 && centerX <= 0.92;
+        const insideFrame = centerX >= 0.05 && centerX <= 0.95;
 
         if (!uprightHeadAboveShoulders || !shouldersLevel || !insideFrame) {
           calStatus = 'NOT_VERTICAL';
@@ -164,8 +164,8 @@ export class FullBodyMotionDetector {
           const prev = this.calibrationSamples[this.calibrationSamples.length - 1];
           const isSteady =
             !prev ||
-            (Math.abs(shoulderY - prev.shoulderY) < 0.035 &&
-              Math.abs(centerX - prev.centerX) < 0.045);
+            (Math.abs(shoulderY - prev.shoulderY) < 0.045 &&
+              Math.abs(centerX - prev.centerX) < 0.055);
 
           if (!isSteady) {
             calStatus = 'HOLD_STILL';

@@ -63,9 +63,9 @@ async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
         },
         runningMode: 'VIDEO',
         numPoses,
-        minPoseDetectionConfidence: numPoses === 2 ? 0.42 : 0.48,
-        minPosePresenceConfidence: numPoses === 2 ? 0.42 : 0.48,
-        minTrackingConfidence: numPoses === 2 ? 0.44 : 0.5,
+        minPoseDetectionConfidence: numPoses === 2 ? 0.36 : 0.48,
+        minPosePresenceConfidence: numPoses === 2 ? 0.36 : 0.48,
+        minTrackingConfidence: numPoses === 2 ? 0.38 : 0.5,
       });
       return delegate === 'GPU' ? withTimeout(task, 15000) : task;
     };

@@ -73,15 +73,14 @@ function mapSkeletonToPorteroHands(
 ): {
   left: { x: number; y: number } | null;
   right: { x: number; y: number } | null;
-  bestDual: { x: number; y: number } | null;
 } {
   const frame = channel.extractRaw(pts, nowMs);
   if (!frame.left && !frame.right) {
-    return { left: null, right: null, bestDual: null };
+    return { left: null, right: null };
   }
 
-  const armGainX = isDualMode ? 1.85 : 1.38;
-  const offsetGainX = isDualMode ? 0.38 : 0.85;
+  const armGainX = isDualMode ? 1.32 : 1.38;
+  const offsetGainX = 0.85;
 
   const mapPoint = (p: MiniSkeletonPoint) => {
     const relX = (p.x - frame.shCenterX) * armGainX + (frame.shCenterX - 0.5) * offsetGainX;
@@ -93,9 +92,8 @@ function mapSkeletonToPorteroHands(
 
   const left = frame.left ? mapPoint(frame.left) : null;
   const right = frame.right ? mapPoint(frame.right) : null;
-  const bestDual = isDualMode ? channel.pickDualHand(frame, left, right) : null;
 
-  return { left, right, bestDual };
+  return { left, right };
 }
 
 function SuperPorteroLogoSvg() {
@@ -259,16 +257,30 @@ export function SuperPorteroGame({
   if (telemetryP1) telP1Ref.current = telemetryP1;
   if (telemetryP2) telP2Ref.current = telemetryP2;
 
-  // Glove target states (world space)
+  // Glove target states (world space: 2 blue gloves for J1, +2 red gloves for J2 in 2P mode)
   const leftGloveRef = useRef<GloveTargetState>({
-    x: -1.1,
+    x: playerCount === 2 ? -2.15 : -1.1,
     y: 1.4,
     flash: 0,
     recoil: 0,
     tiltZ: 0.14,
   });
   const rightGloveRef = useRef<GloveTargetState>({
-    x: 1.1,
+    x: playerCount === 2 ? -0.75 : 1.1,
+    y: 1.4,
+    flash: 0,
+    recoil: 0,
+    tiltZ: -0.14,
+  });
+  const p2LeftGloveRef = useRef<GloveTargetState>({
+    x: 0.75,
+    y: 1.4,
+    flash: 0,
+    recoil: 0,
+    tiltZ: 0.14,
+  });
+  const p2RightGloveRef = useRef<GloveTargetState>({
+    x: 2.15,
     y: 1.4,
     flash: 0,
     recoil: 0,
@@ -317,6 +329,15 @@ export function SuperPorteroGame({
 
   useEffect(() => {
     worldRef.current?.setPlayerColors(playerCount);
+    if (playerCount === 2) {
+      leftGloveRef.current.x = -2.15;
+      rightGloveRef.current.x = -0.75;
+      p2LeftGloveRef.current.x = 0.75;
+      p2RightGloveRef.current.x = 2.15;
+    } else {
+      leftGloveRef.current.x = -1.1;
+      rightGloveRef.current.x = 1.1;
+    }
   }, [playerCount]);
 
   // Subscribe to telemetry bus for hand skeleton landmarks
@@ -736,19 +757,25 @@ export function SuperPorteroGame({
       );
 
       const smooth = 1 - Math.exp(-38 * dt);
-      if (isDual) {
-        // 2P Co-op: P1 controls Left Blue Glove, P2 controls Right Red Glove (locked active hand with hysteresis)
-        const h1 = hands1.bestDual;
-        const h2 = hands2.bestDual;
-        if (h1) {
-          leftGloveRef.current.x += (h1.x - leftGloveRef.current.x) * smooth;
-          leftGloveRef.current.y += (h1.y - leftGloveRef.current.y) * smooth;
+      if (isDual && hasCamHands) {
+        // 2P Same-Goal Mode: P1 wears 2 Blue Gloves, P2 wears 2 Red Gloves (all 4 gloves on same field)
+        if (hands1.left) {
+          leftGloveRef.current.x += (hands1.left.x - leftGloveRef.current.x) * smooth;
+          leftGloveRef.current.y += (hands1.left.y - leftGloveRef.current.y) * smooth;
         }
-        if (h2) {
-          rightGloveRef.current.x += (h2.x - rightGloveRef.current.x) * smooth;
-          rightGloveRef.current.y += (h2.y - rightGloveRef.current.y) * smooth;
+        if (hands1.right) {
+          rightGloveRef.current.x += (hands1.right.x - rightGloveRef.current.x) * smooth;
+          rightGloveRef.current.y += (hands1.right.y - rightGloveRef.current.y) * smooth;
         }
-      } else if (hands1.left || hands1.right) {
+        if (hands2.left) {
+          p2LeftGloveRef.current.x += (hands2.left.x - p2LeftGloveRef.current.x) * smooth;
+          p2LeftGloveRef.current.y += (hands2.left.y - p2LeftGloveRef.current.y) * smooth;
+        }
+        if (hands2.right) {
+          p2RightGloveRef.current.x += (hands2.right.x - p2RightGloveRef.current.x) * smooth;
+          p2RightGloveRef.current.y += (hands2.right.y - p2RightGloveRef.current.y) * smooth;
+        }
+      } else if (!isDual && (hands1.left || hands1.right)) {
         if (hands1.left) {
           leftGloveRef.current.x += (hands1.left.x - leftGloveRef.current.x) * smooth;
           leftGloveRef.current.y += (hands1.left.y - leftGloveRef.current.y) * smooth;
@@ -762,33 +789,81 @@ export function SuperPorteroGame({
         const centerX = (pointerPosRef.current.x - 0.5) * 6.0;
         const centerY = clamp(2.85 - pointerPosRef.current.y * 2.35, 0.45, 2.95);
         const halfSpread = pointerPosRef.current.spread ? 1.15 : 0.62;
-        leftGloveRef.current.x = clamp(centerX - halfSpread, -3.15, 3.15);
-        leftGloveRef.current.y = centerY;
-        rightGloveRef.current.x = clamp(centerX + halfSpread, -3.15, 3.15);
-        rightGloveRef.current.y = centerY;
+        if (isDual && pointerPosRef.current.spread) {
+          p2LeftGloveRef.current.x = clamp(centerX - 0.55, -3.15, 3.15);
+          p2LeftGloveRef.current.y = centerY;
+          p2RightGloveRef.current.x = clamp(centerX + 0.55, -3.15, 3.15);
+          p2RightGloveRef.current.y = centerY;
+        } else {
+          leftGloveRef.current.x = clamp(centerX - halfSpread, -3.15, 3.15);
+          leftGloveRef.current.y = centerY;
+          rightGloveRef.current.x = clamp(centerX + halfSpread, -3.15, 3.15);
+          rightGloveRef.current.y = centerY;
+        }
       }
 
-      // Keyboard nudges (always responsive for desktop testing)
+      // Keyboard nudges (WASD = P1 Blue gloves, Arrows = P1 right glove in 1P or P2 Red gloves in 2P)
       const ks = keyStateRef.current;
       const keySpeed = 4.6 * dt;
-      if (ks.a) leftGloveRef.current.x = clamp(leftGloveRef.current.x - keySpeed, -3.15, 3.15);
-      if (ks.d) leftGloveRef.current.x = clamp(leftGloveRef.current.x + keySpeed, -3.15, 3.15);
-      if (ks.w) leftGloveRef.current.y = clamp(leftGloveRef.current.y + keySpeed, 0.45, 3.05);
-      if (ks.s) leftGloveRef.current.y = clamp(leftGloveRef.current.y - keySpeed, 0.45, 3.05);
-      if (ks.left) rightGloveRef.current.x = clamp(rightGloveRef.current.x - keySpeed, -3.15, 3.15);
-      if (ks.right) rightGloveRef.current.x = clamp(rightGloveRef.current.x + keySpeed, -3.15, 3.15);
-      if (ks.up) rightGloveRef.current.y = clamp(rightGloveRef.current.y + keySpeed, 0.45, 3.05);
-      if (ks.down) rightGloveRef.current.y = clamp(rightGloveRef.current.y - keySpeed, 0.45, 3.05);
+      if (isDual) {
+        if (ks.a) {
+          leftGloveRef.current.x = clamp(leftGloveRef.current.x - keySpeed, -3.15, 3.15);
+          rightGloveRef.current.x = clamp(rightGloveRef.current.x - keySpeed, -3.15, 3.15);
+        }
+        if (ks.d) {
+          leftGloveRef.current.x = clamp(leftGloveRef.current.x + keySpeed, -3.15, 3.15);
+          rightGloveRef.current.x = clamp(rightGloveRef.current.x + keySpeed, -3.15, 3.15);
+        }
+        if (ks.w) {
+          leftGloveRef.current.y = clamp(leftGloveRef.current.y + keySpeed, 0.45, 3.05);
+          rightGloveRef.current.y = clamp(rightGloveRef.current.y + keySpeed, 0.45, 3.05);
+        }
+        if (ks.s) {
+          leftGloveRef.current.y = clamp(leftGloveRef.current.y - keySpeed, 0.45, 3.05);
+          rightGloveRef.current.y = clamp(rightGloveRef.current.y - keySpeed, 0.45, 3.05);
+        }
+        if (ks.left) {
+          p2LeftGloveRef.current.x = clamp(p2LeftGloveRef.current.x - keySpeed, -3.15, 3.15);
+          p2RightGloveRef.current.x = clamp(p2RightGloveRef.current.x - keySpeed, -3.15, 3.15);
+        }
+        if (ks.right) {
+          p2LeftGloveRef.current.x = clamp(p2LeftGloveRef.current.x + keySpeed, -3.15, 3.15);
+          p2RightGloveRef.current.x = clamp(p2RightGloveRef.current.x + keySpeed, -3.15, 3.15);
+        }
+        if (ks.up) {
+          p2LeftGloveRef.current.y = clamp(p2LeftGloveRef.current.y + keySpeed, 0.45, 3.05);
+          p2RightGloveRef.current.y = clamp(p2RightGloveRef.current.y + keySpeed, 0.45, 3.05);
+        }
+        if (ks.down) {
+          p2LeftGloveRef.current.y = clamp(p2LeftGloveRef.current.y - keySpeed, 0.45, 3.05);
+          p2RightGloveRef.current.y = clamp(p2RightGloveRef.current.y - keySpeed, 0.45, 3.05);
+        }
+      } else {
+        if (ks.a) leftGloveRef.current.x = clamp(leftGloveRef.current.x - keySpeed, -3.15, 3.15);
+        if (ks.d) leftGloveRef.current.x = clamp(leftGloveRef.current.x + keySpeed, -3.15, 3.15);
+        if (ks.w) leftGloveRef.current.y = clamp(leftGloveRef.current.y + keySpeed, 0.45, 3.05);
+        if (ks.s) leftGloveRef.current.y = clamp(leftGloveRef.current.y - keySpeed, 0.45, 3.05);
+        if (ks.left) rightGloveRef.current.x = clamp(rightGloveRef.current.x - keySpeed, -3.15, 3.15);
+        if (ks.right) rightGloveRef.current.x = clamp(rightGloveRef.current.x + keySpeed, -3.15, 3.15);
+        if (ks.up) rightGloveRef.current.y = clamp(rightGloveRef.current.y + keySpeed, 0.45, 3.05);
+        if (ks.down) rightGloveRef.current.y = clamp(rightGloveRef.current.y - keySpeed, 0.45, 3.05);
+      }
 
       // Gentle hand tilt based on screen side
       leftGloveRef.current.tiltZ = clamp(-leftGloveRef.current.x * 0.08 + 0.1, -0.35, 0.35);
       rightGloveRef.current.tiltZ = clamp(-rightGloveRef.current.x * 0.08 - 0.1, -0.35, 0.35);
+      p2LeftGloveRef.current.tiltZ = clamp(-p2LeftGloveRef.current.x * 0.08 + 0.1, -0.35, 0.35);
+      p2RightGloveRef.current.tiltZ = clamp(-p2RightGloveRef.current.x * 0.08 - 0.1, -0.35, 0.35);
 
       // Decay glove flash & recoil
       leftGloveRef.current.flash = Math.max(0, leftGloveRef.current.flash - dt * 3.4);
       leftGloveRef.current.recoil = Math.max(0, leftGloveRef.current.recoil - dt * 4.5);
       rightGloveRef.current.flash = Math.max(0, rightGloveRef.current.flash - dt * 3.4);
       rightGloveRef.current.recoil = Math.max(0, rightGloveRef.current.recoil - dt * 4.5);
+      p2LeftGloveRef.current.flash = Math.max(0, p2LeftGloveRef.current.flash - dt * 3.4);
+      p2LeftGloveRef.current.recoil = Math.max(0, p2LeftGloveRef.current.recoil - dt * 4.5);
+      p2RightGloveRef.current.flash = Math.max(0, p2RightGloveRef.current.flash - dt * 3.4);
+      p2RightGloveRef.current.recoil = Math.max(0, p2RightGloveRef.current.recoil - dt * 4.5);
 
       // 2. Gameplay Timer, Ball Spawning & Save/Goal Detection
       if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
@@ -851,34 +926,55 @@ export function SuperPorteroGame({
               b.y = Math.max(0.42, b.y + b.vy * dt);
               b.z += b.vz * dt;
 
-              // Check collision when ball reaches the glove plane (z around 2.0..3.1)
+              // Check collision when ball reaches the glove plane (z around 2.0..3.1) across all active gloves (2 in 1P, 4 in 2P)
               if (b.z >= GLOVE_PLANE_Z - 0.65 && b.z <= GLOVE_PLANE_Z + 0.55) {
-                const distL = Math.hypot(
-                  b.x - leftGloveRef.current.x,
-                  b.y - leftGloveRef.current.y,
-                );
-                const distR = Math.hypot(
-                  b.x - rightGloveRef.current.x,
-                  b.y - rightGloveRef.current.y,
-                );
-
                 const HIT_RADIUS = 0.88;
-                if (distL <= HIT_RADIUS || distR <= HIT_RADIUS) {
+                let closestGlove: GloveTargetState | null = null;
+                let closestPlayer: 1 | 2 = 1;
+                let closestDist = Infinity;
+
+                const d1L = Math.hypot(b.x - leftGloveRef.current.x, b.y - leftGloveRef.current.y);
+                if (d1L <= HIT_RADIUS && d1L < closestDist) {
+                  closestDist = d1L;
+                  closestGlove = leftGloveRef.current;
+                  closestPlayer = 1;
+                }
+                const d1R = Math.hypot(b.x - rightGloveRef.current.x, b.y - rightGloveRef.current.y);
+                if (d1R <= HIT_RADIUS && d1R < closestDist) {
+                  closestDist = d1R;
+                  closestGlove = rightGloveRef.current;
+                  closestPlayer = 1;
+                }
+                if (playerCountRef.current === 2) {
+                  const d2L = Math.hypot(b.x - p2LeftGloveRef.current.x, b.y - p2LeftGloveRef.current.y);
+                  if (d2L <= HIT_RADIUS && d2L < closestDist) {
+                    closestDist = d2L;
+                    closestGlove = p2LeftGloveRef.current;
+                    closestPlayer = 2;
+                  }
+                  const d2R = Math.hypot(b.x - p2RightGloveRef.current.x, b.y - p2RightGloveRef.current.y);
+                  if (d2R <= HIT_RADIUS && d2R < closestDist) {
+                    closestDist = d2R;
+                    closestGlove = p2RightGloveRef.current;
+                    closestPlayer = 2;
+                  }
+                }
+
+                if (closestGlove) {
                   b.resolved = true;
                   b.fadeTimer = 0.55;
 
-                  const savedByRight = distR < distL;
-                  const glove = savedByRight ? rightGloveRef.current : leftGloveRef.current;
-                  glove.flash = 1;
-                  glove.recoil = 1;
+                  closestGlove.flash = 1;
+                  closestGlove.recoil = 1;
 
                   // Rebound outward onto the pitch
                   b.vz = -11.5;
                   b.vy = 3.2 + Math.random() * 2.2;
-                  b.vx = (b.x - glove.x) * 4.5;
+                  b.vx = (b.x - closestGlove.x) * 4.5;
 
                   const pts = b.isGolden ? 2 : 1;
-                  if (playerCountRef.current === 2 && savedByRight) {
+                  const savedByP2 = playerCountRef.current === 2 && closestPlayer === 2;
+                  if (savedByP2) {
                     saves2Ref.current += pts;
                     setSavesP2(saves2Ref.current);
                   } else {
@@ -892,16 +988,17 @@ export function SuperPorteroGame({
                     b.x,
                     b.y,
                     GLOVE_PLANE_Z,
-                    b.isGolden ? '#FACC15' : savedByRight && playerCountRef.current === 2 ? '#FF3B24' : '#38BDF8',
+                    b.isGolden ? '#FACC15' : savedByP2 ? '#FF3B24' : '#38BDF8',
                   );
                   if (variant === 'strikers') world.notifyStrikerOutcome('saved');
                   soundFx.playGoalSave();
+                  const playerTag = playerCountRef.current === 2 ? (savedByP2 ? ' J2' : ' J1') : '';
                   showBanner(
                     b.isGolden
-                      ? '¡BALÓN DE ORO! +2'
+                      ? `¡BALÓN DE ORO${playerTag}! +2`
                       : comboRef.current >= 3
-                        ? `¡PARADÓN x${comboRef.current}!`
-                        : '¡PARADA! +1',
+                        ? `¡PARADÓN${playerTag} x${comboRef.current}!`
+                        : `¡PARADA${playerTag}! +1`,
                     b.isGolden ? 'gold' : 'save',
                   );
                 }
@@ -971,6 +1068,8 @@ export function SuperPorteroGame({
         balls: ballsRef.current,
         leftGlove: leftGloveRef.current,
         rightGlove: rightGloveRef.current,
+        p2LeftGlove: p2LeftGloveRef.current,
+        p2RightGlove: p2RightGloveRef.current,
         nowMs: now,
         dtSec: dt,
         freezeStrikers: phaseRef.current === 'PAUSED' || externalPausedRef.current,
@@ -1046,18 +1145,18 @@ export function SuperPorteroGame({
           fullscreenLayout ? 'pr-40 sm:pr-44' : ''
         }`}
       >
-        {/* Top-Left: Blue Spiky Moko Points Capsule */}
+        {/* Top-Left: Blue & Red Moko Saves Capsules */}
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">
+          <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-4 sm:pr-5 py-1 shadow-[0_5px_0_#002280]">
             <div className="scale-90 -my-2 -ml-1">
               <BlueHudHead />
             </div>
             <div className="leading-none text-center">
               <div className="font-cartoon text-[10px] sm:text-xs font-bold uppercase tracking-wider text-sky-100">
-                Puntos
+                {playerCount === 2 ? 'J1 · Paradas' : 'Puntos'}
               </div>
               <div
-                className="font-cartoon tabular-nums text-3xl sm:text-4xl font-bold text-white leading-none"
+                className="font-cartoon tabular-nums text-2xl sm:text-4xl font-bold text-white leading-none"
                 style={{ textShadow: '0 2px 0 #002280' }}
               >
                 {savesP1}
@@ -1066,16 +1165,16 @@ export function SuperPorteroGame({
           </div>
 
           {playerCount === 2 && (
-            <div className="flex items-center gap-2 bg-gradient-to-b from-[#FF5232] to-[#DC2626] border-[3px] border-[#FCA5A5] rounded-full pl-2 pr-4 py-1 shadow-[0_5px_0_#7F1D1D]">
+            <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#FF5232] to-[#DC2626] border-[3px] border-[#FCA5A5] rounded-full pl-2 pr-4 sm:pr-5 py-1 shadow-[0_5px_0_#7F1D1D]">
               <div className="scale-90 -my-2 -ml-1">
                 <RedHudHead />
               </div>
               <div className="leading-none text-center">
-                <div className="font-cartoon text-[10px] font-bold uppercase text-rose-100">
-                  J2
+                <div className="font-cartoon text-[10px] sm:text-xs font-bold uppercase tracking-wider text-rose-100">
+                  J2 · Paradas
                 </div>
                 <div
-                  className="font-cartoon tabular-nums text-2xl sm:text-3xl font-bold text-white leading-none"
+                  className="font-cartoon tabular-nums text-2xl sm:text-4xl font-bold text-white leading-none"
                   style={{ textShadow: '0 2px 0 #7F1D1D' }}
                 >
                   {savesP2}
@@ -1316,7 +1415,7 @@ export function SuperPorteroGame({
                 }`}
               >
                 <Users className="w-4 h-4" />
-                2 Jugadores (1 Guante c/u)
+                2 Jugadores (4 Guantes)
               </button>
             </div>
 
@@ -1404,24 +1503,53 @@ export function SuperPorteroGame({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-sky-50 border-[3px] border-[#0044CC] rounded-2xl p-3 shadow-[0_4px_0_#002280]">
-                <div className="font-cartoon text-xs font-bold uppercase text-[#0044CC]">
-                  Paradas
+            {playerCount === 2 ? (
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="bg-sky-50 border-[3px] border-[#0044CC] rounded-2xl p-2.5 shadow-[0_4px_0_#002280]">
+                  <div className="font-cartoon text-[11px] font-bold uppercase text-[#0044CC]">
+                    🔵 J1
+                  </div>
+                  <div className="font-cartoon text-3xl font-bold text-[#003399] tabular-nums">
+                    {savesP1}
+                  </div>
                 </div>
-                <div className="font-cartoon text-4xl font-bold text-[#003399] tabular-nums">
-                  {totalSaves}
+                <div className="bg-rose-50 border-[3px] border-[#DC2626] rounded-2xl p-2.5 shadow-[0_4px_0_#7F1D1D]">
+                  <div className="font-cartoon text-[11px] font-bold uppercase text-[#DC2626]">
+                    🔴 J2
+                  </div>
+                  <div className="font-cartoon text-3xl font-bold text-[#991B1B] tabular-nums">
+                    {savesP2}
+                  </div>
+                </div>
+                <div className="bg-amber-50 border-[3px] border-[#F59E0B] rounded-2xl p-2.5 shadow-[0_4px_0_#B45309]">
+                  <div className="font-cartoon text-[11px] font-bold uppercase text-[#B45309]">
+                    Récord
+                  </div>
+                  <div className="font-cartoon text-3xl font-bold text-[#B45309] tabular-nums">
+                    {bestScore}
+                  </div>
                 </div>
               </div>
-              <div className="bg-amber-50 border-[3px] border-[#F59E0B] rounded-2xl p-3 shadow-[0_4px_0_#B45309]">
-                <div className="font-cartoon text-xs font-bold uppercase text-[#B45309]">
-                  Récord
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-sky-50 border-[3px] border-[#0044CC] rounded-2xl p-3 shadow-[0_4px_0_#002280]">
+                  <div className="font-cartoon text-xs font-bold uppercase text-[#0044CC]">
+                    Paradas
+                  </div>
+                  <div className="font-cartoon text-4xl font-bold text-[#003399] tabular-nums">
+                    {totalSaves}
+                  </div>
                 </div>
-                <div className="font-cartoon text-4xl font-bold text-[#B45309] tabular-nums">
-                  {bestScore}
+                <div className="bg-amber-50 border-[3px] border-[#F59E0B] rounded-2xl p-3 shadow-[0_4px_0_#B45309]">
+                  <div className="font-cartoon text-xs font-bold uppercase text-[#B45309]">
+                    Récord
+                  </div>
+                  <div className="font-cartoon text-4xl font-bold text-[#B45309] tabular-nums">
+                    {bestScore}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <div className="space-y-2.5">
               <button
