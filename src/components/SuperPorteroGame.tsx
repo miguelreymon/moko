@@ -232,6 +232,7 @@ export function SuperPorteroGame({
         : 'super-goalkeeper';
   const mountRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<PorteroWorld3D | null>(null);
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [phase, setPhase] = useState<Phase>('READY');
   const [porteroMode, setPorteroMode] = useState<PorteroMode>('match');
@@ -431,6 +432,23 @@ export function SuperPorteroGame({
     });
   }, [variant]);
 
+  const getOrCreateBgm = useCallback((): HTMLAudioElement | null => {
+    if (variant !== '2d' || typeof window === 'undefined') return null;
+    if (!bgmAudioRef.current) {
+      const probe = document.createElement('audio');
+      const supportsOpus = probe.canPlayType('audio/webm; codecs="opus"') !== '';
+      const audio = new Audio(
+        supportsOpus ? '/assets/audio/la-atajo.webm' : '/assets/audio/la-atajo.mp3',
+      );
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = 0.34;
+      audio.muted = soundFx.isMuted();
+      bgmAudioRef.current = audio;
+    }
+    return bgmAudioRef.current;
+  }, [variant]);
+
   const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
     onComplete: startGameImmediate,
     externalPaused,
@@ -438,9 +456,67 @@ export function SuperPorteroGame({
 
   const startGame = useCallback(() => {
     if (!isCountingDown) {
+      const bgm = getOrCreateBgm();
+      if (bgm) {
+        bgm.muted = soundFx.isMuted();
+        if (bgm.paused) {
+          bgm.currentTime = 0;
+          bgm.play().catch(() => {});
+        }
+      }
       beginCountdown();
     }
-  }, [beginCountdown, isCountingDown]);
+  }, [beginCountdown, getOrCreateBgm, isCountingDown]);
+
+  // Keep lightweight streaming stadium music synced with play/pause/mute/unmount
+  useEffect(() => {
+    if (variant !== '2d') {
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+        bgmAudioRef.current.src = '';
+        bgmAudioRef.current = null;
+      }
+      return;
+    }
+
+    const shouldPlay = (phase === 'PLAYING' || isCountingDown) && !externalPaused;
+    if (shouldPlay) {
+      const bgm = getOrCreateBgm();
+      if (bgm) {
+        bgm.muted = soundFx.isMuted();
+        if (bgm.paused) {
+          bgm.play().catch(() => {});
+        }
+      }
+    } else if (bgmAudioRef.current) {
+      bgmAudioRef.current.pause();
+      if (phase === 'READY' || phase === 'FINISHED') {
+        bgmAudioRef.current.currentTime = 0;
+      }
+    }
+  }, [variant, phase, isCountingDown, externalPaused, getOrCreateBgm]);
+
+  useEffect(() => {
+    const unsubscribeMute = soundFx.onMuteChange((isMuted) => {
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.muted = isMuted;
+      }
+    });
+    return () => {
+      unsubscribeMute();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+        bgmAudioRef.current.removeAttribute('src');
+        bgmAudioRef.current.load();
+        bgmAudioRef.current = null;
+      }
+    };
+  }, []);
 
   useRemoteGameCommands({
     onStartGame: () => {
@@ -979,11 +1055,7 @@ export function SuperPorteroGame({
       )}
 
       {/* TOP HUD (Exact match to diseño1: Points Capsule + SÚPER PORTERO Logo + Stopwatch & Pause) */}
-      <div
-        className={`pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2 ${
-          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
-        }`}
-      >
+      <div className="pointer-events-none absolute top-2.5 inset-x-3 sm:top-4 sm:inset-x-6 z-20 flex items-start justify-between gap-2">
         {/* Top-Left: Blue Spiky Moko Points Capsule */}
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2 sm:gap-3 bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-2 pr-5 py-1 shadow-[0_5px_0_#002280]">

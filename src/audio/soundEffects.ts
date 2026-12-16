@@ -1,13 +1,24 @@
 class SoundEffectsEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private muteListeners = new Set<(muted: boolean) => void>();
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    this.muteListeners.forEach((listener) => {
+      listener(muted);
+    });
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public onMuteChange(listener: (muted: boolean) => void): () => void {
+    this.muteListeners.add(listener);
+    return () => {
+      this.muteListeners.delete(listener);
+    };
   }
 
   public close(): void {

@@ -96,6 +96,17 @@
   contain: layout style;
 }
 
+.moko-stage-adventures {
+  position: relative;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  font-size: min(1vw, 1.7778vh);
+  background: url('/assets/aistudio/Men__Moko__Aventuras_y_Juegos_2f5b0fbe.png') center / 100% 100% no-repeat;
+  overflow: hidden;
+  user-select: none;
+  contain: layout style;
+}
+
 .moko-item {
   position: absolute;
   border: 0;
@@ -103,8 +114,12 @@
   background-color: transparent;
   background-image: url('/assets/moko-menu-bg.png');
   background-repeat: no-repeat;
-  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1);
+  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.18s ease, filter 0.18s ease;
   will-change: transform;
+}
+
+.moko-item-adventures {
+  background-image: url('/assets/aistudio/Men__Moko__Aventuras_y_Juegos_2f5b0fbe.png');
 }
 
 .moko-tile {
