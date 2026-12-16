@@ -653,7 +653,7 @@ export async function startPoseTrackingSession(options: {
         }
         const isStationary =
           sig === prevEmitSig &&
-          maxSkelDelta < 0.002 &&
+          maxSkelDelta < 0.0008 &&
           p1Packet.calibrated &&
           p1Packet.primaryAction === 'IDLE' &&
           (!p1Packet.p2 || (p1Packet.p2.calibrated && p1Packet.p2.primaryAction === 'IDLE'));

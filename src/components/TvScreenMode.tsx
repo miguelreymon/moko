@@ -1486,6 +1486,7 @@ export function TvScreenMode({
                 onLaunchGame={handleLaunchGame}
                 onStartCup={handleStartCup}
                 onBackToMenu={navigateCleanMenu}
+                mobileConnected={presence.mobileConnected}
                 externalCategory={uiSync.hubCategory}
                 onCategoryChange={(hubCategory) =>
                   setUiSync((prev) => ({ ...prev, hubCategory }))

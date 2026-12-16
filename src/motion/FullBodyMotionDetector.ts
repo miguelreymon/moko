@@ -123,8 +123,8 @@ export class FullBodyMotionDetector {
     const skeleton: MiniSkeletonPoint[] = SKELETON_INDICES.map((idx) => {
       const lm = landmarks[idx];
       return {
-        x: Math.round(lm.x * 1000) / 1000,
-        y: Math.round(lm.y * 1000) / 1000,
+        x: Math.round(lm.x * 10000) / 10000,
+        y: Math.round(lm.y * 10000) / 10000,
         v: Math.round((lm.visibility ?? 0) * 100) / 100,
       };
     });

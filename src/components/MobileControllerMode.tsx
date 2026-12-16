@@ -76,6 +76,39 @@ function isGoalkeeperGame(game: GameId): boolean {
   );
 }
 
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  mozFullScreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+};
+
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+};
+
+function isDocumentFullscreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as FullscreenDocument;
+  return Boolean(
+    doc.fullscreenElement ||
+      doc.webkitFullscreenElement ||
+      doc.mozFullScreenElement ||
+      doc.msFullscreenElement,
+  );
+}
+
+function isStandaloneFullscreenApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return Boolean(
+    nav.standalone ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches ||
+      window.matchMedia?.('(display-mode: standalone)').matches,
+  );
+}
+
 export function MobileControllerMode({
   initialRoomCode = '',
   onBack,
@@ -117,7 +150,8 @@ export function MobileControllerMode({
   const voiceBannerTimerRef = useRef<number | null>(null);
   const lastPacketRef = useRef<TelemetryPacket | null>(null);
   const stabilityReadyRef = useRef(false);
-  const autoFsAttemptedRef = useRef(false);
+  const lastFsAttemptMsRef = useRef(0);
+  const fsInFlightRef = useRef(false);
 
   const sendRemoteCommand = useCallback((command: RemoteCommand) => {
     wsClientRef.current?.sendRemoteCommand(command);
@@ -204,7 +238,7 @@ export function MobileControllerMode({
   const stability = usePhoneStability({
     enabled: Boolean(joinedRoom),
     cameraReady,
-    holdMs: 3000,
+    holdMs: 500,
     onStabilityChange: (fixed) => {
       stabilityReadyRef.current = fixed;
       const base: TelemetryPacket = lastPacketRef.current ?? {
@@ -228,32 +262,126 @@ export function MobileControllerMode({
     stabilityReadyRef.current = stability.isFixedAndPrepared;
   }, [stability.isFixedAndPrepared]);
 
-  const enterImmersiveFullscreen = useCallback(async () => {
-    if (autoFsAttemptedRef.current && document.fullscreenElement) return;
-    autoFsAttemptedRef.current = true;
-    try {
-      const el = document.documentElement as HTMLElement & {
-        webkitRequestFullscreen?: () => Promise<void>;
-      };
-      if (!document.fullscreenElement) {
-        if (el.requestFullscreen) {
+  const enterImmersiveFullscreen = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastFsAttemptMsRef.current < 180) return;
+    if (fsInFlightRef.current) return;
+    lastFsAttemptMsRef.current = now;
+
+    if (!isDocumentFullscreen() && !isStandaloneFullscreenApp()) {
+      fsInFlightRef.current = true;
+      try {
+        const rootEl = document.documentElement as FullscreenElement;
+        const bodyEl = document.body as FullscreenElement;
+        if (rootEl.requestFullscreen) {
           try {
-            await el.requestFullscreen({ navigationUI: 'hide' });
+            await rootEl.requestFullscreen({ navigationUI: 'hide' });
           } catch {
-            await el.requestFullscreen();
+            await rootEl.requestFullscreen();
           }
-        } else if (el.webkitRequestFullscreen) {
-          await el.webkitRequestFullscreen();
+        } else if (rootEl.webkitRequestFullscreen) {
+          await Promise.resolve(rootEl.webkitRequestFullscreen());
+        } else if (rootEl.mozRequestFullScreen) {
+          await Promise.resolve(rootEl.mozRequestFullScreen());
+        } else if (rootEl.msRequestFullscreen) {
+          await Promise.resolve(rootEl.msRequestFullscreen());
+        } else if (bodyEl?.requestFullscreen) {
+          await bodyEl.requestFullscreen();
         }
+      } catch {
+        // Mobile browsers without PWA install block fullscreen until first touch
+        try {
+          window.scrollTo(0, 1);
+        } catch {
+          // Ignore scroll error
+        }
+      } finally {
+        fsInFlightRef.current = false;
       }
+    }
+
+    try {
       const orientation = screen.orientation as
         | { lock?: (mode: string) => Promise<void> }
         | undefined;
       orientation?.lock?.('landscape')?.catch(() => {});
     } catch {
-      // Ignore fullscreen denial on restricted mobile browsers (e.g. iOS Safari)
+      // Ignore orientation lock denial
     }
   }, []);
+
+  // Lock outer document viewport & eliminate browser pull-to-refresh / native scrollbars while in Mobile Mode
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    html.classList.add('moko-mobile-immersive');
+    body.classList.add('moko-mobile-immersive');
+    return () => {
+      html.classList.remove('moko-mobile-immersive');
+      body.classList.remove('moko-mobile-immersive');
+    };
+  }, []);
+
+  // Automatically enter fullscreen on QR join, when TV connects, and seamlessly on first interaction anywhere
+  useEffect(() => {
+    if (!joinedRoom) return;
+
+    void enterImmersiveFullscreen(true);
+
+    const handleUserActivation = () => {
+      if (!isDocumentFullscreen()) {
+        void enterImmersiveFullscreen(false);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !isDocumentFullscreen()) {
+        void enterImmersiveFullscreen(true);
+      }
+    };
+
+    window.addEventListener('touchend', handleUserActivation, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('pointerup', handleUserActivation, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('click', handleUserActivation, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('keydown', handleUserActivation, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.removeEventListener('touchend', handleUserActivation, {
+        capture: true,
+      });
+      window.removeEventListener('pointerup', handleUserActivation, {
+        capture: true,
+      });
+      window.removeEventListener('click', handleUserActivation, {
+        capture: true,
+      });
+      window.removeEventListener('keydown', handleUserActivation, {
+        capture: true,
+      });
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [joinedRoom, enterImmersiveFullscreen]);
+
+  // Re-attempt fullscreen automatically the moment WebSocket/TV pairing completes
+  useEffect(() => {
+    if (!joinedRoom) return;
+    if (wsConnected || presence?.tvConnected) {
+      void enterImmersiveFullscreen(true);
+    }
+  }, [joinedRoom, wsConnected, presence?.tvConnected, enterImmersiveFullscreen]);
 
   useEffect(() => {
     return () => {
@@ -435,7 +563,7 @@ export function MobileControllerMode({
     }
     setErrorMsg(null);
     void requestDeviceMotionAccess();
-    void enterImmersiveFullscreen();
+    void enterImmersiveFullscreen(true);
     setJoinedRoom(cleaned);
   };
 
@@ -619,14 +747,7 @@ export function MobileControllerMode({
   }
 
   return (
-    <div
-      onPointerDownCapture={() => {
-        if (!autoFsAttemptedRef.current && !document.fullscreenElement) {
-          void enterImmersiveFullscreen();
-        }
-      }}
-      className="fixed inset-0 z-40 w-screen h-dvh bg-black text-slate-50 overflow-hidden select-none"
-    >
+    <div className="fixed inset-0 z-40 w-screen h-[100dvh] bg-black text-slate-50 overflow-hidden overscroll-none select-none touch-manipulation">
       {/* Continuously Mounted Full-Bleed Camera + Pose Skeleton Layer (instant swap on Countdown) */}
       <video
         ref={videoRef}
@@ -652,7 +773,7 @@ export function MobileControllerMode({
       {mobileSurface === 'motion' && (
         <>
           {/* Top Floating Bar */}
-          <div className="absolute top-2.5 inset-x-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+          <div className="absolute top-[max(0.625rem,env(safe-area-inset-top))] left-[max(0.625rem,env(safe-area-inset-left))] right-[max(0.625rem,env(safe-area-inset-right))] z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
             <div className="pointer-events-auto flex items-center gap-1.5 bg-slate-950/80 border border-slate-700/80 rounded-2xl px-2 py-1.5 shadow-xl">
               <button
                 type="button"
@@ -871,7 +992,7 @@ export function MobileControllerMode({
 
           {/* Bottom Floating Live Action + Score HUD */}
           {cameraReady && isAnyCalibrated && (
-            <div className="pointer-events-none absolute bottom-2.5 inset-x-2.5 z-20 flex items-end justify-between gap-2">
+            <div className="pointer-events-none absolute bottom-[max(0.625rem,env(safe-area-inset-bottom))] left-[max(0.625rem,env(safe-area-inset-left))] right-[max(0.625rem,env(safe-area-inset-right))] z-20 flex items-end justify-between gap-2">
               <div className="bg-slate-950/80 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl max-w-[65%]">
                 <div className="text-[10px] text-slate-300 font-semibold">
                   {camMode === 'dual'
@@ -968,7 +1089,7 @@ export function MobileControllerMode({
             }}
           >
             {/* Clean Touch Remote Top Header (zero overlapping floating pills, zero expand button) */}
-            <header className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#002880]/92 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
+            <header className="shrink-0 pt-[max(0.625rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-5 pb-2.5 bg-[#002880]/92 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1091,9 +1212,9 @@ export function MobileControllerMode({
                     <Lock className="w-3 h-3 shrink-0" />
                     <span>
                       {stability.isFixedAndPrepared
-                        ? 'Puntero TV activo'
+                        ? '✋ Levanta la mano en TV'
                         : cameraReady && stability.isCurrentlyStill
-                          ? `Fija ${stability.secondsRemaining}s...`
+                          ? 'Preparando cámara...'
                           : 'Modo táctil directo'}
                     </span>
                   </div>
@@ -1147,7 +1268,7 @@ export function MobileControllerMode({
             </div>
 
             {/* Scrollable Games & Tournament Cups Grid */}
-            <main className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-5">
+            <main className="flex-1 overflow-y-auto overscroll-contain px-3 sm:px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-5">
               {(selectedCategory === 'todos' || selectedCategory === 'torneos') && (
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1258,7 +1379,7 @@ export function MobileControllerMode({
             }}
           >
             {/* Active Game Remote Header Bar */}
-            <header className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#002880]/90 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
+            <header className="shrink-0 pt-[max(0.625rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-5 pb-2.5 bg-[#002880]/90 border-b-[3px] border-[#60A5FA] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1354,7 +1475,7 @@ export function MobileControllerMode({
             )}
 
             {/* Focused Active Game Mode & Countdown Launcher */}
-            <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
+            <main className="flex-1 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <div className="max-w-3xl mx-auto space-y-4 pb-4">
                 <div className="bg-white border-[4px] border-[#0044CC] rounded-[28px] overflow-hidden shadow-[0_10px_0_#002280] text-slate-900">
                   {/* Top Selected Game Banner */}

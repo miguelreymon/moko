@@ -28,11 +28,11 @@ interface UsePhoneStabilityOptions {
   onStabilityChange?: (fixedAndPrepared: boolean) => void;
 }
 
-const ROTATION_THRESHOLD_DEG_PER_SEC = 4.2;
-const LINEAR_ACCEL_THRESHOLD = 0.45;
-const GRAVITY_DELTA_THRESHOLD = 0.52;
-const ORIENTATION_DELTA_DEG = 2.0;
-const TOUCH_COOLDOWN_MS = 2200;
+const ROTATION_THRESHOLD_DEG_PER_SEC = 18.0;
+const LINEAR_ACCEL_THRESHOLD = 2.0;
+const GRAVITY_DELTA_THRESHOLD = 1.6;
+const ORIENTATION_DELTA_DEG = 8.0;
+const TOUCH_COOLDOWN_MS = 1300;
 
 function angleDeltaDeg(a: number, b: number): number {
   let diff = Math.abs(a - b) % 360;
@@ -72,7 +72,7 @@ export async function requestDeviceMotionAccess(): Promise<boolean> {
 export function usePhoneStability({
   enabled,
   cameraReady,
-  holdMs = 3000,
+  holdMs = 500,
   onStabilityChange,
 }: UsePhoneStabilityOptions): PhoneStabilityState {
   const [sensorStatus, setSensorStatus] = useState<MotionSensorStatus>(() =>
@@ -273,7 +273,7 @@ export function usePhoneStability({
       setIsCurrentlyStill(stillNow);
       setMovingNow(isMovingNow);
 
-      if (!cameraReadyRef.current || !sensorHeardRef.current || recentTouch) {
+      if (!cameraReadyRef.current || recentTouch) {
         setStabilityProgress(0);
         setSecondsRemaining(Math.ceil(targetHold / 1000));
         if (fixedRef.current) {
@@ -284,7 +284,9 @@ export function usePhoneStability({
         return;
       }
 
-      const elapsed = Math.max(0, now - lastMovementMsRef.current);
+      const elapsed = sensorHeardRef.current
+        ? Math.max(0, now - lastMovementMsRef.current)
+        : Math.max(targetHold, now - lastTouchMsRef.current);
       const frac = Math.min(1, elapsed / targetHold);
       const remSec = Math.max(0, Math.ceil((targetHold - elapsed) / 1000));
       setStabilityProgress(frac);

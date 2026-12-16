@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  type RefObject,
   useCallback,
   useEffect,
   useMemo,
@@ -10,14 +9,14 @@ import {
 import { Award, Grid2X2, Play, Trophy, Users, X } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import { MOKO_GAMES_CATALOG, type MokoGameCatalogEntry } from '../data/mokoGamesCatalog';
+import { useHandMenuCursor } from '../hooks/useHandMenuCursor';
 import type {
   GameId,
-  MiniSkeletonPoint,
   TorneosCategoryId,
   TorneosModalId,
 } from '../types/game';
 import { loadMokoProgress } from '../utils/mokoProgress';
-import { liveTelemetryBus } from '../utils/telemetryBus';
+import { HandMenuCursorOverlay } from './HandMenuCursorOverlay';
 
 export interface TournamentCup {
   id: string;
@@ -286,84 +285,6 @@ const CATEGORY_QUICK_GAMES: Record<
   ],
 };
 
-function clamp01(v: number): number {
-  return Math.max(0.02, Math.min(0.98, v));
-}
-
-const HAND_DWELL_RING_RADIUS = 38;
-const HAND_DWELL_RING_CIRCUMFERENCE = 2 * Math.PI * HAND_DWELL_RING_RADIUS;
-
-function MokoBlueHandCursor({
-  tapping,
-  hovering,
-  ringCircleRef,
-}: {
-  tapping: boolean;
-  hovering: boolean;
-  ringCircleRef: RefObject<SVGCircleElement | null>;
-}) {
-  return (
-    <div className="relative select-none pointer-events-none">
-      {tapping && (
-        <span className="absolute left-0 top-0 w-24 h-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-[#FACC15] bg-white/35 animate-ping" />
-      )}
-      <svg
-        viewBox="0 0 96 96"
-        className={`absolute left-0 top-0 w-24 h-24 -translate-x-1/2 -translate-y-1/2 transition-opacity duration-150 drop-shadow-[0_0_8px_rgba(250,204,21,0.55)] ${
-          hovering ? 'opacity-100' : 'opacity-0'
-        }`}
-        aria-hidden="true"
-      >
-        <circle
-          cx="48"
-          cy="48"
-          r={HAND_DWELL_RING_RADIUS}
-          fill="rgba(15,23,42,0.22)"
-          stroke="rgba(255,255,255,0.45)"
-          strokeWidth="7"
-        />
-        <circle
-          ref={ringCircleRef}
-          cx="48"
-          cy="48"
-          r={HAND_DWELL_RING_RADIUS}
-          fill="none"
-          stroke="#FDE047"
-          strokeWidth="7"
-          strokeLinecap="round"
-          strokeDasharray={HAND_DWELL_RING_CIRCUMFERENCE}
-          strokeDashoffset={HAND_DWELL_RING_CIRCUMFERENCE}
-          transform="rotate(-90 48 48)"
-        />
-      </svg>
-      <div className="relative -translate-x-[42%] -translate-y-[16%]">
-        <svg
-          viewBox="0 0 84 96"
-          className={`w-16 h-18 sm:w-20 sm:h-22 drop-shadow-[0_6px_10px_rgba(0,25,90,0.45)] transition-transform duration-100 ${
-            tapping ? 'scale-75 rotate-[-10deg]' : hovering ? 'scale-105' : 'scale-100'
-          }`}
-          aria-hidden="true"
-        >
-          <path
-            d="M25,74 L17,84 L32,82 L37,92 L46,83 L58,90 L57,76 Z"
-            fill="#0044CC"
-            stroke="#FFFFFF"
-            strokeWidth="3.5"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M32,10 C32,4 44,4 44,10 L44,36 C47,33 54,34 55,40 C58,38 65,39 65,46 C69,45 74,49 73,56 L70,69 C68,78 58,83 45,83 C32,83 24,76 20,66 L12,52 C8,46 15,39 21,44 L29,51 L29,12 C29,11 32,10 32,10 Z"
-            fill={hovering ? '#2575FF' : '#1166FF'}
-            stroke="#FFFFFF"
-            strokeWidth="4.5"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </div>
-    </div>
-  );
-}
-
 function CatalogCardThumb({ entry }: { entry: MokoGameCatalogEntry }) {
   const [failed, setFailed] = useState(false);
 
@@ -394,6 +315,7 @@ interface TorneosHubGameProps {
   onStartCup: (cup: TournamentCup) => void;
   onBackToMenu: () => void;
   disableHandCursor?: boolean;
+  mobileConnected?: boolean;
   externalCategory?: TorneosCategoryId;
   onCategoryChange?: (category: TorneosCategoryId) => void;
   externalModal?: TorneosModalId;
@@ -407,6 +329,7 @@ export function TorneosHubGame({
   onStartCup,
   onBackToMenu,
   disableHandCursor = false,
+  mobileConnected = false,
   externalCategory,
   onCategoryChange,
   externalModal,
@@ -466,15 +389,15 @@ export function TorneosHubGame({
     onModalChangeRef.current?.(next);
   }, []);
 
-  const [handActive, setHandActive] = useState(false);
-  const [handHovering, setHandHovering] = useState(false);
-  const [handTapping, setHandTapping] = useState(false);
-
   const pressTimerRef = useRef<number | null>(null);
   const launchTimerRef = useRef<number | null>(null);
-  const cursorElRef = useRef<HTMLDivElement | null>(null);
-  const ringCircleRef = useRef<SVGCircleElement | null>(null);
-  const latestSkelRef = useRef<{ pts: MiniSkeletonPoint[]; at: number } | null>(null);
+
+  const handCursor = useHandMenuCursor({
+    disabled: disableHandCursor,
+    mobileConnected,
+    hoverIndexAttr: 'data-moko2-idx',
+    onFocusIndex: (idx) => setFocusedIdx(idx),
+  });
 
   useEffect(() => {
     return () => {
@@ -594,197 +517,6 @@ export function TorneosHubGame({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activateStageItem, activeModal, focusedIdx, onBackToMenu]);
-
-  // Mobile hand-skeleton air cursor support matching Moko Main Menu
-  useEffect(() => {
-    if (disableHandCursor) {
-      latestSkelRef.current = null;
-      setHandActive(false);
-      setHandHovering(false);
-      setHandTapping(false);
-      return;
-    }
-
-    const pushSkel = (
-      pkt: {
-        playerSlot?: 1 | 2;
-        skeleton?: MiniSkeletonPoint[];
-        handPointerReady?: boolean;
-      } | null,
-    ) => {
-      if (!pkt || pkt.playerSlot === 2) return;
-      if (pkt.handPointerReady !== true) {
-        latestSkelRef.current = null;
-        return;
-      }
-      if (pkt.skeleton && pkt.skeleton.length >= 7) {
-        latestSkelRef.current = { pts: pkt.skeleton, at: performance.now() };
-      }
-    };
-    pushSkel(liveTelemetryBus.getLatest(1));
-    const unsub = liveTelemetryBus.subscribeTelemetry(pushSkel);
-
-    let rafId = 0;
-    let lastMs = performance.now();
-    let smoothX = 0.5;
-    let smoothY = 0.5;
-    let activeSide: 'left' | 'right' = 'right';
-    let lastClickMs = 0;
-    let dwellStartMs = 0;
-    let lastHoveredEl: HTMLElement | null = null;
-    let wasActive = false;
-    let wasHovering = false;
-    let tapFlashUntil = 0;
-
-    const setRingProgress = (frac: number) => {
-      const circle = ringCircleRef.current;
-      if (!circle) return;
-      const clamped = Math.max(0, Math.min(1, frac));
-      circle.style.strokeDashoffset = String(HAND_DWELL_RING_CIRCUMFERENCE * (1 - clamped));
-    };
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) / 1000));
-      lastMs = now;
-
-      const sk = latestSkelRef.current;
-      const isFresh = Boolean(sk && now - sk.at < 500);
-
-      if (isFresh && sk) {
-        const pts = sk.pts;
-        let ls = pts[1];
-        let rs = pts[2];
-        let le = pts[3];
-        let re = pts[4];
-        let lwPt = pts[5];
-        let rwPt = pts[6];
-        if ((ls?.v ?? 0) >= 0.24 && (rs?.v ?? 0) >= 0.24 && ls.x > rs.x + 0.05) {
-          [ls, rs] = [rs, ls];
-          [le, re] = [re, le];
-          [lwPt, rwPt] = [rwPt, lwPt];
-        }
-        const lw = (lwPt?.v ?? 0) >= 0.24 ? lwPt : (le?.v ?? 0) >= 0.34 ? le : null;
-        const rw = (rwPt?.v ?? 0) >= 0.24 ? rwPt : (re?.v ?? 0) >= 0.34 ? re : null;
-
-        if (lw || rw) {
-          if (!wasActive) {
-            wasActive = true;
-            setHandActive(true);
-          }
-
-          if (lw && rw) {
-            const bias = activeSide === 'right' ? 0.085 : -0.085;
-            activeSide = rw.y - bias < lw.y ? 'right' : 'left';
-          } else {
-            activeSide = rw ? 'right' : 'left';
-          }
-
-          const handPt = activeSide === 'right' ? rw! : lw!;
-          const hasShoulders = Boolean(ls?.v >= 0.22 && rs?.v >= 0.22);
-          const shCenterX = hasShoulders ? (ls.x + rs.x) * 0.5 : 0.5;
-          const shCenterY = hasShoulders ? (ls.y + rs.y) * 0.5 : 0.45;
-
-          const targetX = clamp01(
-            0.5 + (handPt.x - shCenterX) * 2.15 + (shCenterX - 0.5) * 0.85,
-          );
-          const targetY = clamp01(0.54 + (handPt.y - (shCenterY - 0.04)) * 2.35);
-
-          const alpha = 1 - Math.exp(-22 * dt);
-          smoothX += (targetX - smoothX) * alpha;
-          smoothY += (targetY - smoothY) * alpha;
-
-          const px = smoothX * window.innerWidth;
-          const py = smoothY * window.innerHeight;
-
-          if (cursorElRef.current) {
-            cursorElRef.current.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
-          }
-
-          const hitEl = document.elementFromPoint(px, py);
-          const btnEl = hitEl?.closest('button, [role="button"]') as HTMLElement | null;
-          const isValidBtn = Boolean(
-            btnEl && !btnEl.hasAttribute('disabled') && btnEl.offsetParent !== null,
-          );
-          const activeBtn = isValidBtn ? btnEl : null;
-
-          if (activeBtn !== lastHoveredEl) {
-            if (lastHoveredEl) {
-              lastHoveredEl.removeAttribute('data-hand-hover');
-            }
-            lastHoveredEl = activeBtn;
-            dwellStartMs = activeBtn ? now + 120 : 0;
-            setRingProgress(0);
-
-            if (activeBtn) {
-              activeBtn.setAttribute('data-hand-hover', 'true');
-              const idxAttr = activeBtn.getAttribute('data-moko2-idx');
-              if (idxAttr !== null) {
-                const parsed = Number(idxAttr);
-                if (!Number.isNaN(parsed)) setFocusedIdx(parsed);
-              }
-            }
-          }
-
-          const hoveringNow = Boolean(activeBtn);
-          if (hoveringNow !== wasHovering) {
-            wasHovering = hoveringNow;
-            setHandHovering(hoveringNow);
-            if (!hoveringNow) setRingProgress(0);
-          }
-
-          let dwellFrac = 0;
-          if (activeBtn && dwellStartMs > 0) {
-            dwellFrac = Math.max(0, Math.min(1, (now - dwellStartMs) / 1300));
-            setRingProgress(dwellFrac);
-          }
-
-          if (activeBtn && now - lastClickMs > 950 && dwellFrac >= 1) {
-            lastClickMs = now;
-            dwellStartMs = now + 950;
-            tapFlashUntil = now + 280;
-            setHandTapping(true);
-            setRingProgress(0);
-            soundFx.playHit();
-            activeBtn.click();
-          }
-        } else if (wasActive) {
-          wasActive = false;
-          setHandActive(false);
-          setHandHovering(false);
-          setRingProgress(0);
-          wasHovering = false;
-          if (lastHoveredEl) {
-            lastHoveredEl.removeAttribute('data-hand-hover');
-            lastHoveredEl = null;
-          }
-        }
-      } else if (wasActive) {
-        wasActive = false;
-        setHandActive(false);
-        setHandHovering(false);
-        setRingProgress(0);
-        wasHovering = false;
-        if (lastHoveredEl) {
-          lastHoveredEl.removeAttribute('data-hand-hover');
-          lastHoveredEl = null;
-        }
-      }
-
-      if (tapFlashUntil > 0 && now >= tapFlashUntil) {
-        tapFlashUntil = 0;
-        setHandTapping(false);
-      }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafId);
-      unsub();
-      if (lastHoveredEl) lastHoveredEl.removeAttribute('data-hand-hover');
-    };
-  }, [disableHandCursor]);
 
   const quickCategoryButtons = useMemo(() => {
     if (selectedCategory === 'todos') return null;
@@ -1048,21 +780,8 @@ export function TorneosHubGame({
         </div>
       )}
 
-      {/* Hand Skeleton Cursor */}
-      {handActive && (
-        <div
-          ref={cursorElRef}
-          className="fixed left-0 top-0 z-[70] pointer-events-none will-change-transform"
-          style={{ transform: 'translate3d(50vw, 50vh, 0)' }}
-          aria-hidden="true"
-        >
-          <MokoBlueHandCursor
-            tapping={handTapping}
-            hovering={handHovering}
-            ringCircleRef={ringCircleRef}
-          />
-        </div>
-      )}
+      {/* Hand Skeleton Cursor + Raise-Hand Detection Banner */}
+      <HandMenuCursorOverlay {...handCursor} />
     </div>
   );
 }
