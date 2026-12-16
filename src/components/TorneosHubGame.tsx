@@ -524,7 +524,7 @@ export function TorneosHubGame({
   }, [selectedCategory]);
 
   return (
-    <div className="w-screen h-screen bg-[#061529] flex items-center justify-center overflow-hidden select-none">
+    <div className="moko-stage-wrap w-screen h-screen bg-[#061529] flex items-center justify-center overflow-hidden select-none">
       <div className="moko-stage-adventures shadow-2xl">
         {STAGE_ITEMS.map((item, idx) => {
           const isFocused = focusedIdx === idx;

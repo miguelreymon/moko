@@ -143,6 +143,7 @@ export type RemoteCommand =
   | { type: 'SET_PLAYER_COUNT'; playerCount: 1 | 2 }
   | { type: 'SET_LEVEL'; level: number }
   | { type: 'SET_MUTE'; muted: boolean }
+  | { type: 'SET_CAMERA_PREVIEW'; enabled: boolean }
   | { type: 'SYNC_UI'; uiSync: UiSyncState };
 
 export interface GameStateSnapshot {

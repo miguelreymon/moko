@@ -46,6 +46,34 @@ html.moko-mobile-immersive:-webkit-full-screen {
   background-color: #000;
 }
 
+html.moko-mobile-immersive .moko-stage-wrap {
+  width: 100vw;
+  height: 100dvh;
+}
+
+html.moko-mobile-immersive .moko-stage,
+html.moko-mobile-immersive .moko-stage-adventures {
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: min(100dvh, calc(100vw * 9 / 16));
+  font-size: min(1vw, 1.7778dvh);
+}
+
+@keyframes moko-rotate-phone {
+  0%, 15% {
+    transform: rotate(0deg);
+  }
+  55%, 85% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-moko-rotate-phone {
+  animation: moko-rotate-phone 2s ease-in-out infinite;
+}
+
 @keyframes pop-in {
   0% {
     opacity: 0;

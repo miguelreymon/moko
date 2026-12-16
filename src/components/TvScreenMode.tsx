@@ -622,6 +622,10 @@ export function TvScreenMode({
           mutedRef.current = command.muted;
           setMuted(command.muted);
           soundFx.setMuted(command.muted);
+        } else if (command.type === 'SET_CAMERA_PREVIEW') {
+          saveStoredCameraPreview(command.enabled);
+          showCameraPreviewRef.current = command.enabled;
+          setShowCameraPreview(command.enabled);
         } else if (command.type === 'SYNC_UI') {
           setUiSync((prev) => {
             const next = { ...prev, ...command.uiSync };
@@ -880,12 +884,12 @@ export function TvScreenMode({
       paused: gamePaused,
       muted,
       playerCount,
-      previewEnabled: showCameraPreviewRef.current,
+      previewEnabled: showCameraPreview,
       uiSync,
     };
     lastSnapshotRef.current = nextSnap;
     wsClientRef.current?.sendGameState(nextSnap);
-  }, [tvView, activeGame, gamePaused, muted, playerCount, uiSync]);
+  }, [tvView, activeGame, gamePaused, muted, playerCount, showCameraPreview, uiSync]);
 
   const handleStartCup = useCallback(
     (cup: TournamentCup) => {

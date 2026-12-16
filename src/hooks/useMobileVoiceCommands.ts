@@ -4,6 +4,7 @@ export type VoiceActionId =
   | 'EXIT_TO_MENU'
   | 'PAUSE_GAME'
   | 'RESUME_GAME'
+  | 'START_GAME'
   | 'PLAY_AGAIN_YES'
   | 'PLAY_AGAIN_NO';
 
@@ -12,6 +13,7 @@ interface VoiceCommandRule {
   label: string;
   phrases?: string[];
   regex?: RegExp;
+  onlyWhenReady?: boolean;
   onlyWhenFinished?: boolean;
 }
 
@@ -30,6 +32,12 @@ export const VOICE_COMMAND_RULES: VoiceCommandRule[] = [
     action: 'PAUSE_GAME',
     label: 'Pausa',
     phrases: ['pausa', 'pausar', 'en pausa', 'pon pausa'],
+  },
+  {
+    action: 'START_GAME',
+    label: 'Jugar',
+    regex: /\b(jugar|juega|a jugar|empezar|comenzar|iniciar)\b/,
+    onlyWhenReady: true,
   },
   {
     action: 'PLAY_AGAIN_YES',
@@ -104,12 +112,14 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 interface UseMobileVoiceCommandsOptions {
   active: boolean;
+  allowReadyStart?: boolean;
   allowFinishReply?: boolean;
   onAction: (action: VoiceActionId) => void;
 }
 
 export function useMobileVoiceCommands({
   active,
+  allowReadyStart = false,
   allowFinishReply = false,
   onAction,
 }: UseMobileVoiceCommandsOptions) {
@@ -122,6 +132,8 @@ export function useMobileVoiceCommands({
 
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
+  const allowReadyStartRef = useRef(allowReadyStart);
+  allowReadyStartRef.current = allowReadyStart;
   const allowFinishReplyRef = useRef(allowFinishReply);
   allowFinishReplyRef.current = allowFinishReply;
   const lastFiredAtRef = useRef<Record<string, number>>({});
@@ -186,6 +198,7 @@ export function useMobileVoiceCommands({
             setLastHeardText(transcript.trim());
 
             for (const rule of VOICE_COMMAND_RULES) {
+              if (rule.onlyWhenReady && !allowReadyStartRef.current) continue;
               if (rule.onlyWhenFinished && !allowFinishReplyRef.current) continue;
               const matched = rule.regex
                 ? rule.regex.test(norm)

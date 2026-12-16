@@ -618,7 +618,7 @@ export function MokoTvMenu({
   const unlockedCount = progress.unlockedAchievementIds.length;
 
   return (
-    <div className="w-screen h-screen bg-[#061529] flex items-center justify-center overflow-hidden select-none">
+    <div className="moko-stage-wrap w-screen h-screen bg-[#061529] flex items-center justify-center overflow-hidden select-none">
       <div className="moko-stage shadow-2xl">
         <MokoMenuMascotEyes focusedIdx={focusedIdx} excited={pressedIdx !== null} />
         {STAGE_ITEMS.map((item, idx) => {
@@ -1235,7 +1235,7 @@ export function MokoTvMenu({
       {/* MOKO DANCE 3D / MOKO DISCO 2D PICKER MODAL */}
       {modal === 'dance-picker' && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#9333EA] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#581C87] space-y-5">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#9333EA] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#581C87] space-y-5 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
@@ -1307,7 +1307,7 @@ export function MokoTvMenu({
       {/* SÚPER PORTERO & MOKO BASKET 3D PICKER MODAL */}
       {modal === 'goalkeeper-picker' && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-4xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-4xl w-full shadow-[0_12px_0_#002B80] space-y-5 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
@@ -1423,7 +1423,7 @@ export function MokoTvMenu({
       {/* SPEED RUN NUBES / HUIDA JURÁSICA 3D / TEMPLO JUNGLA PICKER MODAL */}
       {modal === 'speedrun-picker' && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#92400e] rounded-[32px] p-6 sm:p-8 max-w-3xl w-full shadow-[0_12px_0_#451a03] space-y-5">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#92400e] rounded-[32px] p-6 sm:p-8 max-w-3xl w-full shadow-[0_12px_0_#451a03] space-y-5 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
