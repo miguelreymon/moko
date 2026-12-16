@@ -321,6 +321,17 @@ export function SpeedRun3DGame({
 
   const [phase, setPhase] = useState<RacePhase>('READY');
   const [level, setLevel] = useState<SpeedRunLevel>(1);
+  const [cameraMode, setCameraMode] = useState<'third-person' | 'first-person'>(() => {
+    try {
+      const saved =
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem('moko_speedrun_camera_mode_v1')
+          : null;
+      return saved === 'first-person' ? 'first-person' : 'third-person';
+    } catch {
+      return 'third-person';
+    }
+  });
   const [countdownNum, setCountdownNum] = useState<number>(3);
   const [hudCoinsP1, setHudCoinsP1] = useState(0);
   const [hudCoinsP2, setHudCoinsP2] = useState(0);
@@ -340,6 +351,7 @@ export function SpeedRun3DGame({
 
   const phaseRef = useRef<RacePhase>('READY');
   const levelRef = useRef<SpeedRunLevel>(1);
+  const cameraModeRef = useRef<'third-person' | 'first-person'>(cameraMode);
   const rebuildCourseRef = useRef<((nextLevel: SpeedRunLevel) => void) | null>(null);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const externalPausedRef = useRef<boolean>(externalPaused);
@@ -354,6 +366,19 @@ export function SpeedRun3DGame({
   playerCountRef.current = playerCount;
   externalPausedRef.current = externalPaused;
   levelRef.current = level;
+  cameraModeRef.current = cameraMode;
+
+  const handleSelectCameraMode = useCallback((mode: 'third-person' | 'first-person') => {
+    cameraModeRef.current = mode;
+    setCameraMode(mode);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('moko_speedrun_camera_mode_v1', mode);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   if (telemetryP2) telemetryP2Ref.current = telemetryP2;
   onGameStateRef.current = onGameStateChange;
@@ -646,7 +671,7 @@ export function SpeedRun3DGame({
     }
 
     let currentAspect = rawWidth / rawHeight;
-    const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 54, currentAspect, 0.3, 300);
+    const camera = new THREE.PerspectiveCamera(currentAspect < 1 ? 66 : 54, currentAspect, 0.15, 300);
     // Straight-ahead frontal chase view (never sideways!)
     camera.position.set(0, 4.3, 8.0);
 
@@ -1291,7 +1316,11 @@ export function SpeedRun3DGame({
         }
       }
 
-      // Straight-ahead frontal chase camera (keeps both kids framed in 2P mode)
+      // Camera rig: 3rd-person frontal chase OR immersive 1st-person eye-level view
+      const isFirstPerson = cameraModeRef.current === 'first-person';
+      const hideSoloAvatar = isFirstPerson && isSolo && phaseRef.current !== 'FINISHED';
+      blueRig.root.visible = !hideSoloAvatar;
+
       const leadZ = isSolo ? r1.z : Math.min(r1.z, r2.z);
       const trailZ = isSolo ? r1.z : Math.max(r1.z, r2.z);
       const zGap = Math.max(0, trailZ - leadZ);
@@ -1299,15 +1328,45 @@ export function SpeedRun3DGame({
       const avgX = isSolo ? r1.x : (r1.x + r2.x) * 0.5;
       const leadY = Math.max(0, Math.min(4.5, isSolo ? r1.y : (r1.y + r2.y) * 0.5));
 
-      _camDesiredPos.set(avgX * 0.5, leadY + 4.2 + extraBack * 0.2, leadZ + 8.0 + extraBack);
-      camera.position.lerp(_camDesiredPos, 1 - Math.exp(-6.0 * dt));
+      let targetFov: number;
+      if (isFirstPerson && phaseRef.current !== 'FINISHED') {
+        if (isSolo) {
+          const headBob =
+            phaseRef.current === 'PLAYING' && r1.grounded && r1.duckTimer <= 0
+              ? Math.abs(Math.sin(r1.runCycle)) * 0.08
+              : 0;
+          const eyeHeight = (r1.duckTimer > 0 ? 0.78 : 1.52) + headBob;
+          const eyeY = r1.y + eyeHeight;
+          _camDesiredPos.set(r1.x, eyeY, r1.z - 0.18);
+          camera.position.lerp(_camDesiredPos, 1 - Math.exp(-15.0 * dt));
 
-      _camTarget.set(avgX * 0.35, leadY + 1.35, leadZ - 14.0);
-      _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-7.5 * dt));
-      camera.lookAt(_camLookSmooth);
+          _camTarget.set(r1.x * 0.92, eyeY - 0.18, r1.z - 22.0);
+          _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-16.0 * dt));
+        } else {
+          const avgDuck = r1.duckTimer > 0 && r2.duckTimer > 0 ? 0.95 : 1.72;
+          const eyeY = leadY + avgDuck;
+          _camDesiredPos.set(avgX * 0.7, eyeY, leadZ + 2.1 + extraBack * 0.55);
+          camera.position.lerp(_camDesiredPos, 1 - Math.exp(-11.0 * dt));
 
-      const baseFov = currentAspect < 1 ? 66 : 54;
-      const targetFov = r1.boostTimer > 0 || (!isSolo && r2.boostTimer > 0) ? baseFov + 7 : baseFov;
+          _camTarget.set(avgX * 0.5, eyeY - 0.12, leadZ - 22.0);
+          _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-12.0 * dt));
+        }
+        camera.lookAt(_camLookSmooth);
+
+        const fpBaseFov = currentAspect < 1 ? 80 : 72;
+        targetFov = r1.boostTimer > 0 || (!isSolo && r2.boostTimer > 0) ? fpBaseFov + 10 : fpBaseFov;
+      } else {
+        _camDesiredPos.set(avgX * 0.5, leadY + 4.2 + extraBack * 0.2, leadZ + 8.0 + extraBack);
+        camera.position.lerp(_camDesiredPos, 1 - Math.exp(-6.0 * dt));
+
+        _camTarget.set(avgX * 0.35, leadY + 1.35, leadZ - 14.0);
+        _camLookSmooth.lerp(_camTarget, 1 - Math.exp(-7.5 * dt));
+        camera.lookAt(_camLookSmooth);
+
+        const baseFov = currentAspect < 1 ? 66 : 54;
+        targetFov = r1.boostTimer > 0 || (!isSolo && r2.boostTimer > 0) ? baseFov + 7 : baseFov;
+      }
+
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
         camera.updateProjectionMatrix();
@@ -1616,7 +1675,9 @@ export function SpeedRun3DGame({
         <div className="absolute inset-0 z-20 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-5 sm:p-7 max-w-lg w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.35)]">
             <div className="inline-block px-3 py-1 rounded-xl bg-[#0055FF] text-white text-xs font-extrabold tracking-wide">
-              VISTA FRONTAL · 3 NIVELES
+              {cameraMode === 'first-person'
+                ? '1ª PERSONA · 3 NIVELES'
+                : 'VISTA FRONTAL · 3 NIVELES'}
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
               ¡Speed Run 3D entre Nubes!
@@ -1669,6 +1730,32 @@ export function SpeedRun3DGame({
                 }`}
               >
                 2 Niños (Azul vs Rojo)
+              </button>
+            </div>
+
+            {/* Camera perspective selector */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 bg-violet-100/90 border-2 border-violet-300 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => handleSelectCameraMode('third-person')}
+                className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                  cameraMode === 'third-person'
+                    ? 'bg-slate-900 text-white shadow'
+                    : 'text-slate-700 hover:bg-white/75'
+                }`}
+              >
+                🎥 3ª Persona
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectCameraMode('first-person')}
+                className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                  cameraMode === 'first-person'
+                    ? 'bg-violet-600 text-white shadow'
+                    : 'text-slate-700 hover:bg-white/75'
+                }`}
+              >
+                👁️ 1ª Persona
               </button>
             </div>
 

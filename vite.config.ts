@@ -87,6 +87,7 @@ export default defineConfig(() => {
         'three',
         'three/addons/environments/RoomEnvironment.js',
         'three/addons/loaders/GLTFLoader.js',
+        'three/addons/loaders/OBJLoader.js',
         'three/addons/utils/BufferGeometryUtils.js',
         'three/addons/utils/SkeletonUtils.js',
         'lottie-web/build/player/lottie_light_canvas',

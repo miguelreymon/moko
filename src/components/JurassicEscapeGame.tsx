@@ -1359,6 +1359,7 @@ export function JurassicEscapeGame({
           ? 0.08 + Math.abs(Math.sin(elapsedSec * 14)) * 0.42
           : 0.16 + dangerRatio * 0.28 + Math.abs(Math.sin(elapsedSec * 7.5)) * 0.22;
       trexRig.lowerJaw.rotation.x = jawChomp;
+      trexRig.update(dino.cycle, elapsedSec, dangerRatio);
 
       // Distance-cull & animate world props
       const trailCullZ = Math.max(dino.z, isSolo ? r1.z : Math.max(r1.z, r2.z));
