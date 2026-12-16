@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { setDesignLabHostElement } from '../tvToonInkPipeline';
 
 export type ShowcaseRenderStyleId =
   | '3d-ultra-pbr'
@@ -61,11 +62,13 @@ export class DesignLabRenderBridge {
 
   public activate(host: HTMLElement): void {
     this.host = host;
+    setDesignLabHostElement(host);
     if (this.active) return;
     this.active = true;
 
     const gradColors = new Uint8Array([90, 180, 255]);
     this.toonGrad = new THREE.DataTexture(gradColors, 3, 1, THREE.RedFormat);
+    this.toonGrad.unpackAlignment = 1;
     this.toonGrad.minFilter = THREE.NearestFilter;
     this.toonGrad.magFilter = THREE.NearestFilter;
     this.toonGrad.needsUpdate = true;
@@ -163,7 +166,19 @@ export class DesignLabRenderBridge {
     const baseColor = anyOrig.color ? anyOrig.color.clone() : new THREE.Color(0xffffff);
     let derived: THREE.Material | null = null;
 
-    if (style === '3d-cartoon-toon' || style === '2d-cartoon-vector') {
+    if (style === '3d-ultra-pbr' && origMat instanceof THREE.MeshToonMaterial) {
+      derived = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        map: anyOrig.map ?? null,
+        emissive: anyOrig.emissive ? anyOrig.emissive.clone() : new THREE.Color(0x000000),
+        emissiveIntensity: anyOrig.emissiveIntensity ?? 0,
+        roughness: 0.42,
+        metalness: 0.08,
+        transparent: origMat.transparent,
+        opacity: origMat.opacity,
+        side: origMat.side,
+      });
+    } else if (style === '3d-cartoon-toon' || style === '2d-cartoon-vector') {
       derived = new THREE.MeshToonMaterial({
         color: baseColor,
         map: style === '2d-cartoon-vector' ? null : anyOrig.map ?? null,
@@ -360,6 +375,7 @@ export class DesignLabRenderBridge {
 
       // 5. Material & Outline overrides on real scene meshes
       const needsMatSwap =
+        style === '3d-ultra-pbr' ||
         style === '3d-cartoon-toon' ||
         style === '3d-lowpoly-notex' ||
         style === '3d-neon-synthwave' ||
@@ -437,6 +453,7 @@ export class DesignLabRenderBridge {
   }
 
   public deactivate(): void {
+    setDesignLabHostElement(null);
     if (!this.active) return;
     this.active = false;
     this.host = null;

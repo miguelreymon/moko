@@ -12,6 +12,7 @@ import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { observeElementResize } from '../utils/tvCompatPolyfills';
 import { MokoMascotsPeeking } from './mokoMenu/MokoMenuArt';
 
 interface ArBlocksGameProps {
@@ -842,10 +843,9 @@ export function ArBlocksGame({
       return;
     }
 
-    const ro = new ResizeObserver(() => {
+    const stopResize = observeElementResize(mount, () => {
       renderer?.resize();
     });
-    ro.observe(mount);
 
     const unregister = registerMemoryCleanup(() => {
       renderer?.dispose();
@@ -853,7 +853,7 @@ export function ArBlocksGame({
 
     return () => {
       unregister();
-      ro.disconnect();
+      stopResize();
       renderer?.dispose();
       threeRendererRef.current = null;
     };

@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 
 export type PerformanceTier = 'tv-low' | 'balanced' | 'high';
+export type GraphicsQualityMode = 'toon-ink' | 'ultra-pbr';
+
 export type CartoonMaterial =
   | THREE.MeshStandardMaterial
   | THREE.MeshPhongMaterial
-  | THREE.MeshLambertMaterial;
+  | THREE.MeshLambertMaterial
+  | THREE.MeshToonMaterial;
+
+const GRAPHICS_QUALITY_STORAGE_KEY = 'moko_graphics_quality_v1';
 
 let cachedIsSoftwareGl: boolean | null = null;
 let cachedIsLowEndTvGpu: boolean | null = null;
+let cachedToonGrad: THREE.DataTexture | null = null;
 
 const SMART_TV_UA_RE =
   /SmartTV|SMART-TV|Tizen|Web0S|webOS|WebOS|NetCast|BRAVIA|Android TV|AndroidTV|AFT[A-Z0-9]+|CrKey|Roku|HbbTV|Viera|Hisense|Philips|Toshiba|AQUOS|MiTV|VIDAA|GoogleTV|Google TV|Shield|FireTV|Vizio|LG Browser|NetTV|TCL|Skyworth|WhaleTV|WhaleOS|Coolita|Vestel|Telefunken|Grundig|Panasonic|Titan|MStar|Amlogic|Zeasn|Opera TV|Maple|Orsay|Large Screen|TV Safari|\bTV\b/i;
@@ -15,6 +21,47 @@ const SMART_TV_UA_RE =
 const SOFTWARE_GL_RE = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
 const LOW_END_TV_GPU_RE =
   /Mali-4|Mali-T|Mali-G31|Mali-G51|Mali-G52|Mali-G57|Mali-G610|PowerVR|VideoCore|Vivante|Imagination|IMG |BXS-|MediaTek|Realtek|Adreno \(TM\) [345]/i;
+
+export function getGraphicsQuality(): GraphicsQualityMode {
+  try {
+    const raw =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY)
+        : null;
+    if (raw === 'ultra-pbr') return 'ultra-pbr';
+  } catch {
+    // Ignore storage access errors on locked-down TV browsers
+  }
+  // Default across all games: fast cartoon Toon + Ink mode for smooth Smart TV performance
+  return 'toon-ink';
+}
+
+export function setGraphicsQuality(mode: GraphicsQualityMode): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isToonInkQuality(): boolean {
+  return getGraphicsQuality() === 'toon-ink';
+}
+
+export function getSharedToonGradient(): THREE.DataTexture {
+  if (cachedToonGrad) return cachedToonGrad;
+  const gradColors = new Uint8Array([95, 185, 255]);
+  const tex = new THREE.DataTexture(gradColors, 3, 1, THREE.RedFormat);
+  tex.unpackAlignment = 1;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  cachedToonGrad = tex;
+  return tex;
+}
 
 export function isSmartTvBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -85,6 +132,7 @@ export function detectLowEndTvGpu(): boolean {
 }
 
 export function getPerformanceTier(): PerformanceTier {
+  if (isToonInkQuality()) return 'tv-low';
   const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
   return isSmartTvBrowser() || isSoftwareGl || isLowEndGpu ? 'tv-low' : 'high';
 }
@@ -110,6 +158,7 @@ export function freezeStaticHierarchy(
 
 export interface ThreeRenderConfig {
   tier: PerformanceTier;
+  toonInk: boolean;
   isSoftwareGl: boolean;
   isTv: boolean;
   antialias: boolean;
@@ -124,22 +173,22 @@ export interface ThreeRenderConfig {
 export function getThreeRenderConfig(): ThreeRenderConfig {
   const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
   const isTv = isSmartTvBrowser();
-  const useLightGpuProfile = isTv || isSoftwareGl || isLowEndGpu;
+  const toonInk = isToonInkQuality();
+  const useLightGpuProfile = toonInk || isTv || isSoftwareGl || isLowEndGpu;
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
   return {
     tier: useLightGpuProfile ? 'tv-low' : 'high',
+    toonInk,
     isSoftwareGl,
     isTv,
     antialias: !useLightGpuProfile,
-    // Keep 1:1 native pixel sharpness on Smart TV (never < 1, zero blur)
     pixelRatio: useLightGpuProfile ? 1 : Math.min(rawDpr, 2),
     shadows: !useLightGpuProfile,
     useEnvMap: !useLightGpuProfile,
-    // Skipping per-pixel ACES Filmic math on embedded TV GPUs keeps colors bright & vibrant at full FPS
     useACES: !useLightGpuProfile,
-    maxInternalWidth: useLightGpuProfile ? 1920 : 3840,
-    maxInternalHeight: useLightGpuProfile ? 1080 : 2160,
+    maxInternalWidth: isTv || isSoftwareGl || isLowEndGpu ? 1280 : useLightGpuProfile ? 1920 : 3840,
+    maxInternalHeight: isTv || isSoftwareGl || isLowEndGpu ? 720 : useLightGpuProfile ? 1080 : 2160,
   };
 }
 
@@ -150,12 +199,79 @@ export function getMaxTextureAnisotropy(renderer: THREE.WebGLRenderer): number {
 }
 
 /**
- * Returns full PBR MeshStandardMaterial on desktop GPUs, and fast Phong/Lambert
- * cartoon shading on Smart TVs / embedded GPUs so colors & speculars look crisp at high FPS.
+ * Resilient WebGLRenderer factory for Smart TVs & embedded browsers:
+ * falls back automatically if high-performance / antialias / alpha hints are rejected.
+ */
+export function createSafeWebGLRenderer(options: {
+  alpha?: boolean;
+  antialias?: boolean;
+  stencil?: boolean;
+  powerPreference?: WebGLPowerPreference;
+}): THREE.WebGLRenderer {
+  const cfg = getThreeRenderConfig();
+  const wantAlpha = options.alpha ?? false;
+  const wantAntialias = options.antialias ?? cfg.antialias;
+  const wantStencil = options.stencil ?? false;
+  const wantPower: WebGLPowerPreference =
+    options.powerPreference ?? (cfg.tier === 'high' ? 'high-performance' : 'default');
+
+  const attempts: THREE.WebGLRendererParameters[] = [
+    {
+      alpha: wantAlpha,
+      antialias: wantAntialias,
+      stencil: wantStencil,
+      powerPreference: wantPower,
+    },
+    {
+      alpha: wantAlpha,
+      antialias: false,
+      stencil: false,
+      failIfMajorPerformanceCaveat: false,
+    },
+    {
+      alpha: false,
+      antialias: false,
+      stencil: false,
+      failIfMajorPerformanceCaveat: false,
+    },
+  ];
+
+  let lastErr: unknown;
+  for (const params of attempts) {
+    try {
+      return new THREE.WebGLRenderer(params);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('No se pudo inicializar WebGLRenderer');
+}
+
+/**
+ * Returns MeshToonMaterial in global Toon+Ink mode (default for Smart TVs),
+ * full PBR MeshStandardMaterial on desktop Ultra PBR mode,
+ * or fast Phong/Lambert fallback on low-end GPUs.
  */
 export function createCartoonMaterial(
   params: THREE.MeshStandardMaterialParameters,
 ): CartoonMaterial {
+  if (isToonInkQuality()) {
+    return new THREE.MeshToonMaterial({
+      color: params.color,
+      map: params.map ?? undefined,
+      gradientMap: getSharedToonGradient(),
+      emissive: params.emissive,
+      emissiveMap: params.emissiveMap ?? undefined,
+      emissiveIntensity: params.emissiveIntensity,
+      transparent: params.transparent,
+      opacity: params.opacity,
+      depthWrite: params.depthWrite,
+      alphaTest: params.alphaTest,
+      side: params.side,
+      vertexColors: params.vertexColors,
+    });
+  }
+
   if (getPerformanceTier() === 'high') {
     return new THREE.MeshStandardMaterial(params);
   }

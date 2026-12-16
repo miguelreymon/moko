@@ -26,6 +26,8 @@ import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
+  createCartoonMaterial,
+  createSafeWebGLRenderer,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
 
@@ -599,11 +601,11 @@ export function JurassicEscapeGame({
     const isSoftwareGl = cfg.isSoftwareGl;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({
+      renderer = createSafeWebGLRenderer({
         alpha: false,
         stencil: false,
         antialias: cfg.antialias,
-        powerPreference: 'high-performance',
+        powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
       });
     } catch {
       setWebglError(
@@ -719,7 +721,7 @@ export function JurassicEscapeGame({
 
     // Pre-allocated dust puff particle pool (zero GC during gameplay)
     const dustGeo = new THREE.SphereGeometry(0.32, 9, 8);
-    const dustMat = new THREE.MeshStandardMaterial({
+    const dustMat = createCartoonMaterial({
       color: 0xd6d3d1,
       roughness: 0.9,
       metalness: 0.0,

@@ -676,9 +676,16 @@ export function MokoDanceGame({
             <p className="font-display font-extrabold text-xl mb-2">
               No se pudo iniciar la pista 3D de Moko Dance
             </p>
-            <p className="text-sm text-slate-300">
+            <p className="text-sm text-slate-300 mb-4">
               Recarga la página o verifica que tu navegador soporte WebGL.
             </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+            >
+              Reintentar
+            </button>
           </div>
         </div>
       )}

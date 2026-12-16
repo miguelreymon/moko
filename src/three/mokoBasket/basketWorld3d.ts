@@ -6,9 +6,11 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  createSafeWebGLRenderer,
   freezeStaticHierarchy,
   getMaxTextureAnisotropy,
   getThreeRenderConfig,
+  isToonInkQuality,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
 
@@ -519,8 +521,8 @@ export class BasketWorld3D {
 
   private hoopGroup = new THREE.Group();
   private netMesh!: THREE.Mesh;
-  private hoopFlashMat!: THREE.MeshStandardMaterial;
-  private backboardFlashMat!: THREE.MeshStandardMaterial;
+  private hoopFlashMat!: CartoonMaterial;
+  private backboardFlashMat!: CartoonMaterial;
   private netSwish = 0;
   private hoopFlash = 0;
 
@@ -562,7 +564,7 @@ export class BasketWorld3D {
     this.shadowsEnabled = this.renderCfg.shadows;
     this.isTwoPlayers = playerCount === 2;
 
-    const renderer = new THREE.WebGLRenderer({
+    const renderer = createSafeWebGLRenderer({
       antialias: this.renderCfg.antialias,
       alpha: false,
       powerPreference: this.renderCfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
@@ -1002,22 +1004,22 @@ export class BasketWorld3D {
       createCartoonMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.1 }),
     );
     this.hoopFlashMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xff5a1f,
         roughness: 0.28,
         metalness: 0.35,
         emissive: 0xfacc15,
         emissiveIntensity: 0,
       }),
-    );
+    ) as CartoonMaterial;
     this.backboardFlashMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
+      createCartoonMaterial({
         color: 0xffffff,
         roughness: 0.2,
         emissive: 0x22c55e,
         emissiveIntensity: 0,
       }),
-    );
+    ) as CartoonMaterial;
 
     // Base & vertical stanchion behind backboard
     const basePad = new THREE.Mesh(
@@ -1044,15 +1046,22 @@ export class BasketWorld3D {
 
     // Tempered Glass Backboard
     const glassMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: 0xe0f2fe,
-        transparent: true,
-        opacity: 0.42,
-        roughness: 0.08,
-        metalness: 0.05,
-        reflectivity: 0.85,
-        depthWrite: false,
-      }),
+      isToonInkQuality()
+        ? new THREE.MeshLambertMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0.42,
+            depthWrite: false,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0.42,
+            roughness: 0.08,
+            metalness: 0.05,
+            reflectivity: 0.85,
+            depthWrite: false,
+          }),
     );
     const glass = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(3.4, 2.25, 0.08)),

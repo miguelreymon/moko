@@ -5,6 +5,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  createSafeWebGLRenderer,
   freezeStaticHierarchy,
   getMaxTextureAnisotropy,
   getThreeRenderConfig,
@@ -324,7 +325,7 @@ export class MazeWorld3D {
   private scaler: AdaptiveResolutionScaler;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private disposed = false;
-  private resizeObserver: ResizeObserver;
+  private resizeObserver: ResizeObserver | null = null;
   private onContextLostCb?: () => void;
 
   private mazeGroup = new THREE.Group();
@@ -372,9 +373,9 @@ export class MazeWorld3D {
     const width = Math.max(320, container.clientWidth || 1280);
     const height = Math.max(240, container.clientHeight || 720);
 
-    this.renderer = new THREE.WebGLRenderer({
+    this.renderer = createSafeWebGLRenderer({
       antialias: this.config.antialias,
-      powerPreference: 'high-performance',
+      powerPreference: this.config.tier === 'tv-low' ? 'low-power' : 'high-performance',
       alpha: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -541,10 +542,18 @@ export class MazeWorld3D {
       });
     }
 
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(container);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(container);
+    } else {
+      window.addEventListener('resize', this.handleWindowResize);
+    }
     this.resize();
   }
+
+  private handleWindowResize = () => {
+    if (!this.disposed) this.resize();
+  };
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
@@ -1166,7 +1175,8 @@ export class MazeWorld3D {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.resizeObserver.disconnect();
+    this.resizeObserver?.disconnect();
+    window.removeEventListener('resize', this.handleWindowResize);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.clearGroupChildren(this.mazeGroup);
     this.clearGroupChildren(this.decorGroup);

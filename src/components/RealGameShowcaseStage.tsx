@@ -66,6 +66,12 @@ const JumpContestGame = lazy(() =>
 const CartoonJumpGame = lazy(() =>
   import('./CartoonJumpGame').then((m) => ({ default: m.CartoonJumpGame })),
 );
+const MokoRemoGame = lazy(() =>
+  import('./MokoRemoGame').then((m) => ({ default: m.MokoRemoGame })),
+);
+const EspejoLocoGame = lazy(() =>
+  import('./EspejoLocoGame').then((m) => ({ default: m.EspejoLocoGame })),
+);
 
 interface RealGameShowcaseStageProps {
   gameId: GameId;
@@ -428,6 +434,26 @@ export function RealGameShowcaseStage({
             playerCount={playerCount}
             onPlayerCountChange={setPlayerCount}
             onSwitchTo3D={noop}
+            fullscreenLayout
+          />
+        );
+      case 'moko-remo':
+        return (
+          <MokoRemoGame
+            telemetryP1={demoTelemetry}
+            telemetryP2={null}
+            playerCount={playerCount}
+            onPlayerCountChange={setPlayerCount}
+            fullscreenLayout
+          />
+        );
+      case 'espejo-loco':
+        return (
+          <EspejoLocoGame
+            telemetryP1={demoTelemetry}
+            telemetryP2={null}
+            playerCount={playerCount}
+            onPlayerCountChange={setPlayerCount}
             fullscreenLayout
           />
         );

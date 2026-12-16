@@ -2,11 +2,15 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AdaptiveResolutionScaler,
+  type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  createSafeWebGLRenderer,
   getMaxTextureAnisotropy,
   getPerformanceTier,
+  getSharedToonGradient,
   getThreeRenderConfig,
+  isToonInkQuality,
 } from '../../utils/tvPerformance';
 import {
   type BombAndExplosionSpriteBundle,
@@ -73,9 +77,9 @@ interface SlicedHalfSlot {
   active: boolean;
   root: THREE.Group;
   outerMesh: THREE.Mesh;
-  outerMat: THREE.MeshStandardMaterial | THREE.MeshPhongMaterial;
+  outerMat: CartoonMaterial;
   innerMesh: THREE.Mesh;
-  innerMat: THREE.MeshStandardMaterial | THREE.MeshPhongMaterial;
+  innerMat: CartoonMaterial;
   vx: number;
   vy: number;
   vz: number;
@@ -165,11 +169,14 @@ function makeCanvasTex(
   return tex;
 }
 
-function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
+function buildRealisticFruitTextures(anisotropy: number, compact: boolean): FruitTextureBundle {
   const rng = seededRand(4219);
+  const skinSize = compact ? 256 : 512;
+  const bumpSize = compact ? 128 : 256;
+  const cutSize = compact ? 256 : 512;
 
   // 1. Watermelon Skin (rich mottled greens + wavy dark jaguar stripes)
-  const watermelonSkin = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const watermelonSkin = makeCanvasTex(skinSize, true, anisotropy, (ctx, s) => {
     const grad = ctx.createLinearGradient(0, 0, 0, s);
     grad.addColorStop(0, '#1e5b27');
     grad.addColorStop(0.5, '#3b8c36');
@@ -216,7 +223,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const watermelonSkinBump = makeCanvasTex(256, false, anisotropy, (ctx, s) => {
+  const watermelonSkinBump = makeCanvasTex(bumpSize, false, anisotropy, (ctx, s) => {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 650; i++) {
@@ -229,7 +236,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
   });
 
   // Watermelon Sliced Cross-Section
-  const watermelonCut = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const watermelonCut = makeCanvasTex(cutSize, true, anisotropy, (ctx, s) => {
     const c = s / 2;
     ctx.fillStyle = '#1d5e24';
     ctx.fillRect(0, 0, s, s);
@@ -294,7 +301,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
   });
 
   // 2. Apple Skin (natural crimson-to-golden mottled blush + lenticel speckles)
-  const appleSkin = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const appleSkin = makeCanvasTex(skinSize, true, anisotropy, (ctx, s) => {
     const grad = ctx.createLinearGradient(0, 0, 0, s);
     grad.addColorStop(0, '#991b1b');
     grad.addColorStop(0.25, '#dc2626');
@@ -331,7 +338,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const appleSkinBump = makeCanvasTex(256, false, anisotropy, (ctx, s) => {
+  const appleSkinBump = makeCanvasTex(bumpSize, false, anisotropy, (ctx, s) => {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 400; i++) {
@@ -341,7 +348,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const appleCut = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const appleCut = makeCanvasTex(cutSize, true, anisotropy, (ctx, s) => {
     const c = s / 2;
     ctx.fillStyle = '#b91c1c';
     ctx.fillRect(0, 0, s, s);
@@ -380,7 +387,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
   });
 
   // 3. Orange Skin & Dimpled Citrus Bump + Juicy Cross-Section
-  const orangeSkin = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const orangeSkin = makeCanvasTex(skinSize, true, anisotropy, (ctx, s) => {
     const grad = ctx.createLinearGradient(0, 0, 0, s);
     grad.addColorStop(0, '#ea580c');
     grad.addColorStop(0.5, '#f97316');
@@ -398,7 +405,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const orangeSkinBump = makeCanvasTex(256, false, anisotropy, (ctx, s) => {
+  const orangeSkinBump = makeCanvasTex(bumpSize, false, anisotropy, (ctx, s) => {
     ctx.fillStyle = '#909090';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 2400; i++) {
@@ -411,7 +418,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const orangeCut = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const orangeCut = makeCanvasTex(cutSize, true, anisotropy, (ctx, s) => {
     const c = s / 2;
     ctx.fillStyle = '#ea580c';
     ctx.fillRect(0, 0, s, s);
@@ -451,7 +458,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
   });
 
   // 4. Pineapple Diamond Scales Skin & Bump + Golden Fibrous Flesh
-  const pineappleSkin = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const pineappleSkin = makeCanvasTex(skinSize, true, anisotropy, (ctx, s) => {
     ctx.fillStyle = '#ca8a04';
     ctx.fillRect(0, 0, s, s);
 
@@ -492,7 +499,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const pineappleSkinBump = makeCanvasTex(512, false, anisotropy, (ctx, s) => {
+  const pineappleSkinBump = makeCanvasTex(bumpSize, false, anisotropy, (ctx, s) => {
     ctx.fillStyle = '#252525';
     ctx.fillRect(0, 0, s, s);
     const cols = 10;
@@ -520,7 +527,7 @@ function buildRealisticFruitTextures(anisotropy: number): FruitTextureBundle {
     }
   });
 
-  const pineappleCut = makeCanvasTex(512, true, anisotropy, (ctx, s) => {
+  const pineappleCut = makeCanvasTex(cutSize, true, anisotropy, (ctx, s) => {
     const c = s / 2;
     ctx.fillStyle = '#a16207';
     ctx.fillRect(0, 0, s, s);
@@ -581,7 +588,13 @@ function createFruitSurfaceMaterial(params: {
   bumpScale?: number;
   roughness: number;
   shininess?: number;
-}): THREE.MeshStandardMaterial | THREE.MeshPhongMaterial {
+}): CartoonMaterial {
+  if (isToonInkQuality()) {
+    return new THREE.MeshToonMaterial({
+      map: params.map,
+      gradientMap: getSharedToonGradient(),
+    });
+  }
   if (getPerformanceTier() === 'high') {
     return new THREE.MeshStandardMaterial({
       map: params.map,
@@ -806,7 +819,7 @@ export class FruitSaberWorld3D {
     this.container = container;
     this.isSoftwareGl = this.cfg.isSoftwareGl;
 
-    this.renderer = new THREE.WebGLRenderer({
+    this.renderer = createSafeWebGLRenderer({
       antialias: this.cfg.antialias,
       powerPreference: 'high-performance',
       alpha: true,
@@ -861,7 +874,12 @@ export class FruitSaberWorld3D {
     rim.position.set(-6, 4, -5);
     this.scene.add(rim);
 
-    this.textures = buildRealisticFruitTextures(getMaxTextureAnisotropy(this.renderer));
+    const isLowPower =
+      this.cfg.isTv || this.cfg.isSoftwareGl || getPerformanceTier() === 'tv-low';
+    this.textures = buildRealisticFruitTextures(
+      getMaxTextureAnisotropy(this.renderer),
+      isLowPower,
+    );
     this.trackedTex.push(
       this.textures.watermelonSkin,
       this.textures.watermelonSkinBump,
@@ -878,10 +896,9 @@ export class FruitSaberWorld3D {
       this.textures.leafTex,
     );
 
-    const isLowPower = this.cfg.isTv || this.cfg.isSoftwareGl || getPerformanceTier() === 'tv-low';
     this.spriteBundle = createBombAndExplosionSpriteBundle(
-      isLowPower ? 112 : 144,
-      isLowPower ? 144 : 192,
+      isLowPower ? 96 : 144,
+      isLowPower ? 128 : 192,
     );
     this.bombFrames = [this.spriteBundle.bombFallback];
     this.explosionFrames = this.spriteBundle.explosionFallback;
@@ -897,8 +914,8 @@ export class FruitSaberWorld3D {
 
     void this.spriteBundle
       .loadLottieSequences(
-        isLowPower ? 128 : 176,
-        isLowPower ? 176 : 240,
+        isLowPower ? 96 : 176,
+        isLowPower ? 128 : 240,
         () => this.disposed,
       )
       .then(({ bomb, explosion }) => {

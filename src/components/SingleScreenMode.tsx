@@ -111,6 +111,12 @@ const TopoLocoGame = lazy(() =>
 const LimpiaPantallaGame = lazy(() =>
   import('./LimpiaPantallaGame').then((m) => ({ default: m.LimpiaPantallaGame })),
 );
+const MokoRemoGame = lazy(() =>
+  import('./MokoRemoGame').then((m) => ({ default: m.MokoRemoGame })),
+);
+const EspejoLocoGame = lazy(() =>
+  import('./EspejoLocoGame').then((m) => ({ default: m.EspejoLocoGame })),
+);
 const PauseChallengeOverlay = lazy(() =>
   import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
 );
@@ -278,6 +284,8 @@ export function SingleScreenMode({
       activeGame === 'dont-get-caught' ||
       activeGame === 'moko-dance' ||
       activeGame === 'moko-disco' ||
+      activeGame === 'moko-remo' ||
+      activeGame === 'espejo-loco' ||
       activeGame === 'monky-jump' ||
       activeGame === 'floor-is-lava-3d' ||
       activeGame === 'jump-contest' ||
@@ -712,6 +720,28 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('moko-remo')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'moko-remo'
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Moko Remo
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('espejo-loco')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'espejo-loco'
+                  ? 'bg-pink-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Espejo Loco
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('monky-jump')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'monky-jump'
@@ -868,8 +898,12 @@ export function SingleScreenMode({
                                 : activeGame === 'moko-basket'
                                   ? 'moko-laberinto'
                                   : activeGame === 'moko-laberinto'
-                                    ? 'cartoon-jump'
-                                    : 'monky-jump',
+                                    ? 'moko-remo'
+                                    : activeGame === 'moko-remo'
+                                      ? 'espejo-loco'
+                                      : activeGame === 'espejo-loco'
+                                        ? 'cartoon-jump'
+                                        : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -1066,6 +1100,22 @@ export function SingleScreenMode({
                   onPlayerCountChange={setPlayerCount}
                   onGameStateChange={handleGameStateChange}
                   onSwitchTo3D={() => switchGameClean('moko-dance')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'moko-remo' ? (
+                <MokoRemoGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'espejo-loco' ? (
+                <EspejoLocoGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'monky-jump' ? (

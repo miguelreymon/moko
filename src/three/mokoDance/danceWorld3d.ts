@@ -6,6 +6,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  createSafeWebGLRenderer,
   freezeStaticHierarchy,
   getThreeRenderConfig,
   type ThreeRenderConfig,
@@ -173,11 +174,11 @@ export class MokoDanceWorld3D {
     this.renderCfg = cfg;
     this.shadowsEnabled = cfg.shadows;
 
-    this.renderer = new THREE.WebGLRenderer({
+    this.renderer = createSafeWebGLRenderer({
       alpha: false,
       stencil: false,
       antialias: cfg.antialias,
-      powerPreference: 'high-performance',
+      powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;

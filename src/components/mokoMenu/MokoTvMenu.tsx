@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Settings,
   Smartphone,
+  Sparkles,
   Star,
   Trash2,
   Users,
@@ -36,6 +37,11 @@ import {
   type MokoProgressState,
 } from '../../utils/mokoProgress';
 import { liveTelemetryBus } from '../../utils/telemetryBus';
+import {
+  getGraphicsQuality,
+  setGraphicsQuality,
+  type GraphicsQualityMode,
+} from '../../utils/tvPerformance';
 
 const ART_W = 1672;
 const ART_H = 941;
@@ -482,6 +488,9 @@ export function MokoTvMenu({
   const [localModal, setLocalModal] = useState<ActiveModal>('none');
   const [showDesignLab, setShowDesignLab] = useState(false);
   const [progress, setProgress] = useState<MokoProgressState>(() => loadMokoProgress());
+  const [graphicsQuality, setGraphicsQualityState] = useState<GraphicsQualityMode>(() =>
+    getGraphicsQuality(),
+  );
 
   const focusedIdx = externalFocusedIdx ?? localFocusedIdx;
   const modal = externalModal ?? localModal;
@@ -1181,6 +1190,30 @@ export function MokoTvMenu({
                     Pantalla completa
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next: GraphicsQualityMode =
+                    graphicsQuality === 'toon-ink' ? 'ultra-pbr' : 'toon-ink';
+                  setGraphicsQuality(next);
+                  setGraphicsQualityState(next);
+                }}
+                className={`sm:col-span-2 h-12 px-4 rounded-2xl border-2 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
+                  graphicsQuality === 'toon-ink'
+                    ? 'border-amber-400 bg-amber-50 text-amber-950'
+                    : 'border-indigo-400 bg-indigo-50 text-indigo-950'
+                }`}
+              >
+                <Sparkles
+                  className={`w-4 h-4 ${
+                    graphicsQuality === 'toon-ink' ? 'text-amber-600' : 'text-indigo-600'
+                  }`}
+                />
+                {graphicsQuality === 'toon-ink'
+                  ? 'Calidad 3D: Toon + Ink (TV Fluido)'
+                  : 'Calidad 3D: Ultra PBR (PC)'}
               </button>
             </div>
 

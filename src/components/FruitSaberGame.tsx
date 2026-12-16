@@ -29,6 +29,7 @@ import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { observeElementResize } from '../utils/tvCompatPolyfills';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface FruitSaberGameProps {
@@ -506,7 +507,8 @@ export function FruitSaberGame({
     let world: FruitSaberWorld3D;
     try {
       world = new FruitSaberWorld3D(container);
-    } catch {
+    } catch (err) {
+      console.error('FruitSaberWorld3D init failed:', err);
       setWebglError(true);
       return;
     }
@@ -522,8 +524,7 @@ export function FruitSaberGame({
     canvas.addEventListener('webglcontextlost', onLost);
     canvas.addEventListener('webglcontextrestored', onRestored);
 
-    const ro = new ResizeObserver(() => world.resize());
-    ro.observe(container);
+    const stopResizeObserve = observeElementResize(container, () => world.resize());
 
     let disposed = false;
     let rafId = 0;
@@ -945,7 +946,7 @@ export function FruitSaberGame({
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(fenceTimerId);
-      ro.disconnect();
+      stopResizeObserve();
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       world.dispose();
@@ -956,7 +957,7 @@ export function FruitSaberGame({
       cancelAnimationFrame(rafId);
       clearTimeout(fenceTimerId);
       cleanup();
-      ro.disconnect();
+      stopResizeObserve();
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       world.dispose();
@@ -1494,11 +1495,31 @@ export function FruitSaberGame({
 
       {(contextLost || webglError) && (
         <div className="absolute inset-0 z-40 bg-slate-950/92 flex items-center justify-center p-6 text-center">
-          <p className="text-sm font-bold text-amber-300 max-w-md">
-            {webglError
-              ? 'Tu navegador no permite WebGL 3D en este dispositivo.'
-              : 'El contexto 3D WebGL se ha reiniciado. Recarga la vista si no vuelve automáticamente.'}
-          </p>
+          <div className="max-w-md space-y-4">
+            <p className="text-sm font-bold text-amber-300">
+              {webglError
+                ? 'No se pudo iniciar WebGL 3D en este televisor o navegador.'
+                : 'El contexto 3D WebGL se ha reiniciado. Recarga la vista si no vuelve automáticamente.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+              >
+                Reintentar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = '/?mode=tv&game=fruit-catcher&view=play';
+                }}
+                className="px-4 py-2 rounded-xl bg-sky-500 text-white font-extrabold text-xs cursor-pointer"
+              >
+                Ir a Cazafrutas 2D
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -21,6 +21,7 @@ import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { observeElementResize } from '../utils/tvCompatPolyfills';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface MokoBasketGameProps {
@@ -575,8 +576,7 @@ export function MokoBasketGame({
       return;
     }
 
-    const ro = new ResizeObserver(() => world.resize());
-    ro.observe(mount);
+    const stopResize = observeElementResize(mount, () => world.resize());
     const unregisterCleanup = registerMemoryCleanup(() => world.dispose());
 
     let rafId = 0;
@@ -1086,7 +1086,7 @@ export function MokoBasketGame({
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      ro.disconnect();
+      stopResize();
       unregisterCleanup();
       world.dispose();
       worldRef.current = null;
@@ -1125,6 +1125,13 @@ export function MokoBasketGame({
           <p className="text-sm text-slate-300">
             Prueba a activar la aceleración por hardware o abre uno de los juegos 2D desde el menú.
           </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+          >
+            Reintentar
+          </button>
         </div>
       </div>
     );

@@ -6,6 +6,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  createSafeWebGLRenderer,
   freezeStaticHierarchy,
   getMaxTextureAnisotropy,
   getThreeRenderConfig,
@@ -521,11 +522,11 @@ export class PorteroWorld3D {
     this.renderCfg = cfg;
     this.shadowsEnabled = isBackdrop ? false : cfg.shadows;
 
-    this.renderer = new THREE.WebGLRenderer({
+    this.renderer = createSafeWebGLRenderer({
       alpha: isBackdrop,
       stencil: false,
       antialias: cfg.antialias,
-      powerPreference: 'high-performance',
+      powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = cfg.useACES ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;

@@ -14,6 +14,7 @@ import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
+  createSafeWebGLRenderer,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
@@ -306,11 +307,11 @@ export function FloorIsLava3DGame({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({
+      renderer = createSafeWebGLRenderer({
         alpha: false,
         stencil: false,
         antialias: cfg.antialias,
-        powerPreference: 'high-performance',
+        powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
       });
     } catch {
       setWebglError('Tu navegador no pudo inicializar gráficos 3D (WebGL).');
@@ -1070,6 +1071,13 @@ export function FloorIsLava3DGame({
         <p className="text-xs text-slate-300 max-w-sm">
           Prueba el juego 2D de Monos o Concurso de Saltos, compatibles sin WebGL 3D.
         </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+        >
+          Reintentar
+        </button>
       </div>
     );
   }

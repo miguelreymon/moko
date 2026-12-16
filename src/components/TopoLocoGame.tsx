@@ -16,6 +16,7 @@ import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { observeElementResize } from '../utils/tvCompatPolyfills';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface TopoLocoGameProps {
@@ -526,8 +527,7 @@ export function TopoLocoGame({
       return;
     }
 
-    const ro = new ResizeObserver(() => world.resize());
-    ro.observe(mount);
+    const stopResize = observeElementResize(mount, () => world.resize());
     const unregisterCleanup = registerMemoryCleanup(() => world.dispose());
 
     let rafId = 0;
@@ -862,7 +862,7 @@ export function TopoLocoGame({
     return () => {
       cancelAnimationFrame(rafId);
       unregisterCleanup();
-      ro.disconnect();
+      stopResize();
       world.dispose();
       worldRef.current = null;
     };
@@ -915,6 +915,13 @@ export function TopoLocoGame({
             <p className="text-sm text-slate-600 font-semibold">
               Este navegador no ha podido inicializar la escena 3D de ¡Topo Loco!.
             </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-[#D97706] text-white font-extrabold text-xs cursor-pointer"
+            >
+              Reintentar
+            </button>
           </div>
         </div>
       )}

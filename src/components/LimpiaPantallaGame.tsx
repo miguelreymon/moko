@@ -20,6 +20,7 @@ import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { observeElementResize } from '../utils/tvCompatPolyfills';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface LimpiaPantallaGameProps {
@@ -621,8 +622,7 @@ export function LimpiaPantallaGame({
     };
 
     syncCanvasSize();
-    const ro = new ResizeObserver(syncCanvasSize);
-    ro.observe(container);
+    const stopResize = observeElementResize(container, syncCanvasSize);
 
     const addPoints = (side: 'left' | 'right', pts: number) => {
       if (playerCountRef.current === 2 && side === 'right') {
@@ -1373,7 +1373,7 @@ export function LimpiaPantallaGame({
     return () => {
       cancelAnimationFrame(rafId);
       unregisterCleanup();
-      ro.disconnect();
+      stopResize();
       slimeCanvasRef.current = null;
     };
   }, [finishGame, resetSlimeLayer, showBanner]);

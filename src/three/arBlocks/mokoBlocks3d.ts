@@ -5,6 +5,7 @@ import {
   type CartoonMaterial,
   computeCappedRenderSize,
   createCartoonMaterial,
+  createSafeWebGLRenderer,
   getThreeRenderConfig,
   type ThreeRenderConfig,
 } from '../../utils/tvPerformance';
@@ -159,11 +160,11 @@ export class MokoBlocks3DRenderer {
     const cfg = getThreeRenderConfig();
     this.renderCfg = cfg;
 
-    this.renderer = new THREE.WebGLRenderer({
+    this.renderer = createSafeWebGLRenderer({
       alpha: true,
       stencil: false,
       antialias: cfg.antialias,
-      powerPreference: 'high-performance',
+      powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
     });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(cfg.pixelRatio);

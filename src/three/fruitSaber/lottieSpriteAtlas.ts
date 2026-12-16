@@ -241,13 +241,16 @@ export function createBombAndExplosionSpriteBundle(
       ]);
       if (isDisposed()) return { bomb: null, explosion: null };
 
-      const bomb = bakeLottieFramesToTextures(bombJson, bombSize, 21);
+      const maxBombFrames = bombSize <= 112 ? 12 : 21;
+      const maxExplosionFrames = explosionSize <= 144 ? 12 : 20;
+
+      const bomb = bakeLottieFramesToTextures(bombJson, bombSize, maxBombFrames);
       if (isDisposed()) {
         for (const t of bomb.frames) t.dispose();
         return { bomb: null, explosion: null };
       }
 
-      const explosion = bakeLottieFramesToTextures(explosionJson, explosionSize, 20);
+      const explosion = bakeLottieFramesToTextures(explosionJson, explosionSize, maxExplosionFrames);
       if (isDisposed()) {
         for (const t of bomb.frames) t.dispose();
         for (const t of explosion.frames) t.dispose();

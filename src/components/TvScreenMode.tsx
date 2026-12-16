@@ -130,6 +130,12 @@ const TopoLocoGame = lazy(() =>
 const LimpiaPantallaGame = lazy(() =>
   import('./LimpiaPantallaGame').then((m) => ({ default: m.LimpiaPantallaGame })),
 );
+const MokoRemoGame = lazy(() =>
+  import('./MokoRemoGame').then((m) => ({ default: m.MokoRemoGame })),
+);
+const EspejoLocoGame = lazy(() =>
+  import('./EspejoLocoGame').then((m) => ({ default: m.EspejoLocoGame })),
+);
 const TorneosHubGame = lazy(() =>
   import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
 );
@@ -1452,6 +1458,26 @@ export function TvScreenMode({
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
                 onSwitchTo3D={() => handleLaunchGame('moko-dance')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'moko-remo' ? (
+              <MokoRemoGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'espejo-loco' ? (
+              <EspejoLocoGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />

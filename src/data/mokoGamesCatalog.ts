@@ -8,6 +8,8 @@ import coverSueloLava from '../assets/images/cover_suelo_lava_1797410261920.jpg'
 import coverTopoLoco from '../assets/images/cover_topo_loco_1797410258652.jpg';
 import coverMokoBasket from '../assets/images/cover_moko_basket_1797429780270.jpg';
 import coverLaberintoMoko from '../assets/images/cover_laberinto_moko_1797430362857.jpg';
+import coverMokoRemo from '../assets/images/cover_moko_remo_1797436029148.jpg';
+import coverEspejoLoco from '../assets/images/cover_espejo_loco_1797436032185.jpg';
 
 export type GameCategory = 'todos' | 'correr' | 'manos' | 'baile' | 'saltos';
 
@@ -151,6 +153,20 @@ export const MOKO_GAMES_CATALOG: MokoGameCatalogEntry[] = [
     featuredInMainMenu: true,
   },
   {
+    id: 'moko-remo',
+    title: 'Moko Remo · Carrera de Canoas',
+    shortTitle: 'Moko Remo',
+    subtitle: 'Rema alternando los brazos por el río de papel artesanal, coge estrellas y esquiva troncos.',
+    category: 'correr',
+    categoryLabel: 'Carreras',
+    imageUrl: coverMokoRemo,
+    accentGradient: 'from-sky-400 to-amber-500',
+    borderColor: '#0284C7',
+    badgeColor: 'bg-sky-500 text-white',
+    playersText: '1-2 Niños',
+    featuredInMainMenu: true,
+  },
+  {
     id: 'fruit-catcher-3d',
     title: 'Cazafrutas 3D',
     shortTitle: 'Cazafrutas 3D',
@@ -275,6 +291,20 @@ export const MOKO_GAMES_CATALOG: MokoGameCatalogEntry[] = [
     badgeColor: 'bg-violet-500 text-white',
     playersText: '1-2 Niños',
     variantGroup: 'dance',
+  },
+  {
+    id: 'espejo-loco',
+    title: 'Espejo Loco · Siluetas de TV',
+    shortTitle: 'Espejo Loco',
+    subtitle: 'Haz la postura del recorte antes de que llegue el muro de espuma gigante del plató.',
+    category: 'baile',
+    categoryLabel: 'Baile y Poses',
+    imageUrl: coverEspejoLoco,
+    accentGradient: 'from-fuchsia-500 to-rose-600',
+    borderColor: '#DB2777',
+    badgeColor: 'bg-pink-500 text-white',
+    playersText: '1-2 Niños',
+    featuredInMainMenu: true,
   },
   {
     id: 'pose-dojo-2d',

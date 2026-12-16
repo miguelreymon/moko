@@ -21,6 +21,7 @@ import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
+  createSafeWebGLRenderer,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
 
@@ -576,11 +577,11 @@ export function SpeedRun3DGame({
     const isSoftwareGl = cfg.isSoftwareGl;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({
+      renderer = createSafeWebGLRenderer({
         alpha: false,
         stencil: false,
         antialias: cfg.antialias,
-        powerPreference: 'high-performance',
+        powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
       });
     } catch {
       setWebglError('Tu navegador o Smart TV no soporta gráficos 3D WebGL. Prueba el juego "Concurso Saltos 2D".');

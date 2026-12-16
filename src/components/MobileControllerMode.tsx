@@ -943,7 +943,11 @@ export function MobileControllerMode({
                                           : tvGameState.game === 'moko-dance' ||
                                               tvGameState.game === 'moko-disco'
                                             ? `🎵 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                            : tvGameState.jumpsP2 !== undefined
+                                            : tvGameState.game === 'moko-remo'
+                                              ? `🛶 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
+                                              : tvGameState.game === 'espejo-loco'
+                                                ? `🪞 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
+                                                : tvGameState.jumpsP2 !== undefined
                                               ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
                                               : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
                 </div>

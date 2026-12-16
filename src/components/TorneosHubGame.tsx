@@ -50,6 +50,17 @@ export const MOKO_CUPS: TournamentCup[] = [
       { id: 'moko-dance', label: 'Moko Dance' },
     ],
   },
+  {
+    id: 'copa-novedades',
+    title: 'Copa Paper & Show',
+    subtitle: '3 pruebas nuevas para TV: Moko Remo · Espejo Loco · Laberinto Moko',
+    accentClass: 'from-fuchsia-500 to-sky-500',
+    games: [
+      { id: 'moko-remo', label: 'Moko Remo' },
+      { id: 'espejo-loco', label: 'Espejo Loco' },
+      { id: 'moko-laberinto', label: 'Laberinto Moko' },
+    ],
+  },
 ];
 
 const ART_W = 1672;
@@ -239,6 +250,7 @@ const CATEGORY_QUICK_GAMES: Record<
   { id: GameId; label: string }[]
 > = {
   deportes: [
+    { id: 'moko-remo', label: 'Moko Remo Canoas' },
     { id: 'moko-basket', label: 'Baloncesto 3D' },
     { id: 'super-goalkeeper-strikers', label: 'Chutadores 3D' },
     { id: 'super-goalkeeper', label: 'Portero 3D' },
@@ -247,6 +259,7 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'jump-contest', label: 'Concurso Saltos' },
   ],
   aventuras: [
+    { id: 'moko-remo', label: 'Moko Remo Canoas' },
     { id: 'moko-laberinto', label: 'Laberinto Moko 3D' },
     { id: 'huida-jurasica-jungla', label: 'Templo Jungla' },
     { id: 'huida-jurasica', label: 'Huida T-Rex' },
@@ -255,6 +268,7 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'monky-jump', label: 'Monkyplay Monos' },
   ],
   musica: [
+    { id: 'espejo-loco', label: 'Espejo Loco Siluetas' },
     { id: 'moko-dance', label: 'Moko Dance 3D' },
     { id: 'moko-disco', label: 'Moko Disco Neón' },
     { id: 'pose-dojo-3d', label: 'Dojo Poses 3D' },
@@ -262,6 +276,7 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'youtube-runner', label: 'YouTube Retos' },
   ],
   puzzle: [
+    { id: 'espejo-loco', label: 'Espejo Loco Siluetas' },
     { id: 'moko-laberinto', label: 'Laberinto Moko 3D' },
     { id: 'ar-blocks', label: 'Bloques AR' },
     { id: 'limpia-pantalla', label: 'Limpia Slime' },

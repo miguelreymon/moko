@@ -25,6 +25,7 @@ import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
+  createSafeWebGLRenderer,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
@@ -378,9 +379,9 @@ export function Cazafrutas3DGame({
     const isSoftwareGl = cfg.isSoftwareGl;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({
+      renderer = createSafeWebGLRenderer({
         antialias: cfg.antialias,
-        powerPreference: 'high-performance',
+        powerPreference: cfg.tier === 'tv-low' ? 'low-power' : 'high-performance',
         alpha: false,
         stencil: false,
       });
