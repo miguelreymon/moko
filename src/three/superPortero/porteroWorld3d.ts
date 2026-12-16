@@ -592,11 +592,11 @@ export class PorteroWorld3D {
     if (!isBackdrop) {
       this.grassTex = makeGrassPitchTexture();
       this.grassTex.anisotropy = maxAniso;
-      this.adMokoTex = makeMokoAdBoardTexture('moko');
-      this.adMokoTex.anisotropy = maxAniso;
-      this.adCrownTex = makeMokoAdBoardTexture('crown');
-      this.adCrownTex.anisotropy = maxAniso;
     }
+    this.adMokoTex = makeMokoAdBoardTexture('moko');
+    this.adMokoTex.anisotropy = maxAniso;
+    this.adCrownTex = makeMokoAdBoardTexture('crown');
+    this.adCrownTex.anisotropy = maxAniso;
     this.ballTex = makeSoccerBallTexture(false);
     this.ballTex.anisotropy = maxAniso;
     this.goldBallTex = makeSoccerBallTexture(true);
@@ -714,7 +714,7 @@ export class PorteroWorld3D {
   }
 
   public startStrikerWindup(params: {
-    strikerIndex: 0 | 1;
+    strikerIndex: 0 | 1 | 2;
     ballX: number;
     ballZ: number;
     goalTargetX: number;
@@ -726,13 +726,18 @@ export class PorteroWorld3D {
   }
 
   public triggerStrikerKick(
-    strikerIndex: 0 | 1,
+    strikerIndex: 0 | 1 | 2,
     ballX: number,
     ballZ: number,
     isGolden: boolean,
   ): void {
     if (this.disposed) return;
     this.strikers?.triggerKick(strikerIndex, ballX, ballZ, isGolden);
+  }
+
+  public setThirdStrikerUnlocked(unlocked: boolean): void {
+    if (this.disposed) return;
+    this.strikers?.setThirdStrikerUnlocked(unlocked);
   }
 
   public notifyStrikerOutcome(outcome: 'saved' | 'goal'): void {
@@ -1093,6 +1098,51 @@ export class PorteroWorld3D {
     );
     if (this.crowdBodyInst.instanceColor) {
       this.crowdBodyInst.instanceColor.needsUpdate = true;
+    }
+
+    // MOKO Ad Boards curving smoothly along the lower perimeter wall (same style as 3D modes)
+    const mokoBoardMat = this.trackMat(
+      createCartoonMaterial({
+        map: this.adMokoTex!,
+        roughness: 0.4,
+        metalness: 0.05,
+      }),
+    );
+    const crownBoardMat = this.trackMat(
+      createCartoonMaterial({
+        map: this.adCrownTex!,
+        roughness: 0.4,
+        metalness: 0.05,
+      }),
+    );
+    const wallZ = (imgX: number) => railZ(imgX) + 0.85;
+    const boardTopImgY = (imgX: number) => {
+      const dx = Math.abs(imgX - 0.5) * 2;
+      return 0.562 - 0.056 * Math.pow(dx, 1.45);
+    };
+    const boardBotImgY = (imgX: number) => {
+      const dx = Math.abs(imgX - 0.5) * 2;
+      return 0.62 + 0.015 * Math.pow(dx, 1.5);
+    };
+    const boardCount = 9;
+    const spanStep = 0.98 / boardCount;
+    for (let i = 0; i < boardCount; i++) {
+      const xL = 0.01 + i * spanStep + 0.0025;
+      const xR = 0.01 + (i + 1) * spanStep - 0.0025;
+      const xM = (xL + xR) * 0.5;
+      const pL = this.projectPhotoToWorld(xL, boardBotImgY(xL), wallZ(xL));
+      const pR = this.projectPhotoToWorld(xR, boardBotImgY(xR), wallZ(xR));
+      const pTop = this.projectPhotoToWorld(xM, boardTopImgY(xM), wallZ(xM));
+      const pBot = this.projectPhotoToWorld(xM, boardBotImgY(xM), wallZ(xM));
+
+      const width = Math.max(2.0, Math.hypot(pR.x - pL.x, pR.z - pL.z));
+      const height = Math.max(1.15, pTop.y - pBot.y);
+      const geo = this.trackGeo(new THREE.BoxGeometry(width, height, 0.28));
+      const board = new THREE.Mesh(geo, i % 2 === 0 ? mokoBoardMat : crownBoardMat);
+      board.position.set((pL.x + pR.x) * 0.5, pBot.y + height * 0.5, (pL.z + pR.z) * 0.5);
+      board.rotation.y = Math.atan2(-(pR.z - pL.z), pR.x - pL.x);
+      freezeStaticHierarchy(board);
+      this.scene.add(board);
     }
 
     // Stadium Floodlight Towers positioned at upper-left & upper-right corners of the photo backdrop

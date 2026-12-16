@@ -6,6 +6,8 @@ export interface SpeedRunMaterials {
   blueShoes: CartoonMaterial;
   redBody: CartoonMaterial;
   redShoes: CartoonMaterial;
+  yellowBody: CartoonMaterial;
+  yellowShoes: CartoonMaterial;
   eyeWhite: CartoonMaterial;
   eyePupil: CartoonMaterial;
   tongueRed: CartoonMaterial;
@@ -99,6 +101,18 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     color: 0xb91c1c,
     roughness: 0.7,
     metalness: 0.05,
+  });
+  const yellowBody = createCartoonMaterial({
+    color: 0xfacc15,
+    roughness: 0.38,
+    metalness: 0.06,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.08,
+  });
+  const yellowShoes = createCartoonMaterial({
+    color: 0xea580c,
+    roughness: 0.65,
+    metalness: 0.06,
   });
   const eyeWhite = createCartoonMaterial({
     color: 0xffffff,
@@ -240,6 +254,8 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     blueShoes,
     redBody,
     redShoes,
+    yellowBody,
+    yellowShoes,
     eyeWhite,
     eyePupil,
     tongueRed,
@@ -274,6 +290,8 @@ export function createSpeedRunMaterials(): SpeedRunMaterials {
     blueShoes,
     redBody,
     redShoes,
+    yellowBody,
+    yellowShoes,
     eyeWhite,
     eyePupil,
     tongueRed,

@@ -37,7 +37,7 @@ interface ActiveBall extends BallVisualState {
 }
 
 interface PendingStrikerShot {
-  strikerIndex: 0 | 1;
+  strikerIndex: 0 | 1 | 2;
   ballX: number;
   ballY: number;
   ballZ: number;
@@ -231,6 +231,7 @@ export function SuperPorteroGame({
   }, [gameId]);
   const [cueBanner, setCueBanner] = useState<{ text: string; tone: 'save' | 'gold' | 'goal' } | null>(null);
   const [nightMode, setNightMode] = useState(false);
+  const [trioMode, setTrioMode] = useState(false);
   const [handsConnected, setHandsConnected] = useState(false);
   const [webglError, setWebglError] = useState(false);
 
@@ -238,6 +239,7 @@ export function SuperPorteroGame({
   const porteroModeRef = useRef<PorteroMode>('match');
   const gameIdRef = useRef<GameId>(gameId);
   const nightModeRef = useRef(false);
+  const trioModeRef = useRef(false);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
   const externalPausedRef = useRef<boolean>(externalPaused);
@@ -309,7 +311,7 @@ export function SuperPorteroGame({
 
   const ballsRef = useRef<ActiveBall[]>([]);
   const pendingShotsRef = useRef<PendingStrikerShot[]>([]);
-  const nextStrikerRef = useRef<0 | 1>(0);
+  const nextStrikerRef = useRef<0 | 1 | 2>(0);
   const nextBallIdRef = useRef(1);
   const spawnTimerRef = useRef(0.7);
   const remainingRef = useRef(ROUND_SEC);
@@ -420,6 +422,7 @@ export function SuperPorteroGame({
     comboRef.current = 0;
     recordedFinishRef.current = false;
     nightModeRef.current = false;
+    trioModeRef.current = false;
 
     setRemainingSec(initialSec);
     setSavesP1(0);
@@ -429,6 +432,7 @@ export function SuperPorteroGame({
     setCombo(0);
     setCueBanner(null);
     setNightMode(false);
+    setTrioMode(false);
 
     phaseRef.current = 'PLAYING';
     setPhase('PLAYING');
@@ -617,7 +621,9 @@ export function SuperPorteroGame({
 
     const hasStrikers = variant === 'strikers' || variant === '2d';
     nightModeRef.current = false;
+    trioModeRef.current = false;
     setNightMode(false);
+    setTrioMode(false);
 
     let world: PorteroWorld3D;
     try {
@@ -682,69 +688,93 @@ export function SuperPorteroGame({
         saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
       const difficulty = clamp(totalScore / 18, 0, 1);
       const isNightChallenge = totalScore >= 25;
+      const isProTrio = totalScore >= 50;
       const nightBoost = isNightChallenge ? clamp((totalScore - 25) / 20, 0.25, 1) : 0;
-      const isGolden = Math.random() < (isNightChallenge ? 0.22 : 0.16);
+      const trioBoost = isProTrio ? clamp((totalScore - 50) / 25, 0.35, 1) : 0;
+      const isGolden = Math.random() < (isProTrio ? 0.28 : isNightChallenge ? 0.22 : 0.16);
 
       // Launch from around the penalty area / midfield toward a spot in the goal mouth
       const startX = (Math.random() - 0.5) * 4.4;
       const startY = 0.5 + Math.random() * 0.55;
       const rawAim = Math.random() * 2 - 1;
-      const cornerBias = isNightChallenge
-        ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.68)
-        : rawAim;
-      const targetX = cornerBias * (isNightChallenge ? 2.85 : 2.6);
+      const cornerBias = isProTrio
+        ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.52)
+        : isNightChallenge
+          ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.68)
+          : rawAim;
+      const targetX = cornerBias * (isProTrio ? 2.98 : isNightChallenge ? 2.85 : 2.6);
       const targetY = 0.65 + Math.random() * 2.05;
 
       const travelTime =
         (isGolden ? 1.05 : 1.38) -
         difficulty * 0.32 -
-        nightBoost * 0.2 +
+        nightBoost * 0.2 -
+        trioBoost * 0.16 +
         (Math.random() - 0.5) * 0.12;
-      const clampedT = clamp(travelTime, isNightChallenge ? 0.66 : 0.85, 1.55);
+      const clampedT = clamp(
+        travelTime,
+        isProTrio ? 0.54 : isNightChallenge ? 0.66 : 0.85,
+        1.55,
+      );
       launchBallFrom(startX, startY, BALL_START_Z, targetX, targetY, clampedT, isGolden);
     };
 
     const scheduleStrikerShot = () => {
       const pending = pendingShotsRef.current;
-      const primary = nextStrikerRef.current;
-      const secondary: 0 | 1 = primary === 0 ? 1 : 0;
-      const primaryBusy = pending.some((s) => s.strikerIndex === primary);
-      const secondaryBusy = pending.some((s) => s.strikerIndex === secondary);
-      if (primaryBusy && secondaryBusy) return false;
-
-      const strikerIndex = primaryBusy ? secondary : primary;
-      nextStrikerRef.current = strikerIndex === 0 ? 1 : 0;
-
       const totalScore =
         saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
-      const difficulty = clamp(totalScore / 18, 0, 1);
       const isNightChallenge = totalScore >= 25;
+      const isProTrio = trioModeRef.current || totalScore >= 50;
+      const pool: Array<0 | 1 | 2> = isProTrio ? [0, 1, 2] : [0, 1];
+      const startIdx = pool.indexOf(nextStrikerRef.current);
+      const orderedPool =
+        startIdx >= 0
+          ? [...pool.slice(startIdx), ...pool.slice(0, startIdx)]
+          : pool;
+
+      const chosen = orderedPool.find((idx) => !pending.some((s) => s.strikerIndex === idx));
+      if (chosen === undefined) return false;
+
+      const strikerIndex = chosen;
+      const nextPoolIdx = (pool.indexOf(strikerIndex) + 1) % pool.length;
+      nextStrikerRef.current = pool[nextPoolIdx];
+
+      const difficulty = clamp(totalScore / 18, 0, 1);
       const nightBoost = isNightChallenge ? clamp((totalScore - 25) / 20, 0.25, 1) : 0;
-      const isGolden = Math.random() < (isNightChallenge ? 0.22 : 0.18);
+      const trioBoost = isProTrio ? clamp((totalScore - 50) / 25, 0.35, 1) : 0;
+      const isGolden = Math.random() < (isProTrio ? 0.28 : isNightChallenge ? 0.22 : 0.18);
 
       const ballX =
         strikerIndex === 0
-          ? -3.15 + Math.random() * 2.65
-          : 0.5 + Math.random() * 2.65;
-      const ballZ = -11.6 - Math.random() * 2.4;
+          ? -3.3 + Math.random() * 1.9
+          : strikerIndex === 1
+            ? 1.4 + Math.random() * 1.9
+            : -0.95 + Math.random() * 1.9;
+      const ballZ = strikerIndex === 2 ? -12.6 - Math.random() * 2.0 : -11.6 - Math.random() * 2.4;
       const ballY = 0.44;
       const rawAim = Math.random() * 2 - 1;
-      const cornerBias = isNightChallenge
-        ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.68)
-        : rawAim;
-      const targetX = cornerBias * (isNightChallenge ? 2.85 : 2.6);
+      const cornerBias = isProTrio
+        ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.52)
+        : isNightChallenge
+          ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.68)
+          : rawAim;
+      const targetX = cornerBias * (isProTrio ? 2.98 : isNightChallenge ? 2.85 : 2.6);
       const targetY = 0.65 + Math.random() * 2.05;
       const travelTime = clamp(
         (isGolden ? 1.02 : 1.32) -
           difficulty * 0.3 -
-          nightBoost * 0.2 +
+          nightBoost * 0.2 -
+          trioBoost * 0.16 +
           (Math.random() - 0.5) * 0.1,
-        isNightChallenge ? 0.64 : 0.82,
+        isProTrio ? 0.54 : isNightChallenge ? 0.64 : 0.82,
         1.48,
       );
       const windupSec = clamp(
-        (isGolden ? 0.72 : 0.58) - difficulty * 0.15 - nightBoost * 0.12,
-        isNightChallenge ? 0.28 : 0.38,
+        (isGolden ? 0.72 : 0.58) -
+          difficulty * 0.15 -
+          nightBoost * 0.12 -
+          trioBoost * 0.08,
+        isProTrio ? 0.22 : isNightChallenge ? 0.28 : 0.38,
         0.76,
       );
 
@@ -922,15 +952,19 @@ export function SuperPorteroGame({
             const totalNow =
               saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
             const isNightChallenge = totalNow >= 25;
+            const isProTrio = totalNow >= 50;
             const nightBoost = isNightChallenge ? clamp((totalNow - 25) / 20, 0.25, 1) : 0;
-            const pace = isNightChallenge
-              ? clamp(0.58 - nightBoost * 0.18, 0.38, 0.58)
-              : clamp(1 - totalNow * 0.025, 0.58, 1);
+            const trioBoost = isProTrio ? clamp((totalNow - 50) / 25, 0.35, 1) : 0;
+            const pace = isProTrio
+              ? clamp(0.42 - trioBoost * 0.14, 0.28, 0.42)
+              : isNightChallenge
+                ? clamp(0.58 - nightBoost * 0.16, 0.42, 0.58)
+                : clamp(1 - totalNow * 0.025, 0.58, 1);
             if (hasStrikers) {
               const scheduled = scheduleStrikerShot();
               spawnTimerRef.current = scheduled
                 ? (1.02 + Math.random() * 0.45) * pace
-                : 0.16;
+                : 0.14;
             } else {
               spawnBall();
               spawnTimerRef.current = (1.15 + Math.random() * 0.55) * pace;
@@ -1037,10 +1071,27 @@ export function SuperPorteroGame({
 
                   const totalSavesNow =
                     saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
+                  const justTriggeredTrio = !trioModeRef.current && totalSavesNow >= 50;
                   const justTriggeredNight = !nightModeRef.current && totalSavesNow >= 25;
+
                   if (justTriggeredNight) {
                     nightModeRef.current = true;
                     setNightMode(true);
+                  }
+                  if (justTriggeredTrio) {
+                    trioModeRef.current = true;
+                    setTrioMode(true);
+                    if (hasStrikers) {
+                      world.setThirdStrikerUnlocked(true);
+                    }
+                    showBanner(
+                      hasStrikers
+                        ? '⚡ ¡NIVEL PRO! · ¡ENTRA MOKO AMARILLO (3 LANZADORES)!'
+                        : '⚡ ¡NIVEL PRO 50+! · ¡VELOCIDAD MÁXIMA!',
+                      'gold',
+                      3000,
+                    );
+                  } else if (justTriggeredNight) {
                     showBanner('🌙 ¡SE HIZO DE NOCHE! · ¡FOCOS ENCENDIDOS!', 'gold', 2600);
                   } else {
                     const playerTag = playerCountRef.current === 2 ? (savedByP2 ? ' J2' : ' J1') : '';
@@ -1249,11 +1300,17 @@ export function SuperPorteroGame({
           )}
         </div>
 
-        {/* Top-Right: Night Badge (25+) + Yellow Stopwatch + Training Finish / Pause Button */}
+        {/* Top-Right: Night / Pro Trio Badge + Yellow Stopwatch + Training Finish / Pause Button */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {nightMode && phase === 'PLAYING' && (
+          {(nightMode || trioMode) && phase === 'PLAYING' && (
             <div className="hidden sm:flex items-center gap-1.5 bg-[#090D1E]/90 border-2 border-[#FACC15] text-[#FEF08A] rounded-full px-3.5 py-1.5 font-cartoon text-xs font-bold shadow-[0_4px_0_#000000]">
-              <span>🌙 NOCHE · FOCOS ON</span>
+              <span>
+                {trioMode
+                  ? variant === '3d'
+                    ? '🌙 NOCHE · NIVEL PRO ⚡'
+                    : '🌙 NOCHE · 3 LANZADORES ⚡'
+                  : '🌙 NOCHE · FOCOS ON'}
+              </span>
             </div>
           )}
           <div className="relative flex items-center bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1.5 shadow-[0_5px_0_#002280]">
@@ -1424,15 +1481,15 @@ export function SuperPorteroGame({
               <p className="text-sm text-slate-700 font-semibold leading-relaxed">
                 {variant === 'strikers' ? (
                   <>
-                    ¡Duelo directo contra <strong>Moko Azul y Moko Rojo</strong>! Chutan desde el
-                    fondo del campo con carreras y tiros especiales: sigue su animación y coloca tus{' '}
-                    <strong>guantes</strong> para parar cada balón.
+                    ¡Duelo directo contra <strong>Moko Azul y Moko Rojo</strong>! A las{' '}
+                    <strong>25 paradas</strong> cae la noche y a las <strong>50 paradas</strong> se
+                    suma <strong>Moko Amarillo</strong> para lanzar entre los 3.
                   </>
                 ) : variant === '2d' ? (
                   <>
-                    ¡Duelo contra <strong>Moko Azul y Moko Rojo</strong> con público animado y torres de
-                    luz! Al llegar a <strong>25 paradas</strong> se hace de noche, se encienden los focos
-                    y los tiros van más rápidos y escondidos.
+                    ¡Duelo contra <strong>Moko Azul y Moko Rojo</strong> con público animado, vallas
+                    Moko y torres de luz! A las <strong>25 paradas</strong> se hace de noche y a las{' '}
+                    <strong>50 paradas</strong> entra <strong>Moko Amarillo</strong> (3 lanzadores).
                   </>
                 ) : (
                   <>

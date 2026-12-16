@@ -1,12 +1,17 @@
 import * as THREE from 'three';
-import { createBlueSpiky3D, createRedCloud3D, type Character3DRig } from '../speedRun/characters3d';
+import {
+  createBlueSpiky3D,
+  createRedCloud3D,
+  createYellowStar3D,
+  type Character3DRig,
+} from '../speedRun/characters3d';
 import { createSpeedRunMaterials, type SpeedRunMaterials } from '../speedRun/materials';
 import { createCartoonMaterial, type CartoonMaterial } from '../../utils/tvPerformance';
 
 export type StrikerState = 'idle' | 'windup' | 'kick' | 'celebrate' | 'surprised';
 
 interface StrikerActor {
-  index: 0 | 1;
+  index: 0 | 1 | 2;
   rig: Character3DRig;
   homeX: number;
   homeZ: number;
@@ -66,6 +71,7 @@ export class MokoStrikersController {
   private burstGeo: THREE.OctahedronGeometry;
   private bursts: KickBurst[] = [];
   private trackedMats: THREE.Material[] = [];
+  private thirdStrikerUnlocked = false;
 
   constructor(
     scene: THREE.Scene,
@@ -125,7 +131,7 @@ export class MokoStrikersController {
     }
 
     const configs: Array<{
-      index: 0 | 1;
+      index: 0 | 1 | 2;
       homeX: number;
       homeZ: number;
       rig: Character3DRig;
@@ -133,23 +139,31 @@ export class MokoStrikersController {
     }> = [
       {
         index: 0,
-        homeX: -2.45,
+        homeX: -2.65,
         homeZ: -13.0,
         rig: createBlueSpiky3D(this.mats),
         phaseOffset: 0,
       },
       {
         index: 1,
-        homeX: 2.45,
+        homeX: 2.65,
         homeZ: -13.4,
         rig: createRedCloud3D(this.mats),
         phaseOffset: Math.PI * 0.85,
+      },
+      {
+        index: 2,
+        homeX: 0,
+        homeZ: -14.2,
+        rig: createYellowStar3D(this.mats),
+        phaseOffset: Math.PI * 1.45,
       },
     ];
 
     for (const cfg of configs) {
       cfg.rig.root.scale.setScalar(STRIKER_SCALE);
       cfg.rig.root.position.set(cfg.homeX, 0, cfg.homeZ);
+      cfg.rig.root.visible = cfg.index !== 2;
       this.scene.add(cfg.rig.root);
 
       const stagedBall = new THREE.Mesh(this.stagedBallGeo, normalBallMat);
@@ -205,7 +219,32 @@ export class MokoStrikersController {
     }
   }
 
+  public setThirdStrikerUnlocked(unlocked: boolean): void {
+    if (this.thirdStrikerUnlocked === unlocked) return;
+    this.thirdStrikerUnlocked = unlocked;
+    const yellowActor = this.actors[2];
+    if (!yellowActor) return;
+    yellowActor.rig.root.visible = unlocked;
+    if (unlocked) {
+      yellowActor.state = 'celebrate';
+      yellowActor.stateElapsed = 0;
+      yellowActor.stateDuration = 0.72;
+      yellowActor.startX = yellowActor.homeX;
+      yellowActor.startZ = yellowActor.homeZ - 2.2;
+      yellowActor.targetX = yellowActor.homeX;
+      yellowActor.targetZ = yellowActor.homeZ;
+      yellowActor.x = yellowActor.homeX;
+      yellowActor.z = yellowActor.homeZ - 2.2;
+      this.spawnKickBurst(yellowActor.homeX, yellowActor.homeZ, true);
+    } else {
+      yellowActor.stagedBall.visible = false;
+      yellowActor.stagedShadow.visible = false;
+      yellowActor.chargeRing.visible = false;
+    }
+  }
+
   public reset(): void {
+    this.thirdStrikerUnlocked = false;
     for (const a of this.actors) {
       a.state = 'idle';
       a.stateElapsed = 0;
@@ -219,6 +258,7 @@ export class MokoStrikersController {
       a.stagedBall.visible = false;
       a.stagedShadow.visible = false;
       a.chargeRing.visible = false;
+      a.rig.root.visible = a.index !== 2;
       a.rig.root.position.set(a.homeX, 0, a.homeZ);
       a.rig.bodyGroup.rotation.set(0, 0, 0);
       a.rig.bodyGroup.position.set(0, 0.96, 0);
@@ -234,7 +274,7 @@ export class MokoStrikersController {
   }
 
   public startWindup(params: {
-    strikerIndex: 0 | 1;
+    strikerIndex: 0 | 1 | 2;
     ballX: number;
     ballZ: number;
     goalTargetX: number;
@@ -243,10 +283,13 @@ export class MokoStrikersController {
   }): void {
     const actor = this.actors[params.strikerIndex];
     if (!actor) return;
+    if (params.strikerIndex === 2 && !this.thirdStrikerUnlocked) {
+      this.setThirdStrikerUnlocked(true);
+    }
 
     actor.state = 'windup';
     actor.stateElapsed = 0;
-    actor.stateDuration = Math.max(0.35, params.windupSec);
+    actor.stateDuration = Math.max(0.22, params.windupSec);
     actor.isGolden = params.isGolden;
     actor.kickSide = params.ballX >= actor.x ? 1 : -1;
 
@@ -271,12 +314,20 @@ export class MokoStrikersController {
     actor.stagedShadow.position.set(params.ballX, 0.03, params.ballZ);
     actor.stagedShadow.visible = true;
 
-    actor.chargeRingMat.color.setHex(params.isGolden ? 0xfacc15 : params.strikerIndex === 0 ? 0x38bdf8 : 0xfb7185);
+    actor.chargeRingMat.color.setHex(
+      params.isGolden
+        ? 0xfacc15
+        : params.strikerIndex === 0
+          ? 0x38bdf8
+          : params.strikerIndex === 1
+            ? 0xfb7185
+            : 0xfde047,
+    );
     actor.chargeRing.position.set(params.ballX, 0.04, params.ballZ);
     actor.chargeRing.visible = true;
   }
 
-  public triggerKick(strikerIndex: 0 | 1, ballX: number, ballZ: number, isGolden: boolean): void {
+  public triggerKick(strikerIndex: 0 | 1 | 2, ballX: number, ballZ: number, isGolden: boolean): void {
     const actor = this.actors[strikerIndex];
     if (actor) {
       actor.state = 'kick';
@@ -288,7 +339,10 @@ export class MokoStrikersController {
       actor.chargeRing.visible = false;
     }
 
-    // Spawn turf + star impact burst right at the kick contact point
+    this.spawnKickBurst(ballX, ballZ, isGolden);
+  }
+
+  private spawnKickBurst(ballX: number, ballZ: number, isGolden: boolean): void {
     let spawned = 0;
     for (let i = 0; i < this.bursts.length && spawned < 10; i++) {
       const b = this.bursts[i];
@@ -361,6 +415,7 @@ export class MokoStrikersController {
     }
 
     for (const a of this.actors) {
+      if (a.index === 2 && !this.thirdStrikerUnlocked) continue;
       if (!freezeMotion) {
         a.stateElapsed += dtSec;
       }

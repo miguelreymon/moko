@@ -276,3 +276,83 @@ export function createRedCloud3D(mats: SpeedRunMaterials): Character3DRig {
     },
   };
 }
+
+export function createYellowStar3D(mats: SpeedRunMaterials): Character3DRig {
+  const geometriesToDispose: THREE.BufferGeometry[] = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometriesToDispose.push(g);
+    return g;
+  };
+
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  bodyGroup.position.y = 0.96;
+  root.add(bodyGroup);
+
+  // Sunny golden-yellow rounded star-boy torso sphere
+  const coreGeo = trackGeo(new THREE.SphereGeometry(0.66, 24, 20));
+  coreGeo.scale(1.04, 0.98, 0.94);
+  const core = new THREE.Mesh(coreGeo, mats.yellowBody);
+  core.castShadow = true;
+  core.receiveShadow = true;
+  bodyGroup.add(core);
+
+  // Crown-like star rays around head & flanks
+  const rayGeo = trackGeo(new THREE.ConeGeometry(0.24, 0.52, 12));
+  const rayDirs: Array<[number, number, number, number]> = [
+    [0, 0.84, -0.02, 0],
+    [-0.46, 0.72, -0.04, 0.52],
+    [0.46, 0.72, -0.04, -0.52],
+    [-0.78, 0.22, -0.06, 1.24],
+    [0.78, 0.22, -0.06, -1.24],
+    [-0.64, -0.32, -0.06, 2.02],
+    [0.64, -0.32, -0.06, -2.02],
+  ];
+  for (const [x, y, z, rotZ] of rayDirs) {
+    const ray = new THREE.Mesh(rayGeo, mats.yellowBody);
+    ray.position.set(x, y, z);
+    ray.rotation.z = rotZ;
+    ray.castShadow = true;
+    bodyGroup.add(ray);
+  }
+
+  // Back star tufts for full 3D silhouette
+  for (const [x, y, rotZ] of [
+    [0, 0.54, -0.2],
+    [-0.36, 0.16, 0.55],
+    [0.36, 0.16, -0.55],
+  ]) {
+    const backRay = new THREE.Mesh(rayGeo, mats.yellowBody);
+    backRay.position.set(x, y, -0.46);
+    backRay.rotation.x = -0.85;
+    backRay.rotation.z = rotZ;
+    backRay.castShadow = true;
+    bodyGroup.add(backRay);
+  }
+
+  const limbs = attachSharedFaceAndLimbs(
+    bodyGroup,
+    mats.yellowBody,
+    mats.yellowShoes,
+    mats,
+    geometriesToDispose,
+  );
+
+  // Contact shadow disc
+  const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.6, 1.6));
+  const shadow = new THREE.Mesh(shadowGeo, mats.shadowDisc);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  return {
+    root,
+    bodyGroup,
+    ...limbs,
+    shadow,
+    dispose: () => {
+      geometriesToDispose.forEach((g) => g.dispose());
+    },
+  };
+}
+
