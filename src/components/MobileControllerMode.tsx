@@ -214,6 +214,7 @@ export function MobileControllerMode({
   const poseCtrlRef = useRef<PoseSessionController | null>(null);
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const wasCalibratedRef = useRef(false);
+  const lastCalibratedGameRef = useRef<GameId | null>(null);
   const lastTvPlayerCountRef = useRef<1 | 2 | undefined>(undefined);
   const lastUiPushMsRef = useRef(0);
   const lastUiActionRef = useRef<string>('IDLE');
@@ -629,6 +630,22 @@ export function MobileControllerMode({
       void enterImmersiveFullscreen(true);
     }
   }, [joinedRoom, cameraReady, enterImmersiveFullscreen]);
+
+  useEffect(() => {
+    if (
+      !joinedRoom ||
+      !tvGameState ||
+      tvGameState.view !== 'playing' ||
+      tvGameState.game === 'tournaments'
+    ) {
+      return;
+    }
+    if (lastCalibratedGameRef.current && lastCalibratedGameRef.current !== tvGameState.game) {
+      wasCalibratedRef.current = false;
+      poseCtrlRef.current?.recalibrate();
+    }
+    lastCalibratedGameRef.current = tvGameState.game;
+  }, [joinedRoom, tvGameState]);
 
   useEffect(() => {
     const isAr = tvGameState?.game === 'ar-blocks';

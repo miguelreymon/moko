@@ -45,7 +45,7 @@ interface EnergySample {
   energy: number;
 }
 
-const CALIBRATION_TARGET_FRAMES = 14;
+const CALIBRATION_TARGET_FRAMES = 16;
 const SKELETON_INDICES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26] as const;
 
 type JumpPhase = 'GROUNDED' | 'AIRBORNE';
@@ -81,12 +81,16 @@ export class FullBodyMotionDetector {
   private coreHistory: CoreHistorySample[] = [];
   private jumpPhase: JumpPhase = 'GROUNDED';
   private airborneStartMs = 0;
+  private lastJumpLandedMs = 0;
   private jumpEmitUntilMs = 0;
   private lastJumpTriggerMs = 0;
   private jumpCount = 0;
 
   private isDuckLatched = false;
+  private duckStartedAtMs = 0;
+  private duckStillStartMs: number | null = null;
   private duckLatchUntilMs = 0;
+  private reanchorUntilMs = 0;
   private punchLatchUntilMs = 0;
   private freezeStartMs: number | null = null;
   private activeLane: LanePosition = 'CENTER';
@@ -109,11 +113,15 @@ export class FullBodyMotionDetector {
     this.coreHistory = [];
     this.jumpPhase = 'GROUNDED';
     this.airborneStartMs = 0;
+    this.lastJumpLandedMs = 0;
     this.jumpEmitUntilMs = 0;
     this.lastJumpTriggerMs = 0;
     this.jumpCount = 0;
     this.isDuckLatched = false;
+    this.duckStartedAtMs = 0;
+    this.duckStillStartMs = null;
     this.duckLatchUntilMs = 0;
+    this.reanchorUntilMs = 0;
     this.punchLatchUntilMs = 0;
     this.freezeStartMs = null;
     this.activeLane = 'CENTER';
@@ -232,9 +240,9 @@ export class FullBodyMotionDetector {
       let calStatus: CalibrationStatus = 'SEARCHING';
 
       if (coreVisible) {
-        const uprightHeadAboveShoulders = shoulderY > noseY + 0.025;
+        const uprightHeadAboveShoulders = shoulderY > noseY + 0.028;
         const shouldersLevel =
-          Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.12, shoulderWidth * 0.65);
+          Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.1, shoulderWidth * 0.55);
         const insideFrame =
           centerX >= 0.08 &&
           centerX <= 0.92 &&
@@ -250,8 +258,9 @@ export class FullBodyMotionDetector {
           const prev = this.calibrationSamples[this.calibrationSamples.length - 1];
           const isSteady =
             !prev ||
-            (Math.abs(coreY - prev.coreY) < 0.032 &&
-              Math.abs(centerX - prev.centerX) < 0.045);
+            (Math.abs(coreY - prev.coreY) < 0.018 &&
+              Math.abs(centerX - prev.centerX) < 0.028 &&
+              Math.abs(shoulderWidth - prev.shoulderWidth) < 0.022);
 
           calStatus = 'HOLD_STILL';
           if (!isSteady) {
@@ -364,7 +373,7 @@ export class FullBodyMotionDetector {
     }
     const lane = this.activeLane;
 
-    // Maintain ~160ms core history window for noise-free upward jump velocity
+    // Maintain ~160ms core history window for noise-free upward/downward vertical velocity
     this.coreHistory.push({ t: nowMs, coreY, shoulderY });
     while (this.coreHistory.length > 2 && nowMs - this.coreHistory[0].t > 160) {
       this.coreHistory.shift();
@@ -374,6 +383,39 @@ export class FullBodyMotionDetector {
     const upwardVel = (oldest.coreY - coreY) / windowDtSec;
     const shoulderUpVel = (oldest.shoulderY - shoulderY) / windowDtSec;
     const effectiveUpVel = Math.max(upwardVel, shoulderUpVel * 0.9);
+    const downwardVel = -upwardVel;
+    const shoulderDownVel = -shoulderUpVel;
+
+    // Wrist speeds + 500ms motion energy window (used by Punch, Freeze, and upright stillness recovery)
+    let lWristSpeed = 0;
+    let rWristSpeed = 0;
+
+    if (this.prevLWrist) {
+      lWristSpeed =
+        Math.hypot(lWrist.x - this.prevLWrist.x, lWrist.y - this.prevLWrist.y) / dtSec;
+    }
+    if (this.prevRWrist) {
+      rWristSpeed =
+        Math.hypot(rWrist.x - this.prevRWrist.x, rWrist.y - this.prevRWrist.y) / dtSec;
+    }
+
+    const noseDelta = this.prevNose
+      ? Math.abs(rawNoseX - this.prevNose.x) + Math.abs(noseY - this.prevNose.y)
+      : 0;
+    const shoulderDelta =
+      this.coreHistory.length >= 2
+        ? Math.abs(shoulderY - this.coreHistory[this.coreHistory.length - 2].shoulderY)
+        : 0;
+    const frameEnergy =
+      noseDelta + shoulderDelta + (lWristSpeed + rWristSpeed) * dtSec * 0.25;
+
+    this.energyWindow.push({ t: nowMs, energy: frameEnergy });
+    while (this.energyWindow.length > 0 && nowMs - this.energyWindow[0].t > 500) {
+      this.energyWindow.shift();
+    }
+    const avgEnergy =
+      this.energyWindow.reduce((sum, s) => sum + s.energy, 0) /
+      Math.max(this.energyWindow.length, 1);
 
     // 2. Real Jump Detection (works upper-body only OR full-body, ZERO continuous false jumping!)
     // Scale thresholds off always-visible shoulderWidth (~0.048..0.11 of frame height)
@@ -413,6 +455,7 @@ export class FullBodyMotionDetector {
       const staleAirborne = nowMs - this.airborneStartMs > 900;
       if ((landed && nowMs - this.airborneStartMs > 150) || staleAirborne) {
         this.jumpPhase = 'GROUNDED';
+        this.lastJumpLandedMs = nowMs;
         if (staleAirborne && coreLift > jumpLiftThreshold * 0.5) {
           // User permanently moved higher/closer; smoothly re-anchor baseline so it never locks
           ref.coreY = lerp(ref.coreY, coreY, 0.45);
@@ -424,45 +467,99 @@ export class FullBodyMotionDetector {
 
     const isJumping = nowMs <= this.jumpEmitUntilMs;
 
-    // 3. Duck / Squat (DUCK) using upper-body drop relative to calibrated standing posture
-    const duckEnterThreshold = clamp(ref.shoulderWidth * 0.29, 0.062, 0.145);
-    const duckExitThreshold = duckEnterThreshold * 0.58;
+    // 3. Duck / Squat (DUCK) — requires real shoulder+head drop & auto-releases if user stands still upright
+    const duckEnterThreshold = clamp(ref.shoulderWidth * 0.46, 0.095, 0.2);
+    const duckExitThreshold = duckEnterThreshold * 0.65;
     const coreDrop = coreY - ref.coreY;
     const shoulderDrop = shoulderY - ref.shoulderY;
     const noseDrop = noseY - ref.noseY;
 
+    const uprightHeadAboveShoulders =
+      shoulderY > noseY + 0.025 &&
+      Math.abs(lShoulder.y - rShoulder.y) < Math.max(0.11, shoulderWidth * 0.55);
+
     if (!this.isDuckLatched) {
-      if (
+      const canStartDuck =
+        this.jumpPhase === 'GROUNDED' &&
         !isJumping &&
+        nowMs - this.lastJumpLandedMs >= 320;
+      const hasDownwardMotion = downwardVel >= 0.14 || shoulderDownVel >= 0.12;
+      const deepSquatDrop =
+        coreDrop >= duckEnterThreshold * 1.25 &&
+        shoulderDrop >= duckEnterThreshold * 0.98;
+
+      if (
+        canStartDuck &&
         coreDrop >= duckEnterThreshold &&
-        shoulderDrop >= duckEnterThreshold * 0.7 &&
-        noseDrop >= duckEnterThreshold * 0.65
+        shoulderDrop >= duckEnterThreshold * 0.8 &&
+        noseDrop >= duckEnterThreshold * 0.6 &&
+        (hasDownwardMotion || deepSquatDrop)
       ) {
         this.isDuckLatched = true;
-        this.duckLatchUntilMs = nowMs + 240;
+        this.duckStartedAtMs = nowMs;
+        this.duckStillStartMs = null;
+        this.duckLatchUntilMs = nowMs + 260;
       }
+    } else if (isJumping || this.jumpPhase === 'AIRBORNE') {
+      this.isDuckLatched = false;
+      this.duckLatchUntilMs = 0;
+      this.duckStillStartMs = null;
+      this.duckStartedAtMs = 0;
     } else {
-      if (coreDrop < duckExitThreshold && nowMs > this.duckLatchUntilMs) {
+      const isVerticallyStill =
+        Math.abs(upwardVel) < 0.055 &&
+        Math.abs(shoulderUpVel) < 0.055 &&
+        avgEnergy < 0.022;
+      const distanceShifted =
+        Math.abs(shoulderWidth - ref.shoulderWidth) /
+          Math.max(ref.shoulderWidth, 0.08) >
+        0.16;
+
+      if (isVerticallyStill) {
+        if (this.duckStillStartMs === null) {
+          this.duckStillStartMs = nowMs;
+        }
+      } else {
+        this.duckStillStartMs = null;
+      }
+
+      const stillStandingRelease =
+        (this.duckStillStartMs !== null &&
+          nowMs - this.duckStillStartMs >= 850 &&
+          uprightHeadAboveShoulders) ||
+        (this.duckStillStartMs !== null &&
+          distanceShifted &&
+          nowMs - this.duckStillStartMs >= 320) ||
+        (this.duckStartedAtMs > 0 &&
+          nowMs - this.duckStartedAtMs >= 1650 &&
+          Math.abs(upwardVel) < 0.06 &&
+          Math.abs(shoulderUpVel) < 0.06);
+
+      if (stillStandingRelease) {
+        // Player is standing calmly at a shifted distance/camera angle — unlock DUCK & re-anchor!
         this.isDuckLatched = false;
+        this.duckLatchUntilMs = 0;
+        this.duckStillStartMs = null;
+        this.duckStartedAtMs = 0;
+        this.reanchorUntilMs = nowMs + 700;
+        ref.noseY = lerp(ref.noseY, noseY, 0.55);
+        ref.shoulderY = lerp(ref.shoulderY, shoulderY, 0.55);
+        ref.coreY = lerp(ref.coreY, coreY, 0.55);
+        ref.hipY = lerp(ref.hipY, hipY, 0.45);
+        ref.shoulderWidth = lerp(ref.shoulderWidth, shoulderWidth, 0.45);
+        ref.torsoHeight = lerp(ref.torsoHeight, torsoHeight, 0.45);
+        ref.scale = clamp(ref.shoulderWidth * 1.45, 0.14, 0.45);
+      } else if (coreDrop < duckExitThreshold && nowMs > this.duckLatchUntilMs) {
+        this.isDuckLatched = false;
+        this.duckStillStartMs = null;
+        this.duckStartedAtMs = 0;
       } else if (coreDrop >= duckExitThreshold) {
-        this.duckLatchUntilMs = nowMs + 160;
+        this.duckLatchUntilMs = nowMs + 150;
       }
     }
     const isDucking = !isJumping && this.isDuckLatched;
 
     // 4. Punch (PUNCH) with 420ms latch
-    let lWristSpeed = 0;
-    let rWristSpeed = 0;
-
-    if (this.prevLWrist) {
-      lWristSpeed =
-        Math.hypot(lWrist.x - this.prevLWrist.x, lWrist.y - this.prevLWrist.y) / dtSec;
-    }
-    if (this.prevRWrist) {
-      rWristSpeed =
-        Math.hypot(rWrist.x - this.prevRWrist.x, rWrist.y - this.prevRWrist.y) / dtSec;
-    }
-
     const lArmReach = Math.hypot(lWrist.x - lShoulder.x, lWrist.y - lShoulder.y);
     const rArmReach = Math.hypot(rWrist.x - rShoulder.x, rWrist.y - rShoulder.y);
 
@@ -527,25 +624,7 @@ export class FullBodyMotionDetector {
       ((shoulderAmp >= runMinAmp && shoulderAmp <= 0.11 && dirChanges >= 2) ||
         maxKneeDiff > 0.055);
 
-    // 7. Freeze (FREEZE) - 500ms energy window, >= 420ms continuous still
-    const noseDelta = this.prevNose
-      ? Math.abs(rawNoseX - this.prevNose.x) + Math.abs(noseY - this.prevNose.y)
-      : 0;
-    const shoulderDelta =
-      this.coreHistory.length >= 2
-        ? Math.abs(shoulderY - this.coreHistory[this.coreHistory.length - 2].shoulderY)
-        : 0;
-    const frameEnergy =
-      noseDelta + shoulderDelta + (lWristSpeed + rWristSpeed) * dtSec * 0.25;
-
-    this.energyWindow.push({ t: nowMs, energy: frameEnergy });
-    while (this.energyWindow.length > 0 && nowMs - this.energyWindow[0].t > 500) {
-      this.energyWindow.shift();
-    }
-    const avgEnergy =
-      this.energyWindow.reduce((sum, s) => sum + s.energy, 0) /
-      Math.max(this.energyWindow.length, 1);
-
+    // 7. Freeze (FREEZE) - >= 420ms continuous still
     if (avgEnergy < 0.022 && !isJumping && !isDucking && !isPunching) {
       if (this.freezeStartMs === null) {
         this.freezeStartMs = nowMs;
@@ -556,25 +635,33 @@ export class FullBodyMotionDetector {
     const isFrozen =
       this.freezeStartMs !== null && nowMs - this.freezeStartMs >= 420;
 
-    // Gentle baseline adaptation whenever player stands calm vertically (prevents slow drift locks!)
+    // Gentle baseline adaptation whenever player stands calm upright vertically (prevents slow drift locks!)
+    const isReanchoring = nowMs <= this.reanchorUntilMs;
     const calmVertical =
       this.jumpPhase === 'GROUNDED' &&
       !isJumping &&
       !isDucking &&
-      Math.abs(effectiveUpVel) < 0.09 &&
-      Math.abs(coreLift) < jumpLiftThreshold * 0.85 &&
-      Math.abs(coreDrop) < duckEnterThreshold * 0.7;
+      uprightHeadAboveShoulders &&
+      Math.abs(upwardVel) < 0.06 &&
+      Math.abs(shoulderUpVel) < 0.06 &&
+      (avgEnergy < 0.02 || isReanchoring);
 
     if (calmVertical) {
-      ref.noseY = lerp(ref.noseY, noseY, 0.015);
-      ref.shoulderY = lerp(ref.shoulderY, shoulderY, 0.015);
-      ref.coreY = lerp(ref.coreY, coreY, 0.015);
-      ref.hipY = lerp(ref.hipY, hipY, 0.012);
-      ref.shoulderWidth = lerp(ref.shoulderWidth, shoulderWidth, 0.01);
-      ref.torsoHeight = lerp(ref.torsoHeight, torsoHeight, 0.01);
+      const adaptAlpha = isReanchoring
+        ? 0.22
+        : Math.abs(coreDrop) >= duckEnterThreshold * 0.45 ||
+            Math.abs(coreLift) >= jumpLiftThreshold * 0.55
+          ? 0.055
+          : 0.018;
+      ref.noseY = lerp(ref.noseY, noseY, adaptAlpha);
+      ref.shoulderY = lerp(ref.shoulderY, shoulderY, adaptAlpha);
+      ref.coreY = lerp(ref.coreY, coreY, adaptAlpha);
+      ref.hipY = lerp(ref.hipY, hipY, adaptAlpha * 0.85);
+      ref.shoulderWidth = lerp(ref.shoulderWidth, shoulderWidth, adaptAlpha * 0.7);
+      ref.torsoHeight = lerp(ref.torsoHeight, torsoHeight, adaptAlpha * 0.7);
       ref.scale = clamp(ref.shoulderWidth * 1.45, 0.14, 0.45);
       if (lane === 'CENTER' && avgEnergy < 0.016) {
-        ref.centerX = lerp(ref.centerX, centerX, 0.01);
+        ref.centerX = lerp(ref.centerX, centerX, 0.012);
       }
     }
 

@@ -800,7 +800,7 @@ export function JurassicJungleEscapeGame({
           runner.jumpEdgeCooldown = 0.35;
         }
 
-        if (actions.includes('DUCK')) {
+        if (actions.includes('DUCK') && runner.grounded) {
           runner.duckTimer = Math.max(runner.duckTimer, 0.58);
         }
 

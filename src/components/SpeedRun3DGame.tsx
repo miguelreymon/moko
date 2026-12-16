@@ -838,7 +838,7 @@ export function SpeedRun3DGame({
           racer.jumpEdgeCooldown = 0.35;
         }
 
-        if (actions.includes('DUCK')) {
+        if (actions.includes('DUCK') && racer.grounded) {
           racer.duckTimer = Math.max(racer.duckTimer, 0.55);
         }
 
