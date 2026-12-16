@@ -18,7 +18,10 @@ import {
 } from '../assets/jumpContest';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface JumpContestGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -576,33 +579,64 @@ export function JumpContestGame({
     return () => cancelAnimationFrame(rafId);
   }, [spawnSmokeBurst]);
 
+  const startRoundImmediate = useCallback(
+    (customSecs?: number) => {
+      const secs = customSecs ?? durationSec;
+      setDurationSec(secs);
+      setJumpsP1(0);
+      setJumpsP2(0);
+      jumpsP1Ref.current = 0;
+      jumpsP2Ref.current = 0;
+      setIsNewRecord(false);
+      lastTickSecondRef.current = -1;
+      remainingSecRef.current = secs;
+      setRemainingSecCeil(secs);
+      roundEndTimeRef.current = Date.now() + secs * 1000;
+      statusRef.current = 'PLAYING';
+      setStatus('PLAYING');
+    },
+    [durationSec],
+  );
+
+  const pendingSecsRef = useRef<number | undefined>(undefined);
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: () => {
+      const s = pendingSecsRef.current;
+      pendingSecsRef.current = undefined;
+      startRoundImmediate(s);
+    },
+    externalPaused,
+  });
+
   useEffect(() => {
     onGameStateChange?.({
       game: 'jump-contest',
-      status,
+      status: isCountingDown ? 'COUNTDOWN' : status,
+      countdownSec: countdownSec ?? undefined,
       jumps: jumpsP1,
       jumpsP2: playerCount === 2 ? jumpsP2 : undefined,
       remainingSec: remainingSecCeil,
       durationSec,
       playerCount,
     });
-  }, [status, jumpsP1, jumpsP2, playerCount, remainingSecCeil, durationSec, onGameStateChange]);
+  }, [status, isCountingDown, countdownSec, jumpsP1, jumpsP2, playerCount, remainingSecCeil, durationSec, onGameStateChange]);
 
-  const startRound = (customSecs?: number) => {
-    const secs = customSecs ?? durationSec;
-    setDurationSec(secs);
-    setJumpsP1(0);
-    setJumpsP2(0);
-    jumpsP1Ref.current = 0;
-    jumpsP2Ref.current = 0;
-    setIsNewRecord(false);
-    lastTickSecondRef.current = -1;
-    remainingSecRef.current = secs;
-    setRemainingSecCeil(secs);
-    roundEndTimeRef.current = Date.now() + secs * 1000;
-    statusRef.current = 'PLAYING';
-    setStatus('PLAYING');
-  };
+  const startRound = useCallback(
+    (customSecs?: number) => {
+      if (isCountingDown) return;
+      pendingSecsRef.current = customSecs;
+      beginCountdown();
+    },
+    [beginCountdown, isCountingDown],
+  );
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((statusRef.current === 'READY' || statusRef.current === 'FINISHED') && !isCountingDown) {
+        startRound();
+      }
+    },
+  });
 
   const progressPct = Math.max(
     0,
@@ -800,8 +834,10 @@ export function JumpContestGame({
         )}
       </div>
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* Start / Player Count Overlay */}
-      {status === 'READY' && (
+      {status === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/35">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-5 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div>
@@ -883,7 +919,7 @@ export function JumpContestGame({
       )}
 
       {/* Finished Celebration Modal */}
-      {status === 'FINISHED' && (
+      {status === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-6 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">

@@ -19,7 +19,10 @@ import {
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface CazafrutasGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -417,7 +420,7 @@ export function CazafrutasGame({
     return liveTelemetryBus.subscribeTelemetry(applyTelemetryImmediate);
   }, [applyTelemetryImmediate]);
 
-  const startGame = useCallback(
+  const startGameImmediate = useCallback(
     (customSecs?: number) => {
       const secs = customSecs ?? durationSecRef.current;
       durationSecRef.current = secs;
@@ -480,6 +483,46 @@ export function CazafrutasGame({
     },
     [],
   );
+
+  const pendingCustomSecsRef = useRef<number | undefined>(undefined);
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: () => {
+      const customSecs = pendingCustomSecsRef.current;
+      pendingCustomSecsRef.current = undefined;
+      startGameImmediate(customSecs);
+    },
+    externalPaused,
+  });
+
+  const startGame = useCallback(
+    (customSecs?: number) => {
+      if (isCountingDown) return;
+      pendingCustomSecsRef.current = customSecs;
+      beginCountdown();
+    },
+    [beginCountdown, isCountingDown],
+  );
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
+  useEffect(() => {
+    onGameStateRef.current?.({
+      game: 'fruit-catcher',
+      status: isCountingDown ? 'COUNTDOWN' : phase,
+      countdownSec: countdownSec ?? undefined,
+      jumps: scoreP1,
+      jumpsP2: scoreP2,
+      remainingSec: remainingSecCeil,
+      durationSec,
+      playerCount,
+    });
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSecCeil, durationSec, playerCount]);
 
   // Keyboard fallback controls
   useEffect(() => {
@@ -1156,8 +1199,10 @@ export function CazafrutasGame({
         )}
       </div>
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* Ready Modal */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/35">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-5 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="flex items-center justify-center gap-2 flex-wrap">
@@ -1250,7 +1295,7 @@ export function CazafrutasGame({
       )}
 
       {/* Finished Modal */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-6 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">

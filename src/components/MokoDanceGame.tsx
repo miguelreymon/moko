@@ -9,7 +9,10 @@ import {
 import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface MokoDanceGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -250,7 +253,7 @@ export function MokoDanceGame({
     soundFx.playPausePrompt();
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     const now = performance.now();
     score1Ref.current = 0;
     score2Ref.current = 0;
@@ -270,6 +273,45 @@ export function MokoDanceGame({
     setRemainingSec(ROUND_SEC);
     enterDancingSubPhase(now, false);
   }, [enterDancingSubPhase]);
+
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
+  useEffect(() => {
+    const mappedStatus = isCountingDown
+      ? 'COUNTDOWN'
+      : phase === 'READY'
+        ? 'READY'
+        : phase === 'FINISHED'
+          ? 'FINISHED'
+          : 'PLAYING';
+    onGameStateRef.current?.({
+      game: 'moko-dance',
+      status: mappedStatus,
+      countdownSec: countdownSec ?? undefined,
+      jumps: scoreP1,
+      jumpsP2: scoreP2,
+      remainingSec,
+      durationSec: ROUND_SEC,
+      playerCount,
+    });
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, playerCount]);
 
   // Mount Three.js 3D Moko Dance World
   useEffect(() => {
@@ -771,8 +813,10 @@ export function MokoDanceGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY / FINISHED Modal (Solid cards, zero backdrop-blur over WebGL) */}
-      {(phase === 'READY' || phase === 'FINISHED') && (
+      {(phase === 'READY' || phase === 'FINISHED') && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-[0_12px_0_#002B80]">
             <div className="inline-flex items-center gap-2 bg-[#1166FF] text-white font-cartoon font-extrabold text-sm px-4 py-1.5 rounded-full border-2 border-white shadow">

@@ -20,11 +20,14 @@ import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface Cazafrutas3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -265,13 +268,53 @@ export function Cazafrutas3DGame({
     [clearAllFruits],
   );
 
-  const startGame = useCallback(
+  const startGameImmediate = useCallback(
     (customSecs?: number) => {
       resetArenaState('PLAYING', customSecs);
       soundFx.playCountdownTick();
     },
     [resetArenaState],
   );
+
+  const pendingCustomSecsRef = useRef<number | undefined>(undefined);
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: () => {
+      const customSecs = pendingCustomSecsRef.current;
+      pendingCustomSecsRef.current = undefined;
+      startGameImmediate(customSecs);
+    },
+    externalPaused,
+  });
+
+  const startGame = useCallback(
+    (customSecs?: number) => {
+      if (isCountingDown) return;
+      pendingCustomSecsRef.current = customSecs;
+      beginCountdown();
+    },
+    [beginCountdown, isCountingDown],
+  );
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
+  useEffect(() => {
+    onGameStateRef.current?.({
+      game: 'fruit-catcher-3d',
+      status: isCountingDown ? 'COUNTDOWN' : phase,
+      countdownSec: countdownSec ?? undefined,
+      jumps: scoreP1,
+      jumpsP2: scoreP2,
+      remainingSec,
+      durationSec,
+      playerCount,
+    });
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, durationSec, playerCount]);
 
   useEffect(() => {
     if (phaseRef.current === 'READY') {
@@ -1045,8 +1088,10 @@ export function Cazafrutas3DGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* Start Overlay Matching Speed Run 3D */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-20 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-5 sm:p-7 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.35)]">
             <div className="flex items-center justify-center gap-2 flex-wrap">
@@ -1132,7 +1177,7 @@ export function Cazafrutas3DGame({
       )}
 
       {/* Finish Podium Overlay Matching Speed Run 3D */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-20 bg-slate-950/70 flex items-center justify-center p-4">
           <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.4)]">
             <div className="text-4xl">🏆</div>

@@ -28,6 +28,7 @@ import type {
   GameId,
   GameStateSnapshot,
   MotionAction,
+  RemoteCommand,
   RoomPresence,
   VideoCue,
 } from '../types/game';
@@ -50,6 +51,7 @@ import {
   wasRoomPaired,
 } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
+import { remoteCommandBus } from '../utils/remoteCommandBus';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { applySmartTvOptimizations } from '../utils/tvPerformance';
 import { useRealLoadProgress } from '../utils/loadingProgress';
@@ -234,12 +236,20 @@ export function TvScreenMode({
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const recordedSnapshotKeyRef = useRef<string>('');
   const lastSnapshotRef = useRef<GameStateSnapshot | null>(null);
+  const tvViewRef = useRef<'menu' | 'playing'>(tvView);
   const activeGameRef = useRef<GameId>(activeGame);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const showCameraPreviewRef = useRef<boolean>(showCameraPreview);
+  const gamePausedRef = useRef<boolean>(gamePaused);
+  const mutedRef = useRef<boolean>(muted);
+  const navigateCleanMenuRef = useRef<() => void>(() => {});
+  const handleLaunchGameRef = useRef<(game: GameId) => void>(() => {});
+  tvViewRef.current = tvView;
   activeGameRef.current = activeGame;
   playerCountRef.current = playerCount;
   showCameraPreviewRef.current = showCameraPreview;
+  gamePausedRef.current = gamePaused;
+  mutedRef.current = muted;
 
   useEffect(() => {
     applySmartTvOptimizations();
@@ -251,6 +261,7 @@ export function TvScreenMode({
 
   const setPlayerCount = useCallback((count: 1 | 2) => {
     saveStoredPlayerCount(count);
+    playerCountRef.current = count;
     setPlayerCountState(count);
     const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
       game: activeGameRef.current,
@@ -262,6 +273,9 @@ export function TvScreenMode({
     };
     const nextSnap: GameStateSnapshot = {
       ...baseSnap,
+      view: tvViewRef.current,
+      paused: gamePausedRef.current,
+      muted: mutedRef.current,
       playerCount: count,
       previewEnabled: showCameraPreviewRef.current,
     };
@@ -295,6 +309,21 @@ export function TvScreenMode({
           markRoomPaired(code);
           setShowStartupQr(false);
           setShowPairingModal(false);
+          const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
+            game: activeGameRef.current,
+            status: 'READY',
+            jumps: 0,
+            remainingSec: 0,
+            durationSec: 0,
+            playerCount: playerCountRef.current,
+          };
+          client.sendGameState({
+            ...baseSnap,
+            view: tvViewRef.current,
+            paused: gamePausedRef.current,
+            muted: mutedRef.current,
+            previewEnabled: showCameraPreviewRef.current,
+          });
         } else if (wasRoomPaired(code)) {
           setShowStartupQr(false);
         }
@@ -315,6 +344,9 @@ export function TvScreenMode({
           };
           client.sendGameState({
             ...baseSnap,
+            view: tvViewRef.current,
+            paused: gamePausedRef.current,
+            muted: mutedRef.current,
             previewEnabled: showCameraPreviewRef.current,
           });
         } else {
@@ -336,6 +368,9 @@ export function TvScreenMode({
           };
           client.sendGameState({
             ...baseSnap,
+            view: tvViewRef.current,
+            paused: gamePausedRef.current,
+            muted: mutedRef.current,
             previewEnabled: showCameraPreviewRef.current,
           });
           setShowPairingModal(false);
@@ -353,6 +388,43 @@ export function TvScreenMode({
           return { ...prev, tvConnected: true, mobileConnected: true };
         });
         liveTelemetryBus.publishPreviewFrame(dataUrl);
+      },
+      onRemoteCommand: (command: RemoteCommand) => {
+        if (command.type === 'EXIT_TO_MENU' || command.type === 'OPEN_MENU') {
+          setGamePaused(false);
+          setShowGameSettings(false);
+          setShowPairingModal(false);
+          navigateCleanMenuRef.current();
+        } else if (command.type === 'LAUNCH_GAME') {
+          setGamePaused(false);
+          setShowGameSettings(false);
+          setShowPairingModal(false);
+          setShowStartupQr(false);
+          handleLaunchGameRef.current(command.game);
+        } else if (command.type === 'PAUSE_GAME') {
+          if (tvViewRef.current === 'playing' && activeGameRef.current !== 'tournaments') {
+            setGamePaused(true);
+          }
+        } else if (command.type === 'RESUME_GAME') {
+          setGamePaused(false);
+          setShowGameSettings(false);
+        } else if (command.type === 'RESTART_GAME') {
+          setGamePaused(false);
+          setShowGameSettings(false);
+          setGameInstanceKey((k) => k + 1);
+        } else if (command.type === 'SET_PLAYER_COUNT') {
+          setPlayerCount(command.playerCount);
+        } else if (command.type === 'SET_MUTE') {
+          saveStoredMuted(command.muted);
+          mutedRef.current = command.muted;
+          setMuted(command.muted);
+          soundFx.setMuted(command.muted);
+        } else if (command.type === 'START_GAME' || command.type === 'SET_LEVEL') {
+          setGamePaused(false);
+          setShowGameSettings(false);
+          setShowPairingModal(false);
+          remoteCommandBus.publish(command);
+        }
       },
     });
     wsClientRef.current = client;
@@ -435,8 +507,26 @@ export function TvScreenMode({
   const toggleMute = () => {
     const next = !muted;
     saveStoredMuted(next);
+    mutedRef.current = next;
     setMuted(next);
     soundFx.setMuted(next);
+    const baseSnap: GameStateSnapshot = lastSnapshotRef.current ?? {
+      game: activeGameRef.current,
+      status: 'READY',
+      jumps: 0,
+      remainingSec: 0,
+      durationSec: 0,
+      playerCount: playerCountRef.current,
+    };
+    const nextSnap: GameStateSnapshot = {
+      ...baseSnap,
+      view: tvViewRef.current,
+      paused: gamePausedRef.current,
+      muted: next,
+      previewEnabled: showCameraPreviewRef.current,
+    };
+    lastSnapshotRef.current = nextSnap;
+    wsClientRef.current?.sendGameState(nextSnap);
   };
 
   const toggleCameraPreview = useCallback(() => {
@@ -452,7 +542,13 @@ export function TvScreenMode({
       durationSec: 0,
       playerCount: playerCountRef.current,
     };
-    const nextSnap: GameStateSnapshot = { ...baseSnap, previewEnabled: next };
+    const nextSnap: GameStateSnapshot = {
+      ...baseSnap,
+      view: tvViewRef.current,
+      paused: gamePausedRef.current,
+      muted: mutedRef.current,
+      previewEnabled: next,
+    };
     lastSnapshotRef.current = nextSnap;
     wsClientRef.current?.sendGameState(nextSnap);
   }, []);
@@ -484,6 +580,40 @@ export function TvScreenMode({
     },
     [muted, playerCount, roomCode],
   );
+
+  navigateCleanMenuRef.current = navigateCleanMenu;
+  handleLaunchGameRef.current = handleLaunchGame;
+
+  useEffect(() => {
+    const baseSnap: GameStateSnapshot =
+      tvView === 'menu' || activeGame === 'tournaments' || activeGame === 'youtube-runner'
+        ? {
+            game: activeGame,
+            status: 'READY',
+            jumps: 0,
+            remainingSec: 0,
+            durationSec: 0,
+            playerCount,
+          }
+        : (lastSnapshotRef.current ?? {
+            game: activeGame,
+            status: 'READY',
+            jumps: 0,
+            remainingSec: 0,
+            durationSec: 0,
+            playerCount,
+          });
+    const nextSnap: GameStateSnapshot = {
+      ...baseSnap,
+      view: tvView,
+      paused: gamePaused,
+      muted,
+      playerCount,
+      previewEnabled: showCameraPreviewRef.current,
+    };
+    lastSnapshotRef.current = nextSnap;
+    wsClientRef.current?.sendGameState(nextSnap);
+  }, [tvView, activeGame, gamePaused, muted, playerCount]);
 
   const handleStartCup = useCallback(
     (cup: TournamentCup) => {
@@ -587,18 +717,27 @@ export function TvScreenMode({
     (snapshot: GameStateSnapshot) => {
       const enriched: GameStateSnapshot = {
         ...snapshot,
+        view: tvViewRef.current,
+        paused: gamePausedRef.current,
+        muted: mutedRef.current,
         previewEnabled: showCameraPreviewRef.current,
       };
       const prev = lastSnapshotRef.current;
       const unchanged =
         prev !== null &&
         prev.game === enriched.game &&
+        prev.view === enriched.view &&
         prev.status === enriched.status &&
+        prev.paused === enriched.paused &&
+        prev.countdownSec === enriched.countdownSec &&
         prev.jumps === enriched.jumps &&
         prev.jumpsP2 === enriched.jumpsP2 &&
         prev.remainingSec === enriched.remainingSec &&
         prev.durationSec === enriched.durationSec &&
         prev.playerCount === enriched.playerCount &&
+        prev.level === enriched.level &&
+        prev.supportsLevels === enriched.supportsLevels &&
+        prev.muted === enriched.muted &&
         prev.previewEnabled === enriched.previewEnabled;
 
       if (!unchanged) {

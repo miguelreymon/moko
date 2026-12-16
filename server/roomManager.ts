@@ -232,6 +232,19 @@ export class RoomManager {
         for (const mobile of room.mobileClients) {
           this.send(mobile, { type: 'game_state', payload: data.payload });
         }
+        return;
+      }
+
+      if (data.type === 'remote_command') {
+        const meta = this.clientMeta.get(ws);
+        const code = meta?.roomCode ?? data.roomCode;
+        if (!code) return;
+        const room = this.rooms.get(code);
+        if (!room) return;
+        room.lastActivityAt = Date.now();
+        for (const tv of room.tvClients) {
+          this.send(tv, { type: 'remote_command', command: data.command });
+        }
       }
     });
 

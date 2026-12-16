@@ -5,7 +5,10 @@ import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, LanePosition, TelemetryPacket } from '../types/game';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { getPerformanceTier } from '../utils/tvPerformance';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface QueNoTePilleGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -208,7 +211,7 @@ export function QueNoTePilleGame({
     return liveTelemetryBus.subscribeTelemetry(applyTelemetryImmediate);
   }, [applyTelemetryImmediate]);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     obstaclesRef.current = [];
     spawnTimerRef.current = 0.4;
     startTimeRef.current = performance.now();
@@ -254,6 +257,38 @@ export function QueNoTePilleGame({
     setRemainingSec(ROUND_SEC);
     soundFx.playCountdownTick();
   }, []);
+
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
+  useEffect(() => {
+    onGameStateRef.current?.({
+      game: 'dont-get-caught',
+      status: isCountingDown ? 'COUNTDOWN' : phase,
+      countdownSec: countdownSec ?? undefined,
+      jumps: scoreP1,
+      jumpsP2: scoreP2,
+      remainingSec,
+      durationSec: ROUND_SEC,
+      playerCount,
+    });
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, playerCount]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -760,7 +795,9 @@ export function QueNoTePilleGame({
         </div>
       )}
 
-      {phase !== 'PLAYING' && (
+      <GameCountdownOverlay seconds={countdownSec} />
+
+      {phase !== 'PLAYING' && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-white text-slate-900 border-4 border-orange-400 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
             <div className="inline-flex items-center gap-2 bg-red-600 text-white font-display font-extrabold text-sm px-4 py-1 rounded-full">

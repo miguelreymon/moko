@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface CartoonJumpGameProps {
   telemetry: TelemetryPacket | null;
@@ -302,33 +305,64 @@ export function CartoonJumpGame({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const startRoundImmediate = useCallback(
+    (customDuration?: number) => {
+      const secs = customDuration ?? durationSec;
+      durationSecRef.current = secs;
+      setDurationSec(secs);
+      setJumps(0);
+      jumpsRef.current = 0;
+      setIsNewRecord(false);
+      remainingSecRef.current = secs;
+      setRemainingSecCeil(secs);
+      if (progressBarRef.current) {
+        progressBarRef.current.style.width = '100%';
+      }
+      roundEndTimeRef.current = Date.now() + secs * 1000;
+      statusRef.current = 'PLAYING';
+      setStatus('PLAYING');
+    },
+    [durationSec],
+  );
+
+  const pendingSecsRef = useRef<number | undefined>(undefined);
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: () => {
+      const s = pendingSecsRef.current;
+      pendingSecsRef.current = undefined;
+      startRoundImmediate(s);
+    },
+    externalPaused,
+  });
+
+  const startRound = useCallback(
+    (customDuration?: number) => {
+      if (isCountingDown) return;
+      pendingSecsRef.current = customDuration;
+      beginCountdown();
+    },
+    [beginCountdown, isCountingDown],
+  );
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((statusRef.current === 'READY' || statusRef.current === 'FINISHED') && !isCountingDown) {
+        startRound();
+      }
+    },
+  });
+
   // Broadcast live snapshot to TV/Mobile sync callback
   useEffect(() => {
     onGameStateChange?.({
       game: 'cartoon-jump',
-      status,
+      status: isCountingDown ? 'COUNTDOWN' : status,
+      countdownSec: countdownSec ?? undefined,
       jumps,
       remainingSec: remainingSecCeil,
       durationSec,
     });
-  }, [status, jumps, remainingSecCeil, durationSec, onGameStateChange]);
-
-  const startRound = (customDuration?: number) => {
-    const secs = customDuration ?? durationSec;
-    durationSecRef.current = secs;
-    setDurationSec(secs);
-    setJumps(0);
-    jumpsRef.current = 0;
-    setIsNewRecord(false);
-    remainingSecRef.current = secs;
-    setRemainingSecCeil(secs);
-    if (progressBarRef.current) {
-      progressBarRef.current.style.width = '100%';
-    }
-    roundEndTimeRef.current = Date.now() + secs * 1000;
-    statusRef.current = 'PLAYING';
-    setStatus('PLAYING');
-  };
+  }, [status, isCountingDown, countdownSec, jumps, remainingSecCeil, durationSec, onGameStateChange]);
 
   const timeProgressPct = Math.max(
     0,
@@ -657,8 +691,10 @@ export function CartoonJumpGame({
         </div>
       </div>
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* Center Start / Finish Overlay */}
-      {status === 'READY' && (
+      {status === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/35">
           <div className="bg-white text-slate-900 border-4 border-slate-900 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-[0_8px_0_#0f172a] space-y-5">
             <div>
@@ -712,7 +748,7 @@ export function CartoonJumpGame({
         </div>
       )}
 
-      {status === 'FINISHED' && (
+      {status === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-white text-slate-900 border-4 border-slate-900 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-[0_8px_0_#0f172a] space-y-5">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">

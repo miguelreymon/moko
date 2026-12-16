@@ -1,7 +1,13 @@
-import { useState } from 'react';
-import { Award, Flame, Play, Sparkles, Trophy, Tv, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Award, Play, Sparkles, Trophy, Tv, Users } from 'lucide-react';
+import {
+  MOKO_CATEGORY_TABS,
+  MOKO_GAMES_CATALOG,
+  type GameCategory,
+  type MokoGameCatalogEntry,
+} from '../data/mokoGamesCatalog';
 import type { GameId } from '../types/game';
-import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { loadMokoProgress } from '../utils/mokoProgress';
 
 export interface TournamentCup {
   id: string;
@@ -19,8 +25,8 @@ export const MOKO_CUPS: TournamentCup[] = [
     accentClass: 'from-sky-400 to-blue-600',
     games: [
       { id: 'speed-run-3d', label: 'Speed Run' },
-      { id: 'fruit-catcher', label: 'Cazafrutas' },
-      { id: 'super-goalkeeper', label: 'Súper Portero' },
+      { id: 'fruit-catcher-3d', label: 'Cazafrutas 3D' },
+      { id: 'super-goalkeeper-strikers', label: 'Chutadores' },
     ],
   },
   {
@@ -36,103 +42,61 @@ export const MOKO_CUPS: TournamentCup[] = [
   },
 ];
 
-const EXTRA_GAMES: {
-  id: GameId;
-  title: string;
-  subtitle: string;
-  colorClass: string;
-}[] = [
-  {
-    id: 'huida-jurasica-jungla',
-    title: '🌴 Huida Jurásica · Templo Jungla',
-    subtitle: 'Edición madera y templos mayas con cascadas, monedas $, barra dinosaurio cerca y T-Rex naranja.',
-    colorClass: 'bg-amber-500 text-slate-950',
-  },
-  {
-    id: 'huida-jurasica',
-    title: '🦕 Huida Jurásica 3D (T-Rex)',
-    subtitle: '¡Corre hacia adelante por puentes y ruinas mayas mientras un T-Rex gigante te persigue desde atrás!',
-    colorClass: 'bg-emerald-500 text-slate-950',
-  },
-  {
-    id: 'super-goalkeeper-strikers',
-    title: '⚽ Súper Portero · Chutadores Moko',
-    subtitle: 'Moko Azul y Moko Rojo chutan balones desde el fondo del campo con animación 3D.',
-    colorClass: 'bg-amber-400 text-slate-950',
-  },
-  {
-    id: 'limpia-pantalla',
-    title: '🟢 ¡Limpia la Pantalla! (Slime)',
-    subtitle: 'Mueve rápido los brazos para quitar el slime y descubrir el dibujo secreto mientras golpeas a los monstruos.',
-    colorClass: 'bg-lime-400 text-slate-950',
-  },
-  {
-    id: 'fruit-saber-libre',
-    title: '⚔️ Ninja de Frutas (Sin Flechas)',
-    subtitle: 'Corta frutas al vuelo en cualquier dirección sin círculos ni flechas y esquiva las bombas explosivas.',
-    colorClass: 'bg-emerald-500 text-slate-950',
-  },
-  {
-    id: 'fruit-saber',
-    title: '⚔️ Ninja de Frutas (Con Flechas)',
-    subtitle: 'Vuelan frutas hacia ti en el dojo: córtalas en la dirección de la flecha para encadenar combos.',
-    colorClass: 'bg-[#0055FF] text-white',
-  },
-  {
-    id: 'topo-loco',
-    title: '🔨 ¡Topo Loco! (Manos 3D)',
-    subtitle: 'Golpea con tus manos a los topos Moko en la pradera soleada antes de que se escondan.',
-    colorClass: 'bg-amber-500 text-slate-950',
-  },
-  {
-    id: 'pose-dojo-3d',
-    title: '🥋 ¡Imita las Poses! (Dojo)',
-    subtitle: 'Elige entre la versión ligera con tu imagen de fondo + personajes 3D o todo en 3D.',
-    colorClass: 'bg-[#0055FF] text-white',
-  },
-  {
-    id: 'ar-blocks',
-    title: '🧱 ¡No Toques los Bloques! (Cámara AR)',
-    subtitle: 'Sales tú en la TV: esquiva los 3 bloques antes de que acabe la cuenta de 3s.',
-    colorClass: 'bg-[#FF3B30] text-white',
-  },
-  {
-    id: 'fruit-catcher-3d',
-    title: 'Cazafrutas 3D',
-    subtitle: 'Atrapa frutas 3D en el prado al estilo Speed Run con cesta.',
-    colorClass: 'bg-rose-500 text-white',
-  },
-  {
-    id: 'floor-is-lava-3d',
-    title: 'El Suelo es Lava 3D',
-    subtitle: 'Plataformas sobre el volcán con el erizo azul y la nube roja.',
-    colorClass: 'bg-orange-500 text-slate-950',
-  },
-  {
-    id: 'monky-jump',
-    title: 'Monkyplay Monos',
-    subtitle: 'Duelo de saltos con 6 monos animados de tu marca.',
-    colorClass: 'bg-[#FFD21F] text-slate-950',
-  },
-  {
-    id: 'jump-contest',
-    title: 'Concurso de Saltos 2D',
-    subtitle: 'Salta sin parar frente a la cámara para sumar puntos.',
-    colorClass: 'bg-sky-400 text-slate-950',
-  },
-  {
-    id: 'cartoon-jump',
-    title: '¡Salta en el charco!',
-    subtitle: 'Salto divertido en el jardín para los más pequeños.',
-    colorClass: 'bg-amber-400 text-slate-950',
-  },
-  {
-    id: 'youtube-runner',
-    title: 'YouTube Brain Break',
-    subtitle: 'Retos corporales sincronizados con vídeos de YouTube.',
-    colorClass: 'bg-emerald-400 text-slate-950',
-  },
-];
+function GameFallbackArtwork({ entry }: { entry: MokoGameCatalogEntry }) {
+  if (entry.id === 'ar-blocks') {
+    return (
+      <div className="w-full h-full bg-gradient-to-br from-[#0F172A] via-[#1E3A8A] to-[#DC2626] flex items-center justify-center relative overflow-hidden">
+        <svg viewBox="0 0 320 180" className="w-full h-full" aria-hidden="true">
+          <rect x="24" y="24" width="66" height="66" rx="14" fill="#EF4444" stroke="#FFFFFF" strokeWidth="5" />
+          <rect x="230" y="26" width="66" height="66" rx="14" fill="#EF4444" stroke="#FFFFFF" strokeWidth="5" />
+          <rect x="128" y="96" width="64" height="58" rx="14" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="5" />
+          <circle cx="160" cy="48" r="18" fill="#38BDF8" stroke="#FFFFFF" strokeWidth="4" />
+          <path d="M132,96 C132,74 188,74 188,96" fill="#38BDF8" stroke="#FFFFFF" strokeWidth="4" />
+          <rect x="108" y="18" width="104" height="144" rx="18" fill="none" stroke="#4ADE80" strokeWidth="3" strokeDasharray="8 6" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (entry.id === 'youtube-runner') {
+    return (
+      <div className="w-full h-full bg-gradient-to-br from-[#DC2626] via-[#991B1B] to-[#0F172A] flex items-center justify-center relative overflow-hidden">
+        <svg viewBox="0 0 320 180" className="w-full h-full" aria-hidden="true">
+          <circle cx="65" cy="45" r="34" fill="rgba(255,255,255,0.12)" />
+          <circle cx="265" cy="145" r="46" fill="rgba(250,204,21,0.18)" />
+          <rect x="86" y="42" width="148" height="96" rx="22" fill="#EF4444" stroke="#FFFFFF" strokeWidth="6" />
+          <polygon points="145,68 145,112 186,90" fill="#FFFFFF" />
+        </svg>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`w-full h-full bg-gradient-to-br ${entry.accentGradient} flex items-center justify-center`}
+    >
+      <Play className="w-12 h-12 text-white fill-white/80 drop-shadow" />
+    </div>
+  );
+}
+
+function GameCoverThumb({ entry }: { entry: MokoGameCatalogEntry }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (!entry.imageUrl || imgFailed) {
+    return <GameFallbackArtwork entry={entry} />;
+  }
+
+  return (
+    <img
+      src={entry.imageUrl}
+      alt={entry.title}
+      loading="lazy"
+      onError={() => setImgFailed(true)}
+      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+    />
+  );
+}
 
 interface TorneosHubGameProps {
   onLaunchGame: (game: GameId) => void;
@@ -145,75 +109,68 @@ export function TorneosHubGame({
   onStartCup,
   onBackToMenu,
 }: TorneosHubGameProps) {
-  const [progress, setProgress] = useState(() => loadMokoProgress());
+  const [progress] = useState(() => loadMokoProgress());
+  const [selectedCategory, setSelectedCategory] = useState<GameCategory>('todos');
   const [quickSpinGame, setQuickSpinGame] = useState<string | null>(null);
-  const [showDojoPicker, setShowDojoPicker] = useState(false);
+
+  const visibleGames = useMemo(() => {
+    if (selectedCategory === 'todos') return MOKO_GAMES_CATALOG;
+    return MOKO_GAMES_CATALOG.filter((g) => g.category === selectedCategory);
+  }, [selectedCategory]);
 
   const handleRandomPlay = () => {
-    const pool: GameId[] = [
-      'limpia-pantalla',
-      'fruit-saber-libre',
-      'fruit-saber',
-      'topo-loco',
-      'pose-dojo-3d',
-      'ar-blocks',
-      'speed-run-3d',
-      'huida-jurasica',
-      'huida-jurasica-jungla',
-      'fruit-catcher',
-      'fruit-catcher-3d',
-      'super-goalkeeper',
-      'super-goalkeeper-strikers',
-      'dont-get-caught',
-      'moko-dance',
-      'floor-is-lava-3d',
-      'monky-jump',
-    ];
-    const picked = pool[Math.floor(Math.random() * pool.length)];
-    setQuickSpinGame(picked);
-    window.setTimeout(() => onLaunchGame(picked), 350);
-  };
-
-  const handlePracticeWin = () => {
-    const res = recordMokoGameResult({
-      game: 'tournaments',
-      score: 1,
-      tournamentCompleted: true,
-    });
-    setProgress(res.progress);
+    const picked =
+      MOKO_GAMES_CATALOG[Math.floor(Math.random() * MOKO_GAMES_CATALOG.length)];
+    setQuickSpinGame(picked.id);
+    window.setTimeout(() => onLaunchGame(picked.id), 300);
   };
 
   return (
-    <div className="w-full h-full overflow-y-auto bg-gradient-to-b from-sky-400 via-sky-200 to-lime-200 text-slate-900 p-4 sm:p-8">
-      <div className="max-w-5xl mx-auto space-y-6 pb-20">
-        {/* Header */}
-        <div className="bg-white/95 border-4 border-amber-400 rounded-3xl p-5 sm:p-6 pr-40 sm:pr-44 shadow-xl flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 flex items-center justify-center text-white shadow">
-              <Trophy className="w-8 h-8" />
+    <div
+      className="w-full h-full overflow-y-auto select-none relative"
+      style={{
+        background:
+          'linear-gradient(180deg, #1E90FF 0%, #56CCF2 42%, #BEE9FF 78%, #65D46E 100%)',
+      }}
+    >
+      {/* Decorative cartoon clouds matching Moko TV Main Menu */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-56 overflow-hidden opacity-75">
+        <div className="absolute -top-6 left-8 w-52 h-20 rounded-full bg-white/80" />
+        <div className="absolute top-6 left-20 w-36 h-20 rounded-full bg-white/85" />
+        <div className="absolute -top-4 right-24 w-64 h-24 rounded-full bg-white/75" />
+      </div>
+
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 pb-20">
+        {/* Top Moko Header matching Main Menu blue/yellow border aesthetic (leaves space top-right for TV controls) */}
+        <header className="bg-[#FFFDF5] border-[5px] border-[#0044CC] rounded-[30px] p-4 sm:p-5 pr-40 sm:pr-44 shadow-[0_10px_0_#002B80] flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_5px_0_#B45309] flex items-center justify-center text-[#0033AA] shrink-0">
+              <Trophy className="w-8 h-8 stroke-[2.5]" />
             </div>
             <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-                Torneos y Juegos Extra Moko
-              </h1>
-              <p className="text-sm text-slate-600">
-                Copas completadas:{' '}
-                <strong className="font-mono tabular-nums text-amber-600">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="font-cartoon text-2xl sm:text-3xl font-black text-[#0033AA] tracking-tight">
+                  Todos los Juegos y Torneos Moko
+                </h1>
+              </div>
+              <p className="text-xs sm:text-sm font-bold text-slate-600 mt-0.5">
+                {MOKO_GAMES_CATALOG.length} modos listos para jugar · Copas ganadas:{' '}
+                <span className="font-mono tabular-nums text-amber-600">
                   {progress.totalTournamentsWon}
-                </strong>{' '}
-                · Partidas totales:{' '}
-                <strong className="font-mono tabular-nums text-blue-600">
+                </span>{' '}
+                · Partidas:{' '}
+                <span className="font-mono tabular-nums text-[#0055FF]">
                   {progress.totalGamesPlayed}
-                </strong>
+                </span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <button
               type="button"
               onClick={handleRandomPlay}
-              className="h-11 px-4 rounded-2xl bg-gradient-to-b from-purple-500 to-purple-700 text-white font-display font-bold text-sm shadow inline-flex items-center gap-2 cursor-pointer"
+              className="h-11 px-4 rounded-2xl bg-gradient-to-b from-[#A855F7] to-[#7E22CE] hover:brightness-110 text-white font-cartoon font-bold text-sm border-[3px] border-white shadow-[0_4px_0_#4C1D95] inline-flex items-center gap-2 cursor-pointer active:translate-y-0.5"
             >
               <Sparkles className="w-4 h-4" />
               {quickSpinGame ? 'Abriendo...' : 'Juego Sorpresa'}
@@ -221,174 +178,150 @@ export function TorneosHubGame({
             <button
               type="button"
               onClick={onBackToMenu}
-              className="h-11 px-4 rounded-2xl bg-slate-900 text-white font-display font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+              className="h-11 px-4 rounded-2xl bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] hover:brightness-110 text-white font-cartoon font-bold text-sm border-[3px] border-white shadow-[0_4px_0_#002280] inline-flex items-center gap-2 cursor-pointer active:translate-y-0.5"
             >
               <Tv className="w-4 h-4" />
-              Menú Moko
+              Menú Principal
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Tournament Cups */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {MOKO_CUPS.map((cup) => (
-            <div
-              key={cup.id}
-              className="bg-white border-4 border-lime-400 rounded-3xl p-5 shadow-lg flex flex-col justify-between gap-4"
-            >
-              <div>
-                <div
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold text-white bg-gradient-to-r ${cup.accentClass}`}
-                >
-                  <Award className="w-3.5 h-3.5" />
-                  TORNEO DE 3 PRUEBAS
-                </div>
-                <h2 className="font-display text-2xl font-extrabold text-slate-900 mt-2">
-                  {cup.title}
-                </h2>
-                <p className="text-sm text-slate-600 mt-1">{cup.subtitle}</p>
-              </div>
+        {/* Category Filter Tabs (Direct & Clear) */}
+        <nav
+          aria-label="Filtrar juegos por categoría"
+          className="flex flex-wrap items-center gap-2.5"
+        >
+          {MOKO_CATEGORY_TABS.map((tab) => {
+            const active = selectedCategory === tab.id;
+            const count =
+              tab.id === 'todos'
+                ? MOKO_GAMES_CATALOG.length
+                : MOKO_GAMES_CATALOG.filter((g) => g.category === tab.id).length;
 
-              <div className="flex flex-wrap gap-2">
-                {cup.games.map((g, i) => (
-                  <span
-                    key={g.id}
-                    className="text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1"
-                  >
-                    {i + 1}. {g.label}
-                  </span>
-                ))}
-              </div>
-
+            return (
               <button
+                key={tab.id}
                 type="button"
-                onClick={() => onStartCup(cup)}
-                className="w-full h-12 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-display font-extrabold text-base shadow inline-flex items-center justify-center gap-2 cursor-pointer"
+                onClick={() => setSelectedCategory(tab.id)}
+                className={`h-11 px-4 sm:px-5 rounded-2xl font-cartoon font-extrabold text-sm sm:text-base border-[3px] transition-all cursor-pointer active:translate-y-0.5 ${
+                  active
+                    ? 'bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] border-white shadow-[0_5px_0_#B45309]'
+                    : 'bg-white/95 hover:bg-white text-[#0044CC] border-[#93C5FD] shadow-[0_4px_0_#1D4ED8]'
+                }`}
               >
-                <Play className="w-5 h-5 fill-current" />
-                ¡EMPEZAR COPA!
+                {tab.label}{' '}
+                <span className="font-mono text-xs opacity-80">({count})</span>
               </button>
-            </div>
-          ))}
-        </section>
+            );
+          })}
+        </nav>
 
-        {/* Extra Moko Worlds */}
-        <section className="bg-white/95 border-4 border-sky-400 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <h2 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 inline-flex items-center gap-2">
-              <Flame className="w-6 h-6 text-orange-500" />
-              Más Aventuras Moko
-            </h2>
-            <button
-              type="button"
-              onClick={handlePracticeWin}
-              className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
-            >
-              Registrar visita torneo
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {EXTRA_GAMES.map((g) => (
+        {/* Direct Visual All-Games Grid with Big Covers */}
+        <section aria-label="Catálogo visual de juegos" className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {visibleGames.map((game) => (
               <button
-                key={g.id}
+                key={game.id}
                 type="button"
-                onClick={() => {
-                  if (g.id === 'pose-dojo-3d') {
-                    setShowDojoPicker(true);
-                  } else {
-                    onLaunchGame(g.id);
-                  }
-                }}
-                className="text-left bg-slate-50 hover:bg-amber-50 border-2 border-slate-200 hover:border-amber-400 rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer"
+                onClick={() => onLaunchGame(game.id)}
+                className="group text-left bg-[#FFFDF5] rounded-[26px] border-[4px] border-[#0044CC] hover:border-[#F59E0B] shadow-[0_8px_0_#002B80] hover:shadow-[0_10px_0_#B45309] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-1 active:translate-y-0.5 cursor-pointer"
               >
-                <div>
-                  <span
-                    className={`inline-block text-xs font-extrabold px-2.5 py-1 rounded-xl ${g.colorClass}`}
-                  >
-                    {g.title}
-                  </span>
-                  <p className="text-xs text-slate-600 mt-2 leading-relaxed">{g.subtitle}</p>
+                {/* 16:9 Cover Image */}
+                <div className="relative aspect-video w-full bg-slate-900 overflow-hidden border-b-[4px] border-[#0044CC]/20">
+                  <GameCoverThumb entry={game} />
+
+                  <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold shadow border border-white/60 ${game.badgeColor}`}
+                    >
+                      {game.categoryLabel}
+                    </span>
+                  </div>
+
+                  <div className="absolute top-2.5 right-2.5 bg-slate-950/80 text-white px-2 py-0.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1">
+                    <Users className="w-3 h-3 text-amber-300" />
+                    {game.playersText}
+                  </div>
                 </div>
-                <div className="text-xs font-extrabold text-blue-600">
-                  {g.id === 'pose-dojo-3d' ? 'Elegir versión 2D / 3D →' : 'Jugar ahora →'}
+
+                {/* Title + Short Description + CTA */}
+                <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2.5 w-full">
+                  <div>
+                    <h2 className="font-cartoon text-lg sm:text-xl font-black text-[#0033AA] leading-tight group-hover:text-[#0055FF]">
+                      {game.title}
+                    </h2>
+                    <p className="text-xs font-semibold text-slate-600 mt-1 line-clamp-2 leading-relaxed">
+                      {game.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="pt-1 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold text-slate-500">
+                      {game.supportsLevels ? '3 Niveles · Cuenta atrás 3-2-1' : 'Cuenta atrás 3-2-1'}
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-cartoon font-extrabold text-xs border-2 border-white shadow-[0_3px_0_#15803D] inline-flex items-center gap-1 group-hover:brightness-110">
+                      <Play className="w-3.5 h-3.5 fill-white" />
+                      Jugar
+                    </span>
+                  </div>
                 </div>
               </button>
             ))}
           </div>
         </section>
-      </div>
 
-      {showDojoPicker && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-[0_12px_0_#002B80] space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-                  🥋 Elige versión del Dojo
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
-                  Compara la nueva versión 2D ligera con tu fondo frente a la 3D
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowDojoPicker(false)}
-                aria-label="Cerrar selector de Dojo"
-                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDojoPicker(false);
-                  onLaunchGame('pose-dojo-2d');
-                }}
-                className="text-left rounded-3xl border-4 border-[#0055FF] bg-gradient-to-b from-sky-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#002B80] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
-              >
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0055FF] text-white text-[11px] font-extrabold">
-                  FONDO WEBP + PERSONAJES 3D
-                </span>
-                <div className="font-display text-xl font-extrabold text-slate-900">
-                  Dojo Fondo Imagen + 3D
-                </div>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  Tu imagen de fondo optimizada (113 KB) con los mismos personajes y holograma 3D.
-                </p>
-                <div className="pt-1 font-display font-extrabold text-sm text-[#0044CC]">
-                  Probar esta versión →
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDojoPicker(false);
-                  onLaunchGame('pose-dojo-3d');
-                }}
-                className="text-left rounded-3xl border-4 border-indigo-600 bg-gradient-to-b from-indigo-100 to-slate-100 hover:brightness-105 p-5 shadow-[0_6px_0_#312E81] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
-              >
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-extrabold">
-                  ESCENARIO 100% 3D
-                </span>
-                <div className="font-display text-xl font-extrabold text-slate-900">
-                  Dojo Poses 3D
-                </div>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  Escenario completo modelado en Three.js (pagodas, árboles, suelo y personajes 3D).
-                </p>
-                <div className="pt-1 font-display font-extrabold text-sm text-indigo-700">
-                  Jugar en 3D →
-                </div>
-              </button>
-            </div>
+        {/* Tournament Cups Section */}
+        <section className="space-y-3 pt-2">
+          <div className="inline-flex items-center gap-2 bg-[#FFFDF5] border-[3px] border-[#0044CC] rounded-2xl px-4 py-1.5 shadow-[0_4px_0_#002B80]">
+            <Award className="w-5 h-5 text-amber-500" />
+            <h2 className="font-cartoon text-xl font-black text-[#0033AA]">
+              Copas Torneo (3 Pruebas Seguidas)
+            </h2>
           </div>
-        </div>
-      )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {MOKO_CUPS.map((cup) => (
+              <div
+                key={cup.id}
+                className="bg-[#FFFDF5] border-[5px] border-[#0044CC] rounded-[28px] p-5 shadow-[0_8px_0_#002B80] flex flex-col justify-between gap-4"
+              >
+                <div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-extrabold text-white bg-gradient-to-r ${cup.accentClass}`}
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    COPA DE 3 PRUEBAS
+                  </span>
+                  <h3 className="font-cartoon text-2xl font-black text-[#0033AA] mt-2">
+                    {cup.title}
+                  </h3>
+                  <p className="text-sm font-semibold text-slate-600 mt-1">{cup.subtitle}</p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {cup.games.map((g, i) => (
+                    <span
+                      key={g.id}
+                      className="text-xs font-extrabold text-[#0033AA] bg-sky-100 border-2 border-[#93C5FD] rounded-xl px-2.5 py-1"
+                    >
+                      {i + 1}. {g.label}
+                    </span>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onStartCup(cup)}
+                  className="w-full h-12 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] hover:brightness-105 text-[#0033AA] font-cartoon font-black text-lg border-[3px] border-white shadow-[0_5px_0_#B45309] inline-flex items-center justify-center gap-2 cursor-pointer active:translate-y-0.5"
+                >
+                  <Play className="w-5 h-5 fill-[#0033AA]" />
+                  ¡EMPEZAR COPA!
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

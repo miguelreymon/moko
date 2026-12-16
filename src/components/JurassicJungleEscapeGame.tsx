@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
+import {
+  JungleCueCard,
+  JungleDinoDanger,
+  JungleDistance,
+  JungleTopHud,
+} from './jurassic/hud/JungleHud';
 import {
   buildJurassicCourseWorld,
   JURASSIC_LANE_X,
@@ -21,6 +26,7 @@ import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
@@ -221,67 +227,6 @@ function createInitialRunner(id: 1 | 2, playerCount: 1 | 2): RunnerRuntime {
     jumpEdgeCooldown: 0,
     dustAccum: 0,
   };
-}
-
-/** Wooden Plank Container matching the Jungle Temple artwork */
-const WOOD_PLANK_CLASS =
-  'bg-gradient-to-b from-[#b45309] via-[#854d0e] to-[#713f12] border-[3px] border-[#451a03] shadow-[0_5px_0_#270e02] rounded-2xl';
-
-function HolographicJungleCueCard({
-  cue,
-  playerLabel,
-  compact = false,
-}: {
-  cue: ActionCue;
-  playerLabel?: string;
-  compact?: boolean;
-}) {
-  const label =
-    cue === 'JUMP'
-      ? '¡SALTA!'
-      : cue === 'DUCK'
-        ? '¡AGÁCHATE!'
-        : cue === 'LEFT'
-          ? '¡IZQUIERDA!'
-          : '¡DERECHA!';
-
-  const Icon =
-    cue === 'JUMP'
-      ? ArrowUp
-      : cue === 'DUCK'
-        ? ArrowDown
-        : cue === 'LEFT'
-          ? ArrowLeft
-          : ArrowRight;
-
-  return (
-    <div
-      className={`flex flex-col items-center justify-center rounded-[26px] border-[3px] border-cyan-300 bg-[#0c4a6e]/85 shadow-[0_0_24px_rgba(34,211,238,0.55)] ${
-        compact ? 'px-4 py-3 min-w-[130px]' : 'px-6 py-4 min-w-[175px]'
-      }`}
-    >
-      {playerLabel && (
-        <span className="text-[11px] font-black uppercase tracking-wider text-cyan-200 mb-1">
-          {playerLabel}
-        </span>
-      )}
-      <div className="flex items-center gap-2.5">
-        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-amber-300 border-[3px] border-white flex items-center justify-center shadow-[0_0_16px_rgba(250,204,21,0.8)]">
-          <span className="text-2xl sm:text-3xl leading-none" aria-hidden="true">
-            {cue === 'JUMP' ? '🦘' : cue === 'DUCK' ? '🦆' : '🏃'}
-          </span>
-        </div>
-        <Icon className="w-9 h-9 sm:w-11 sm:h-11 text-lime-300 stroke-[3.5]" />
-      </div>
-      <span
-        className={`font-display font-black tracking-wide text-amber-300 drop-shadow-[0_2px_0_#1e293b] mt-1.5 ${
-          compact ? 'text-lg' : 'text-2xl sm:text-3xl'
-        }`}
-      >
-        {label}
-      </span>
-    </div>
-  );
 }
 
 export function JurassicJungleEscapeGame({
@@ -508,6 +453,18 @@ export function JurassicJungleEscapeGame({
     [resetChaseState],
   );
 
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if (phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') {
+        startChase();
+      }
+    },
+    onSetLevel: (lvl) => {
+      const clamped = (lvl === 2 ? 2 : lvl === 3 ? 3 : 1) as JurassicLevel;
+      handleSelectLevel(clamped);
+    },
+  });
+
   useEffect(() => {
     if (phaseRef.current === 'READY') {
       resetChaseState('READY');
@@ -517,14 +474,18 @@ export function JurassicJungleEscapeGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'huida-jurasica-jungla',
-      status: phase === 'COUNTDOWN' ? 'READY' : phase,
+      status: phase,
+      countdownSec: phase === 'COUNTDOWN' ? countdownNum : undefined,
       jumps: hudScore,
       jumpsP2: hudCoinsP2 * 100,
       remainingSec: hudElapsedSec,
       durationSec: 60,
       playerCount,
+      level,
+      supportsLevels: true,
+      levelLabels: ['Nivel 1', 'Nivel 2', 'Nivel 3'],
     });
-  }, [phase, hudScore, hudCoinsP2, hudElapsedSec, playerCount]);
+  }, [phase, countdownNum, hudScore, hudCoinsP2, hudElapsedSec, playerCount, level]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1520,96 +1481,27 @@ export function JurassicJungleEscapeGame({
       {/* Dedicated Three.js Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* TOP CARVED-WOOD JUNGLE HUD OVERLAY */}
-      <div
-        className={`pointer-events-none absolute top-2.5 inset-x-2.5 sm:top-4 sm:inset-x-4 z-10 flex items-start justify-between gap-2 ${
-          fullscreenLayout ? 'pr-40 sm:pr-44' : ''
-        }`}
-      >
-        {/* Top-Left: Score Wooden Plank + Best Score Wooden Plank */}
-        <div className="flex flex-col gap-1.5">
-          <div className={`${WOOD_PLANK_CLASS} flex items-center gap-2 px-3 py-1.5`}>
-            <svg viewBox="0 0 36 36" className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" aria-hidden="true">
-              <circle cx="18" cy="18" r="16" fill="#FACC15" stroke="#FEF08A" strokeWidth="2.5" />
-              <circle cx="18" cy="18" r="12" fill="none" stroke="#CA8A04" strokeWidth="1.8" />
-              <text
-                x="18"
-                y="23"
-                textAnchor="middle"
-                fill="#78350F"
-                fontSize="16"
-                fontWeight="900"
-              >
-                $
-              </text>
-            </svg>
-            <span className="font-display font-mono tabular-nums text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#451a03]">
-              {hudScore}
-            </span>
-          </div>
-
-          <div className={`${WOOD_PLANK_CLASS} flex items-center gap-2 px-2.5 py-1`}>
-            <span className="text-lg leading-none" aria-hidden="true">
-              🏆
-            </span>
-            <div className="leading-none">
-              <div className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-amber-200">
-                MEJOR PUNTUACIÓN
-              </div>
-              <div className="font-display font-mono tabular-nums text-base sm:text-lg font-black text-amber-300">
-                {Math.max(bestScore, hudScore)}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Top-Center: "¡Corre en el sitio!" Carved Plank + Energy Sprint Bar */}
-        <div className={`${WOOD_PLANK_CLASS} hidden sm:flex items-center gap-2.5 px-3.5 py-1.5`}>
-          <div className="w-8 h-8 rounded-full bg-amber-400 border-2 border-white flex items-center justify-center text-base">
-            🏃
-          </div>
-          <div className="flex flex-col gap-1 min-w-[145px]">
-            <span className="font-display text-xs sm:text-sm font-black tracking-wide text-white leading-none drop-shadow-[0_2px_0_#451a03]">
-              ¡Corre en el sitio!
-            </span>
-            <div className="w-full h-3 rounded-full bg-[#451a03] border border-[#270e02] overflow-hidden p-0.5">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-lime-400 via-amber-400 to-red-500 transition-[width] duration-150"
-                style={{ width: `${sprintPct}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Top-Right: Stopwatch Wooden Plank */}
-        <div className={`${WOOD_PLANK_CLASS} flex items-center gap-2 px-3 py-1.5`}>
-          <svg viewBox="0 0 36 36" className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" aria-hidden="true">
-            <rect x="14" y="1" width="8" height="4" rx="1.5" fill="#FACC15" />
-            <circle cx="18" cy="20" r="13" fill="#FFFFFF" stroke="#EF4444" strokeWidth="3" />
-            <line x1="18" y1="20" x2="18" y2="11" stroke="#0f172a" strokeWidth="2.5" strokeLinecap="round" />
-            <line x1="18" y1="20" x2="24" y2="20" stroke="#EF4444" strokeWidth="2.2" strokeLinecap="round" />
-          </svg>
-          <span
-            ref={timerTextRef}
-            className="font-display font-mono tabular-nums text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#451a03]"
-          >
-            00:00
-          </span>
-        </div>
-      </div>
+      {/* HUD superior: puntos, récord, barra de sprint y cronómetro */}
+      <JungleTopHud
+        score={hudScore}
+        bestScore={bestScore}
+        sprintPct={sprintPct}
+        timerRef={timerTextRef}
+        rightInset={fullscreenLayout}
+      />
 
       {/* Right-Side Holographic Action Cue Panel (matching mockup!) */}
       {phase === 'PLAYING' && !externalPaused && (cueP1 || cueP2) && (
         <div className="pointer-events-none absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-15 flex flex-col items-end gap-2">
           {playerCount === 1 && cueP1 ? (
-            <HolographicJungleCueCard cue={cueP1} />
+            <JungleCueCard cue={cueP1} />
           ) : playerCount === 2 ? (
             cueP1 && cueP2 && cueP1 === cueP2 ? (
-              <HolographicJungleCueCard cue={cueP1} />
+              <JungleCueCard cue={cueP1} />
             ) : (
               <>
-                {cueP1 && <HolographicJungleCueCard cue={cueP1} playerLabel="Azul" compact />}
-                {cueP2 && <HolographicJungleCueCard cue={cueP2} playerLabel="Rojo" compact />}
+                {cueP1 && <JungleCueCard cue={cueP1} playerLabel="Azul" compact />}
+                {cueP2 && <JungleCueCard cue={cueP2} playerLabel="Rojo" compact />}
               </>
             )
           ) : null}
@@ -1629,55 +1521,18 @@ export function JurassicJungleEscapeGame({
         </div>
       )}
 
-      {/* BOTTOM-LEFT: "DINOSAURIO CERCA" Segmented Bar + Fierce T-Rex Badge */}
-      <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-10 flex items-center">
-        <div className="relative z-10 w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-b from-orange-500 to-red-700 border-[3px] border-amber-300 shadow-lg flex items-center justify-center shrink-0">
-          <span className="text-2xl sm:text-3xl leading-none" aria-hidden="true">
-            🦖
-          </span>
-        </div>
-        <div className={`${WOOD_PLANK_CLASS} -ml-4 pl-6 pr-3 py-1.5 flex flex-col gap-1`}>
-          <span className="font-display text-[10px] sm:text-xs font-black uppercase tracking-wider text-white leading-none">
-            DINOSAURIO CERCA
-          </span>
-          <div className="flex items-center gap-0.5">
-            {Array.from({ length: 10 }, (_, idx) => {
-              const filled = idx < dangerSegmentsFilled;
-              const segColor = !filled
-                ? 'bg-[#270e02]'
-                : idx >= 7
-                  ? 'bg-red-500'
-                  : idx >= 4
-                    ? 'bg-orange-400'
-                    : 'bg-amber-300';
-              return (
-                <div
-                  key={idx}
-                  className={`w-3 sm:w-3.5 h-3 rounded-sm border border-[#451a03] ${segColor}`}
-                />
-              );
-            })}
-          </div>
-        </div>
-      </div>
+      {/* Abajo izquierda: dinosaurio cerca */}
+      <JungleDinoDanger segments={dangerSegmentsFilled} />
 
-      {/* BOTTOM-RIGHT: "DISTANCIA" Wooden Plank */}
-      <div
-        className={`pointer-events-none absolute z-10 ${
+      {/* Abajo derecha: distancia */}
+      <JungleDistance
+        meters={hudDistanceM}
+        className={
           fullscreenLayout
             ? 'bottom-3 right-3 sm:bottom-4 sm:right-4'
             : 'bottom-14 right-3 sm:bottom-14 sm:right-4'
-        }`}
-      >
-        <div className={`${WOOD_PLANK_CLASS} px-3.5 py-1.5 text-center`}>
-          <div className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-amber-200 leading-none">
-            DISTANCIA
-          </div>
-          <div className="font-display font-mono tabular-nums text-xl sm:text-2xl font-black text-amber-300 leading-tight drop-shadow-[0_2px_0_#451a03]">
-            {hudDistanceM} m
-          </div>
-        </div>
-      </div>
+        }
+      />
 
       {/* Non-TV Touch / Click Controls */}
       {!fullscreenLayout && phase === 'PLAYING' && (

@@ -9,7 +9,10 @@ import {
 import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface MokoDiscoGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -281,7 +284,7 @@ export function MokoDiscoGame({
     soundFx.playPausePrompt();
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     const now = performance.now();
     score1Ref.current = 0;
     score2Ref.current = 0;
@@ -301,6 +304,45 @@ export function MokoDiscoGame({
     setRemainingSec(ROUND_SEC);
     enterDancingSubPhase(now, false);
   }, [enterDancingSubPhase]);
+
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
+  useEffect(() => {
+    const mappedStatus = isCountingDown
+      ? 'COUNTDOWN'
+      : phase === 'READY'
+        ? 'READY'
+        : phase === 'FINISHED'
+          ? 'FINISHED'
+          : 'PLAYING';
+    onGameStateRef.current?.({
+      game: 'moko-disco',
+      status: mappedStatus,
+      countdownSec: countdownSec ?? undefined,
+      jumps: scoreP1,
+      jumpsP2: scoreP2,
+      remainingSec,
+      durationSec: ROUND_SEC,
+      playerCount,
+    });
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, playerCount]);
 
   // Initialize 2D Cartoon Canvas Stage
   useEffect(() => {
@@ -781,8 +823,10 @@ export function MokoDiscoGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY / FINISHED Modal */}
-      {(phase === 'READY' || phase === 'FINISHED') && (
+      {(phase === 'READY' || phase === 'FINISHED') && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#EC4899] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-[0_12px_0_#831843]">
             <div className="inline-flex items-center gap-2 bg-gradient-to-r from-[#7C3AED] to-[#EC4899] text-white font-cartoon font-extrabold text-sm px-4 py-1.5 rounded-full border-2 border-white shadow">

@@ -16,7 +16,10 @@ import {
 import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface LimpiaPantallaGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -435,7 +438,7 @@ export function LimpiaPantallaGame({
     }
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     remainingRef.current = ROUND_SEC;
     score1Ref.current = 0;
     score2Ref.current = 0;
@@ -478,6 +481,25 @@ export function LimpiaPantallaGame({
     });
   }, [resetSlimeLayer]);
 
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') {
       phaseRef.current = 'PAUSED';
@@ -491,17 +513,19 @@ export function LimpiaPantallaGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'limpia-pantalla',
-      status:
-        phaseRef.current === 'PAUSED' || phaseRef.current === 'REVEAL'
+      status: isCountingDown
+        ? 'COUNTDOWN'
+        : phaseRef.current === 'PAUSED' || phaseRef.current === 'REVEAL'
           ? 'PLAYING'
           : phaseRef.current,
+      countdownSec: countdownSec ?? undefined,
       jumps: score1Ref.current,
       jumpsP2: playerCount === 2 ? score2Ref.current : undefined,
       remainingSec: Math.max(0, Math.ceil(remainingRef.current)),
       durationSec: ROUND_SEC,
       playerCount,
     });
-  }, [playerCount]);
+  }, [playerCount, isCountingDown, countdownSec, phase]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1669,8 +1693,10 @@ export function LimpiaPantallaGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY SCREEN */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#061529]/50 flex items-center justify-center p-4"
@@ -1762,7 +1788,7 @@ export function LimpiaPantallaGame({
       )}
 
       {/* FINISHED SCREEN */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#061529]/65 flex items-center justify-center p-4"

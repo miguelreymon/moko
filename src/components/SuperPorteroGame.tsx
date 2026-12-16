@@ -10,7 +10,10 @@ import {
 import type { GameId, GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface SuperPorteroGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -389,7 +392,7 @@ export function SuperPorteroGame({
     }
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     const isTraining = porteroModeRef.current === 'training';
     const initialSec = isTraining ? 0 : ROUND_SEC;
     ballsRef.current = [];
@@ -428,6 +431,25 @@ export function SuperPorteroGame({
     });
   }, [variant]);
 
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') {
       phaseRef.current = 'PAUSED';
@@ -442,14 +464,19 @@ export function SuperPorteroGame({
     const isTraining = porteroMode === 'training';
     onGameStateRef.current?.({
       game: gameIdRef.current,
-      status: phaseRef.current === 'PAUSED' ? 'PLAYING' : phaseRef.current,
+      status: isCountingDown
+        ? 'COUNTDOWN'
+        : phaseRef.current === 'PAUSED'
+          ? 'PLAYING'
+          : phaseRef.current,
+      countdownSec: countdownSec ?? undefined,
       jumps: saves1Ref.current,
       jumpsP2: playerCount === 2 ? saves2Ref.current : undefined,
       remainingSec: isTraining ? Math.floor(remainingRef.current) : Math.max(0, Math.ceil(remainingRef.current)),
       durationSec: isTraining ? 0 : ROUND_SEC,
       playerCount,
     });
-  }, [playerCount, porteroMode]);
+  }, [playerCount, porteroMode, isCountingDown, countdownSec, phase]);
 
   // Keyboard controls (WASD for Left Glove, Arrows for Right Glove, Space/P to Start/Pause)
   useEffect(() => {
@@ -1149,8 +1176,10 @@ export function SuperPorteroGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY SCREEN */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-[#061529]/45 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-7 max-w-lg w-full text-center shadow-[0_12px_0_#002280] space-y-4">
             <div className="flex justify-center -mt-2">
@@ -1290,7 +1319,7 @@ export function SuperPorteroGame({
       )}
 
       {/* FINISHED SCREEN */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#002280] space-y-5">
             <div>

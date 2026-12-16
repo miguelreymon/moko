@@ -12,7 +12,10 @@ import {
 import type { GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface TopoLocoGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -383,7 +386,7 @@ export function TopoLocoGame({
     }
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     holesRef.current = createInitialHoles();
     spawnTimerRef.current = 0.3;
     remainingRef.current = ROUND_SEC;
@@ -413,6 +416,25 @@ export function TopoLocoGame({
     });
   }, []);
 
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
+
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') {
       phaseRef.current = 'PAUSED';
@@ -426,14 +448,19 @@ export function TopoLocoGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'topo-loco',
-      status: phaseRef.current === 'PAUSED' ? 'PLAYING' : phaseRef.current,
+      status: isCountingDown
+        ? 'COUNTDOWN'
+        : phaseRef.current === 'PAUSED'
+          ? 'PLAYING'
+          : phaseRef.current,
+      countdownSec: countdownSec ?? undefined,
       jumps: score1Ref.current,
       jumpsP2: playerCount === 2 ? score2Ref.current : undefined,
       remainingSec: Math.max(0, Math.ceil(remainingRef.current)),
       durationSec: ROUND_SEC,
       playerCount,
     });
-  }, [playerCount]);
+  }, [playerCount, isCountingDown, countdownSec, phase]);
 
   // Keyboard shortcuts (WASD / Arrows + Space to whack or start, 1-6 quick mole keys)
   useEffect(() => {
@@ -1086,8 +1113,10 @@ export function TopoLocoGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY SCREEN */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#061529]/45 flex items-center justify-center p-4"
@@ -1179,7 +1208,7 @@ export function TopoLocoGame({
       )}
 
       {/* FINISHED SCREEN */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4"

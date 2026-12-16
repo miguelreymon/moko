@@ -25,7 +25,10 @@ import {
 import type { GameId, GameStateSnapshot, MiniSkeletonPoint, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface FruitSaberGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -338,7 +341,7 @@ export function FruitSaberGame({
     }
   }, []);
 
-  const startRound = useCallback(
+  const startRoundImmediate = useCallback(
     (modeOverride?: SaberMode) => {
       const nextMode = modeOverride ?? saberModeRef.current;
       saberModeRef.current = nextMode;
@@ -386,6 +389,33 @@ export function FruitSaberGame({
     },
     [showBanner],
   );
+
+  const pendingModeRef = useRef<SaberMode | undefined>(undefined);
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: () => {
+      const m = pendingModeRef.current;
+      pendingModeRef.current = undefined;
+      startRoundImmediate(m);
+    },
+    externalPaused,
+  });
+
+  const startRound = useCallback(
+    (modeOverride?: SaberMode) => {
+      if (isCountingDown) return;
+      pendingModeRef.current = modeOverride;
+      beginCountdown();
+    },
+    [beginCountdown, isCountingDown],
+  );
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startRound();
+      }
+    },
+  });
 
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') {
@@ -455,14 +485,15 @@ export function FruitSaberGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: gameId,
-      status: phase === 'PAUSED' ? 'PLAYING' : phase,
+      status: isCountingDown ? 'COUNTDOWN' : phase === 'PAUSED' ? 'PLAYING' : phase,
+      countdownSec: countdownSec ?? undefined,
       jumps: scoreP1,
       jumpsP2: playerCount === 2 ? scoreP2 : undefined,
       remainingSec: saberMode === 'training' ? 99 : Math.ceil(remainingSec),
       durationSec: ROUND_DURATION_SEC,
       playerCount,
     });
-  }, [gameId, phase, scoreP1, scoreP2, remainingSec, playerCount, saberMode]);
+  }, [gameId, phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, playerCount, saberMode]);
 
   useEffect(() => {
     return () => {
@@ -1265,8 +1296,10 @@ export function FruitSaberGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY OVERLAY */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-[#061529]/50 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-5 sm:p-7 max-w-lg w-full text-center shadow-[0_12px_0_#002A80] space-y-4">
             <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#FACC15] border-2 border-[#CA8A04] text-[#0F172A] font-cartoon text-xs font-bold tracking-wide">
@@ -1381,7 +1414,7 @@ export function FruitSaberGame({
       )}
 
       {/* FINISHED OVERLAY */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_#002A80]">
             <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-400 text-white flex items-center justify-center shadow-[0_4px_0_#B45309]">

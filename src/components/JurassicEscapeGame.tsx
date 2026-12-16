@@ -22,6 +22,7 @@ import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
@@ -518,6 +519,18 @@ export function JurassicEscapeGame({
     [resetChaseState],
   );
 
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if (phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') {
+        startChase();
+      }
+    },
+    onSetLevel: (lvl) => {
+      const clamped = (lvl === 2 ? 2 : lvl === 3 ? 3 : 1) as JurassicLevel;
+      handleSelectLevel(clamped);
+    },
+  });
+
   useEffect(() => {
     if (phaseRef.current === 'READY') {
       resetChaseState('READY');
@@ -527,14 +540,18 @@ export function JurassicEscapeGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'huida-jurasica',
-      status: phase === 'COUNTDOWN' ? 'READY' : phase,
+      status: phase,
+      countdownSec: phase === 'COUNTDOWN' ? countdownNum : undefined,
       jumps: hudEggsP1,
       jumpsP2: hudEggsP2,
       remainingSec: hudElapsedSec,
       durationSec: 60,
       playerCount,
+      level,
+      supportsLevels: true,
+      levelLabels: ['Nivel 1', 'Nivel 2', 'Nivel 3'],
     });
-  }, [phase, hudEggsP1, hudEggsP2, hudElapsedSec, playerCount]);
+  }, [phase, countdownNum, hudEggsP1, hudEggsP2, hudElapsedSec, playerCount, level]);
 
   // Keyboard support for testing or couch play
   useEffect(() => {

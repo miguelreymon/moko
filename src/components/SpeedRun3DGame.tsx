@@ -17,6 +17,7 @@ import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
@@ -499,6 +500,18 @@ export function SpeedRun3DGame({
     [resetRaceState],
   );
 
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if (phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') {
+        startRace();
+      }
+    },
+    onSetLevel: (lvl) => {
+      const clamped = (lvl === 2 ? 2 : lvl === 3 ? 3 : 1) as SpeedRunLevel;
+      handleSelectLevel(clamped);
+    },
+  });
+
   useEffect(() => {
     if (phaseRef.current === 'READY') {
       resetRaceState('READY');
@@ -509,14 +522,18 @@ export function SpeedRun3DGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'speed-run-3d',
-      status: phase === 'COUNTDOWN' ? 'READY' : phase,
+      status: phase,
+      countdownSec: phase === 'COUNTDOWN' ? countdownNum : undefined,
       jumps: hudCoinsP1,
       jumpsP2: hudCoinsP2,
       remainingSec: hudElapsedSec,
       durationSec: 60,
       playerCount,
+      level,
+      supportsLevels: true,
+      levelLabels: ['Nivel 1', 'Nivel 2', 'Nivel 3'],
     });
-  }, [phase, hudCoinsP1, hudCoinsP2, hudElapsedSec, playerCount]);
+  }, [phase, countdownNum, hudCoinsP1, hudCoinsP2, hudElapsedSec, playerCount, level]);
 
   // Keyboard support for testing or couch play without camera
   useEffect(() => {

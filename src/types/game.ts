@@ -103,15 +103,34 @@ export type GameId =
   | 'cartoon-jump'
   | 'youtube-runner';
 
+export type RemoteCommand =
+  | { type: 'LAUNCH_GAME'; game: GameId }
+  | { type: 'OPEN_MENU' }
+  | { type: 'EXIT_TO_MENU' }
+  | { type: 'START_GAME' }
+  | { type: 'PAUSE_GAME' }
+  | { type: 'RESUME_GAME' }
+  | { type: 'RESTART_GAME' }
+  | { type: 'SET_PLAYER_COUNT'; playerCount: 1 | 2 }
+  | { type: 'SET_LEVEL'; level: number }
+  | { type: 'SET_MUTE'; muted: boolean };
+
 export interface GameStateSnapshot {
   game: GameId;
-  status: 'READY' | 'PLAYING' | 'FINISHED';
+  view?: 'menu' | 'playing';
+  status: 'READY' | 'COUNTDOWN' | 'PLAYING' | 'FINISHED';
+  paused?: boolean;
+  countdownSec?: number;
   jumps: number;
   jumpsP2?: number;
   remainingSec: number;
   durationSec: number;
   playerCount?: 1 | 2;
   previewEnabled?: boolean;
+  muted?: boolean;
+  level?: number;
+  supportsLevels?: boolean;
+  levelLabels?: string[];
 }
 
 export type WsOutgoingMessage =
@@ -119,7 +138,8 @@ export type WsOutgoingMessage =
   | { type: 'telemetry'; roomCode: string; payload: TelemetryPacket }
   | { type: 'preview_frame'; roomCode: string; dataUrl: string }
   | { type: 'recalibrate'; roomCode: string }
-  | { type: 'game_state'; roomCode: string; payload: GameStateSnapshot };
+  | { type: 'game_state'; roomCode: string; payload: GameStateSnapshot }
+  | { type: 'remote_command'; roomCode: string; command: RemoteCommand };
 
 export type WsIncomingMessage =
   | { type: 'joined'; role: ClientRole; roomCode: string; presence: RoomPresence }
@@ -128,6 +148,7 @@ export type WsIncomingMessage =
   | { type: 'preview_frame'; dataUrl: string }
   | { type: 'recalibrate' }
   | { type: 'game_state'; payload: GameStateSnapshot }
+  | { type: 'remote_command'; command: RemoteCommand }
   | { type: 'error'; message: string };
 
 export interface AnalyzeYouTubeResponse {

@@ -9,11 +9,14 @@ import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface FloorIsLava3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -217,10 +220,29 @@ export function FloorIsLava3DGame({
     setWinnerId(null);
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGameImmediate = useCallback(() => {
     resetArenaState('PLAYING');
     soundFx.playResumeSuccess();
   }, [resetArenaState]);
+
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startGameImmediate,
+    externalPaused,
+  });
+
+  const startGame = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startGame();
+      }
+    },
+  });
 
   useEffect(() => {
     if (phaseRef.current === 'READY') {
@@ -232,14 +254,15 @@ export function FloorIsLava3DGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'floor-is-lava-3d',
-      status: phase,
+      status: isCountingDown ? 'COUNTDOWN' : phase,
+      countdownSec: countdownSec ?? undefined,
       jumps: scoreP1,
       jumpsP2: playerCount === 2 ? scoreP2 : undefined,
       remainingSec,
       durationSec: ROUND_DURATION_SEC,
       playerCount,
     });
-  }, [phase, scoreP1, scoreP2, remainingSec, playerCount]);
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, playerCount]);
 
   // Keyboard support for testing or couch play without camera
   useEffect(() => {
@@ -1125,8 +1148,10 @@ export function FloorIsLava3DGame({
         )}
       </div>
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* Start Overlay */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/55">
           <div className="bg-slate-900 text-white border-4 border-amber-400 rounded-3xl p-5 sm:p-7 max-w-md w-full text-center shadow-2xl space-y-4">
             <div>
@@ -1179,7 +1204,7 @@ export function FloorIsLava3DGame({
       )}
 
       {/* Finish Overlay */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/65">
           <div className="animate-pop-in bg-slate-900 text-white border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full text-center shadow-2xl space-y-4">
             <div className="text-4xl">🏆</div>

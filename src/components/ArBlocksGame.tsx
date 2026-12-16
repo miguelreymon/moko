@@ -10,6 +10,7 @@ import type {
 } from '../types/game';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { MokoMascotsPeeking } from './mokoMenu/MokoMenuArt';
 
@@ -906,8 +907,16 @@ export function ArBlocksGame({
     phaseRef.current = 'COUNTDOWN';
     setPhase('COUNTDOWN');
     soundFx.playCountdownTick();
-    emitSnapshot('PLAYING', 0, COUNTDOWN_SEC);
+    emitSnapshot('COUNTDOWN', 0, COUNTDOWN_SEC);
   }, [emitSnapshot, spawnNextBlocks]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if (phaseRef.current === 'READY' || phaseRef.current === 'GAME_OVER') {
+        startGame();
+      }
+    },
+  });
 
   useEffect(() => {
     emitSnapshot('READY', 0, COUNTDOWN_SEC);

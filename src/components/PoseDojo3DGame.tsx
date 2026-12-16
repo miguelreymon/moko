@@ -13,11 +13,14 @@ import type { GameStateSnapshot, MotionAction, TelemetryPacket } from '../types/
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
+import { useMokoCountdown } from '../hooks/useMokoCountdown';
+import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   AdaptiveResolutionScaler,
   computeCappedRenderSize,
   getThreeRenderConfig,
 } from '../utils/tvPerformance';
+import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface PoseDojo3DGameProps {
   telemetryP1: TelemetryPacket | null;
@@ -333,7 +336,7 @@ export function PoseDojo3DGame({
     });
   }, [triggerMatchForPlayer]);
 
-  const startRound = useCallback(() => {
+  const startRoundImmediate = useCallback(() => {
     score1Ref.current = 0;
     score2Ref.current = 0;
     combo1Ref.current = 0;
@@ -361,6 +364,25 @@ export function PoseDojo3DGame({
 
     soundFx.playBoostPad();
   }, []);
+
+  const { countdownSec, isCountingDown, beginCountdown } = useMokoCountdown({
+    onComplete: startRoundImmediate,
+    externalPaused,
+  });
+
+  const startRound = useCallback(() => {
+    if (!isCountingDown) {
+      beginCountdown();
+    }
+  }, [beginCountdown, isCountingDown]);
+
+  useRemoteGameCommands({
+    onStartGame: () => {
+      if ((phaseRef.current === 'READY' || phaseRef.current === 'FINISHED') && !isCountingDown) {
+        startRound();
+      }
+    },
+  });
 
   // Keyboard support for PC / TV remote testing
   useEffect(() => {
@@ -422,14 +444,15 @@ export function PoseDojo3DGame({
   useEffect(() => {
     onGameStateRef.current?.({
       game: 'pose-dojo-3d',
-      status: phase,
+      status: isCountingDown ? 'COUNTDOWN' : phase,
+      countdownSec: countdownSec ?? undefined,
       jumps: scoreP1,
       jumpsP2: playerCount === 2 ? scoreP2 : undefined,
       remainingSec: Math.ceil(remainingSec),
       durationSec: ROUND_DURATION_SEC,
       playerCount,
     });
-  }, [phase, scoreP1, scoreP2, remainingSec, playerCount]);
+  }, [phase, isCountingDown, countdownSec, scoreP1, scoreP2, remainingSec, playerCount]);
 
   // Cleanup cue banner timeout on unmount
   useEffect(() => {
@@ -1003,8 +1026,10 @@ export function PoseDojo3DGame({
         </div>
       )}
 
+      <GameCountdownOverlay seconds={countdownSec} />
+
       {/* READY Overlay (Clean cartoon card matching Dojo look) */}
-      {phase === 'READY' && (
+      {phase === 'READY' && !isCountingDown && (
         <div className="absolute inset-0 z-20 bg-slate-950/55 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-5 sm:p-7 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_#002A80]">
             <div className="inline-block px-3.5 py-1 rounded-full bg-[#FACC15] border-2 border-[#CA8A04] text-[#0F172A] font-cartoon text-xs font-bold tracking-wide">
@@ -1057,7 +1082,7 @@ export function PoseDojo3DGame({
       )}
 
       {/* FINISHED Podium Overlay */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !isCountingDown && (
         <div className="absolute inset-0 z-20 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_#002A80]">
             <div className="text-5xl">🏆</div>

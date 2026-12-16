@@ -2,6 +2,7 @@ import Peer, { type DataConnection } from 'peerjs';
 import type {
   ClientRole,
   GameStateSnapshot,
+  RemoteCommand,
   RoomPresence,
   TelemetryPacket,
   WsIncomingMessage,
@@ -15,6 +16,7 @@ export interface RoomSocketCallbacks {
   onPreviewFrame?: (dataUrl: string) => void;
   onRecalibrate?: () => void;
   onGameState?: (snapshot: GameStateSnapshot) => void;
+  onRemoteCommand?: (command: RemoteCommand) => void;
   onError?: (message: string) => void;
   onConnectionChange?: (connected: boolean, transport?: 'ws' | 'p2p') => void;
 }
@@ -334,6 +336,8 @@ export class RoomWebSocketClient {
               this.callbacks.onTelemetry?.(msg.payload);
             } else if (msg.type === 'preview_frame') {
               this.callbacks.onPreviewFrame?.(msg.dataUrl);
+            } else if (msg.type === 'remote_command') {
+              this.callbacks.onRemoteCommand?.(msg.command);
             }
           } catch {
             // Ignore malformed P2P payloads
@@ -504,6 +508,8 @@ export class RoomWebSocketClient {
       this.callbacks.onRecalibrate?.();
     } else if (msg.type === 'game_state') {
       this.callbacks.onGameState?.(msg.payload);
+    } else if (msg.type === 'remote_command') {
+      this.callbacks.onRemoteCommand?.(msg.command);
     } else if (msg.type === 'error') {
       this.callbacks.onError?.(msg.message);
     }
@@ -591,6 +597,27 @@ export class RoomWebSocketClient {
       for (const conn of this.peerConns) {
         if (conn.open) conn.send({ type: 'game_state', payload: snapshot });
       }
+    }
+  }
+
+  public sendRemoteCommand(command: RemoteCommand): void {
+    if (!this.activeRoomCode) return;
+    if (this.mode === 'ws') {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        const msg: WsOutgoingMessage = {
+          type: 'remote_command',
+          roomCode: this.activeRoomCode,
+          command,
+        };
+        this.ws.send(JSON.stringify(msg));
+      }
+    } else if (this.mobileConn && this.mobileConn.open) {
+      const msg: WsOutgoingMessage = {
+        type: 'remote_command',
+        roomCode: this.activeRoomCode,
+        command,
+      };
+      this.mobileConn.send(msg);
     }
   }
 
