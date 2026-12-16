@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type VoiceActionId = 'EXIT_TO_MENU' | 'PAUSE_GAME';
+export type VoiceActionId =
+  | 'EXIT_TO_MENU'
+  | 'PAUSE_GAME'
+  | 'RESUME_GAME'
+  | 'PLAY_AGAIN_YES'
+  | 'PLAY_AGAIN_NO';
 
 interface VoiceCommandRule {
   action: VoiceActionId;
   label: string;
-  phrases: string[];
+  phrases?: string[];
+  regex?: RegExp;
+  onlyWhenFinished?: boolean;
 }
 
 export const VOICE_COMMAND_RULES: VoiceCommandRule[] = [
@@ -15,9 +22,26 @@ export const VOICE_COMMAND_RULES: VoiceCommandRule[] = [
     phrases: ['salir del juego', 'salir de juego', 'salir al menu', 'volver al menu'],
   },
   {
+    action: 'RESUME_GAME',
+    label: 'Seguir jugando',
+    phrases: ['seguir jugando', 'sigue jugando', 'continuar jugando', 'reanudar', 'quitar pausa', 'quita la pausa'],
+  },
+  {
     action: 'PAUSE_GAME',
     label: 'Pausa',
     phrases: ['pausa', 'pausar', 'en pausa', 'pon pausa'],
+  },
+  {
+    action: 'PLAY_AGAIN_YES',
+    label: 'Sí, jugar otra vez',
+    regex: /\b(si|claro|vale|otra vez|jugar otra vez|repetir|venga|dale)\b/,
+    onlyWhenFinished: true,
+  },
+  {
+    action: 'PLAY_AGAIN_NO',
+    label: 'No, volver al menú',
+    regex: /\b(no|no gracias|salir|menu|volver|terminar)\b/,
+    onlyWhenFinished: true,
   },
 ];
 
@@ -80,11 +104,13 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 interface UseMobileVoiceCommandsOptions {
   active: boolean;
+  allowFinishReply?: boolean;
   onAction: (action: VoiceActionId) => void;
 }
 
 export function useMobileVoiceCommands({
   active,
+  allowFinishReply = false,
   onAction,
 }: UseMobileVoiceCommandsOptions) {
   const isSupported = getSpeechRecognitionCtor() !== null;
@@ -96,6 +122,8 @@ export function useMobileVoiceCommands({
 
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
+  const allowFinishReplyRef = useRef(allowFinishReply);
+  allowFinishReplyRef.current = allowFinishReply;
   const lastFiredAtRef = useRef<Record<string, number>>({});
   const matchClearTimerRef = useRef<number | null>(null);
 
@@ -158,7 +186,11 @@ export function useMobileVoiceCommands({
             setLastHeardText(transcript.trim());
 
             for (const rule of VOICE_COMMAND_RULES) {
-              if (rule.phrases.some((p) => norm.includes(p))) {
+              if (rule.onlyWhenFinished && !allowFinishReplyRef.current) continue;
+              const matched = rule.regex
+                ? rule.regex.test(norm)
+                : Boolean(rule.phrases?.some((p) => norm.includes(p)));
+              if (matched) {
                 triggerMatchedRule(rule);
                 break;
               }

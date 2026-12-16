@@ -30,12 +30,12 @@ import type {
   MotionAction,
   RemoteCommand,
   RoomPresence,
+  UiSyncState,
   VideoCue,
 } from '../types/game';
 import { ACTION_META } from '../types/game';
 import {
   buildTvUrl,
-  cleanNavigateTo,
   getStoredCameraPreview,
   getStoredMuted,
   getStoredPlayerCount,
@@ -165,8 +165,10 @@ export function TvScreenMode({
   startInMenu = true,
   onBack,
 }: TvScreenModeProps) {
-  const tvView: 'menu' | 'playing' = startInMenu ? 'menu' : 'playing';
-  const activeGame: GameId = initialGame;
+  const [tvView, setTvView] = useState<'menu' | 'playing'>(() =>
+    startInMenu ? 'menu' : 'playing',
+  );
+  const [activeGame, setActiveGame] = useState<GameId>(initialGame);
   const [playerCount, setPlayerCountState] = useState<1 | 2>(
     () => initialPlayers ?? getStoredPlayerCount(),
   );
@@ -198,9 +200,20 @@ export function TvScreenMode({
   const [gamePaused, setGamePaused] = useState(false);
   const [gameInstanceKey, setGameInstanceKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [finishedSnapshot, setFinishedSnapshot] = useState<GameStateSnapshot | null>(null);
+  const [uiSync, setUiSync] = useState<UiSyncState>({
+    menuModal: 'none',
+    menuFocusedIdx: 0,
+    hubCategory: 'todos',
+    hubModal: 'none',
+    hubFocusedIdx: 6,
+  });
+  const [loadedScreens, setLoadedScreens] = useState<Set<string>>(() => new Set());
 
   const [stageChunkLoaded, setStageChunkLoaded] = useState(false);
   const [stageSceneReady, setStageSceneReady] = useState(false);
+  const screenKey = tvView === 'menu' ? 'menu' : activeGame;
+  const isScreenCached = loadedScreens.has(screenKey);
   const loadResetKey = `${tvView}-${activeGame}-${gameInstanceKey}`;
 
   useEffect(() => {
@@ -209,15 +222,34 @@ export function TvScreenMode({
   }, [loadResetKey]);
 
   const markStageChunkLoaded = useCallback(() => setStageChunkLoaded(true), []);
-  const markStageSceneReady = useCallback(() => setStageSceneReady(true), []);
+  const markStageSceneReady = useCallback(() => {
+    setStageSceneReady(true);
+    const key = tvViewRef.current === 'menu' ? 'menu' : activeGameRef.current;
+    setLoadedScreens((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    if (autoStartOnRemountRef.current) {
+      autoStartOnRemountRef.current = false;
+      window.setTimeout(() => {
+        remoteCommandBus.publish({ type: 'START_GAME' });
+      }, 90);
+    }
+  }, []);
 
   const stageLoad = useRealLoadProgress({
     isChunkLoaded: stageChunkLoaded,
     isSceneReady: stageSceneReady,
     resetKey: loadResetKey,
-    inheritBoot: gameInstanceKey === 0,
-    disabled: tvView === 'playing' && activeGame === 'youtube-runner',
+    inheritBoot: gameInstanceKey === 0 && loadedScreens.size === 0,
+    disabled: isScreenCached || (tvView === 'playing' && activeGame === 'youtube-runner'),
   });
+  const isStageLoading =
+    !isScreenCached &&
+    !stageLoad.dismissed &&
+    !(tvView === 'playing' && activeGame === 'youtube-runner');
 
   const [roomCode, setRoomCode] = useState<string>(
     () => (initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode() || '----'),
@@ -242,6 +274,8 @@ export function TvScreenMode({
   const showCameraPreviewRef = useRef<boolean>(showCameraPreview);
   const gamePausedRef = useRef<boolean>(gamePaused);
   const mutedRef = useRef<boolean>(muted);
+  const uiSyncRef = useRef<UiSyncState>(uiSync);
+  const autoStartOnRemountRef = useRef<boolean>(false);
   const navigateCleanMenuRef = useRef<() => void>(() => {});
   const handleLaunchGameRef = useRef<(game: GameId) => void>(() => {});
   const handleStartCupRef = useRef<(cup: TournamentCup) => void>(() => {});
@@ -251,6 +285,7 @@ export function TvScreenMode({
   showCameraPreviewRef.current = showCameraPreview;
   gamePausedRef.current = gamePaused;
   mutedRef.current = muted;
+  uiSyncRef.current = uiSync;
 
   useEffect(() => {
     applySmartTvOptimizations();
@@ -279,6 +314,7 @@ export function TvScreenMode({
       muted: mutedRef.current,
       playerCount: count,
       previewEnabled: showCameraPreviewRef.current,
+      uiSync: uiSyncRef.current,
     };
     lastSnapshotRef.current = nextSnap;
     wsClientRef.current?.sendGameState(nextSnap);
@@ -324,6 +360,7 @@ export function TvScreenMode({
             paused: gamePausedRef.current,
             muted: mutedRef.current,
             previewEnabled: showCameraPreviewRef.current,
+            uiSync: uiSyncRef.current,
           });
         } else if (wasRoomPaired(code)) {
           setShowStartupQr(false);
@@ -349,6 +386,7 @@ export function TvScreenMode({
             paused: gamePausedRef.current,
             muted: mutedRef.current,
             previewEnabled: showCameraPreviewRef.current,
+            uiSync: uiSyncRef.current,
           });
         } else {
           liveTelemetryBus.clear();
@@ -373,6 +411,7 @@ export function TvScreenMode({
             paused: gamePausedRef.current,
             muted: mutedRef.current,
             previewEnabled: showCameraPreviewRef.current,
+            uiSync: uiSyncRef.current,
           });
           setShowPairingModal(false);
           setShowStartupQr(false);
@@ -421,6 +460,15 @@ export function TvScreenMode({
         } else if (command.type === 'RESTART_GAME') {
           setGamePaused(false);
           setShowGameSettings(false);
+          setFinishedSnapshot(null);
+          lastSnapshotRef.current = null;
+          setGameInstanceKey((k) => k + 1);
+        } else if (command.type === 'PLAY_AGAIN') {
+          setGamePaused(false);
+          setShowGameSettings(false);
+          setFinishedSnapshot(null);
+          lastSnapshotRef.current = null;
+          autoStartOnRemountRef.current = true;
           setGameInstanceKey((k) => k + 1);
         } else if (command.type === 'SET_PLAYER_COUNT') {
           setPlayerCount(command.playerCount);
@@ -429,10 +477,17 @@ export function TvScreenMode({
           mutedRef.current = command.muted;
           setMuted(command.muted);
           soundFx.setMuted(command.muted);
+        } else if (command.type === 'SYNC_UI') {
+          setUiSync((prev) => {
+            const next = { ...prev, ...command.uiSync };
+            uiSyncRef.current = next;
+            return next;
+          });
         } else if (command.type === 'START_GAME' || command.type === 'SET_LEVEL') {
           setGamePaused(false);
           setShowGameSettings(false);
           setShowPairingModal(false);
+          setFinishedSnapshot(null);
           remoteCommandBus.publish(command);
         }
       },
@@ -565,30 +620,73 @@ export function TvScreenMode({
 
   const navigateCleanMenu = useCallback(() => {
     saveStoredCupSession(null);
-    cleanNavigateTo(
-      buildTvUrl({
-        view: 'menu',
-        room: roomCode,
-        playerCount,
-        muted,
-      }),
-    );
-  }, [muted, playerCount, roomCode]);
+    setCupSession(null);
+    setGamePaused(false);
+    setShowGameSettings(false);
+    setShowPairingModal(false);
+    setFinishedSnapshot(null);
+    lastSnapshotRef.current = null;
+    autoStartOnRemountRef.current = false;
+    setUiSync((prev) => ({
+      ...prev,
+      menuModal: 'none',
+      hubModal: 'none',
+      hubCategory: 'todos',
+    }));
+    setTvView('menu');
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        buildTvUrl({
+          view: 'menu',
+          room: roomCode,
+          playerCount: playerCountRef.current,
+          muted: mutedRef.current,
+        }),
+      );
+    } catch {
+      // Ignore URL replace restrictions
+    }
+  }, [roomCode]);
 
   const handleLaunchGame = useCallback(
     (game: GameId) => {
       saveStoredCupSession(null);
-      cleanNavigateTo(
-        buildTvUrl({
-          view: 'playing',
-          game,
-          room: roomCode,
-          playerCount,
-          muted,
-        }),
-      );
+      setCupSession(null);
+      setGamePaused(false);
+      setShowGameSettings(false);
+      setShowPairingModal(false);
+      setShowStartupQr(false);
+      setFinishedSnapshot(null);
+      lastSnapshotRef.current = null;
+      autoStartOnRemountRef.current = false;
+      setUiSync((prev) => ({
+        ...prev,
+        menuModal: 'none',
+        hubModal: 'none',
+        hubCategory: 'todos',
+      }));
+      setActiveGame(game);
+      setTvView('playing');
+      setGameInstanceKey((k) => k + 1);
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          buildTvUrl({
+            view: 'playing',
+            game,
+            room: roomCode,
+            playerCount: playerCountRef.current,
+            muted: mutedRef.current,
+          }),
+        );
+      } catch {
+        // Ignore URL replace restrictions
+      }
     },
-    [muted, playerCount, roomCode],
+    [roomCode],
   );
 
   navigateCleanMenuRef.current = navigateCleanMenu;
@@ -620,10 +718,11 @@ export function TvScreenMode({
       muted,
       playerCount,
       previewEnabled: showCameraPreviewRef.current,
+      uiSync,
     };
     lastSnapshotRef.current = nextSnap;
     wsClientRef.current?.sendGameState(nextSnap);
-  }, [tvView, activeGame, gamePaused, muted, playerCount]);
+  }, [tvView, activeGame, gamePaused, muted, playerCount, uiSync]);
 
   const handleStartCup = useCallback(
     (cup: TournamentCup) => {
@@ -636,17 +735,34 @@ export function TvScreenMode({
         finished: false,
       };
       saveStoredCupSession(nextSession);
-      cleanNavigateTo(
-        buildTvUrl({
-          view: 'playing',
-          game: cup.games[0].id,
-          room: roomCode,
-          playerCount,
-          muted,
-        }),
-      );
+      setCupSession(nextSession);
+      setGamePaused(false);
+      setShowGameSettings(false);
+      setShowPairingModal(false);
+      setShowStartupQr(false);
+      setFinishedSnapshot(null);
+      lastSnapshotRef.current = null;
+      const firstGame = cup.games[0].id;
+      setActiveGame(firstGame);
+      setTvView('playing');
+      setGameInstanceKey((k) => k + 1);
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          buildTvUrl({
+            view: 'playing',
+            game: firstGame,
+            room: roomCode,
+            playerCount: playerCountRef.current,
+            muted: mutedRef.current,
+          }),
+        );
+      } catch {
+        // Ignore
+      }
     },
-    [muted, playerCount, roomCode],
+    [roomCode],
   );
   handleStartCupRef.current = handleStartCup;
 
@@ -670,15 +786,28 @@ export function TvScreenMode({
       roundDone: false,
     };
     saveStoredCupSession(nextSession);
-    cleanNavigateTo(
-      buildTvUrl({
-        view: 'playing',
-        game: cupSession.cup.games[nextIdx].id,
-        room: roomCode,
-        playerCount,
-        muted,
-      }),
-    );
+    setCupSession(nextSession);
+    setFinishedSnapshot(null);
+    lastSnapshotRef.current = null;
+    const nextGame = cupSession.cup.games[nextIdx].id;
+    setActiveGame(nextGame);
+    setTvView('playing');
+    setGameInstanceKey((k) => k + 1);
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        buildTvUrl({
+          view: 'playing',
+          game: nextGame,
+          room: roomCode,
+          playerCount,
+          muted,
+        }),
+      );
+    } catch {
+      // Ignore
+    }
   };
 
   const handleSelectVideo = useCallback(
@@ -732,6 +861,7 @@ export function TvScreenMode({
         paused: gamePausedRef.current,
         muted: mutedRef.current,
         previewEnabled: showCameraPreviewRef.current,
+        uiSync: uiSyncRef.current,
       };
       const prev = lastSnapshotRef.current;
       const unchanged =
@@ -756,8 +886,8 @@ export function TvScreenMode({
         wsClientRef.current?.sendGameState(enriched);
       }
 
-      // Persist records for games that report FINISHED via snapshot
       if (snapshot.status === 'FINISHED') {
+        setFinishedSnapshot(enriched);
         const key = `${snapshot.game}-${snapshot.jumps}-${snapshot.jumpsP2 ?? 0}-${snapshot.durationSec}`;
         if (recordedSnapshotKeyRef.current !== key) {
           recordedSnapshotKeyRef.current = key;
@@ -786,8 +916,11 @@ export function TvScreenMode({
             };
           });
         }
-      } else if (snapshot.status === 'PLAYING') {
-        recordedSnapshotKeyRef.current = '';
+      } else {
+        setFinishedSnapshot((cur) => (cur ? null : cur));
+        if (snapshot.status === 'PLAYING') {
+          recordedSnapshotKeyRef.current = '';
+        }
       }
     },
     [],
@@ -885,10 +1018,18 @@ export function TvScreenMode({
             onRecalibrateMobile={() => wsClientRef.current?.sendRecalibrate()}
             onLaunchGame={handleLaunchGame}
             onBackHome={onBack}
+            externalModal={uiSync.menuModal}
+            onModalChange={(menuModal) =>
+              setUiSync((prev) => ({ ...prev, menuModal }))
+            }
+            externalFocusedIdx={uiSync.menuFocusedIdx}
+            onFocusedIdxChange={(menuFocusedIdx) =>
+              setUiSync((prev) => ({ ...prev, menuFocusedIdx }))
+            }
           />
         </Suspense>
 
-        {!stageLoad.dismissed && (
+        {isStageLoading && (
           <MokoLoadingScreen
             progress={stageLoad.progress}
             fadingOut={stageLoad.fadingOut}
@@ -896,7 +1037,7 @@ export function TvScreenMode({
         )}
 
         {/* Startup distraction-free QR popup (only QR code, after loading completes) */}
-        {stageLoad.dismissed && showStartupQr && !presence.mobileConnected && (
+        {!isStageLoading && showStartupQr && !presence.mobileConnected && (
           <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
             <div className="relative bg-white rounded-[32px] p-5 sm:p-6 border-4 border-[#93C5FD] shadow-2xl flex items-center justify-center">
               <button
@@ -928,7 +1069,7 @@ export function TvScreenMode({
   const isFullscreenGameStage = activeGame !== 'youtube-runner';
 
   const effectivePaused =
-    gamePaused || showGameSettings || showPairingModal || !stageLoad.dismissed;
+    gamePaused || showGameSettings || showPairingModal || isStageLoading;
 
   if (isFullscreenGameStage) {
     return (
@@ -1142,6 +1283,18 @@ export function TvScreenMode({
                 onLaunchGame={handleLaunchGame}
                 onStartCup={handleStartCup}
                 onBackToMenu={navigateCleanMenu}
+                externalCategory={uiSync.hubCategory}
+                onCategoryChange={(hubCategory) =>
+                  setUiSync((prev) => ({ ...prev, hubCategory }))
+                }
+                externalModal={uiSync.hubModal}
+                onModalChange={(hubModal) =>
+                  setUiSync((prev) => ({ ...prev, hubModal }))
+                }
+                externalFocusedIdx={uiSync.hubFocusedIdx}
+                onFocusedIdxChange={(hubFocusedIdx) =>
+                  setUiSync((prev) => ({ ...prev, hubFocusedIdx }))
+                }
               />
             ) : activeGame === 'floor-is-lava-3d' ? (
               <FloorIsLava3DGame
@@ -1184,7 +1337,7 @@ export function TvScreenMode({
           </Suspense>
         </div>
 
-        {!stageLoad.dismissed && (
+        {isStageLoading && (
           <MokoLoadingScreen
             progress={stageLoad.progress}
             fadingOut={stageLoad.fadingOut}
@@ -1473,6 +1626,58 @@ export function TvScreenMode({
             </div>
           </div>
         )}
+
+        {/* Universal Play-Again Popup when ANY game finishes (responds to touch or "Sí" / "No" voice) */}
+        {finishedSnapshot &&
+          !cupSession &&
+          !gamePaused &&
+          !showGameSettings &&
+          !showPairingModal &&
+          activeGame !== 'tournaments' && (
+            <div className="fixed inset-0 z-40 bg-[#061529]/70 flex items-center justify-center p-4">
+              <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[34px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_14px_0_#002280] space-y-5">
+                <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-100 border-2 border-amber-300 text-amber-800 text-xs font-extrabold uppercase tracking-wide">
+                  Partida terminada
+                </div>
+
+                <h2 className="font-cartoon text-3xl sm:text-4xl font-bold text-[#0033AA] leading-tight">
+                  ¿Quieres jugar otra vez?
+                </h2>
+
+                <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl px-4 py-3 font-mono tabular-nums text-lg font-extrabold text-[#0044CC]">
+                  {finishedSnapshot.jumpsP2 !== undefined
+                    ? `🔵 J1: ${finishedSnapshot.jumps} · 🔴 J2: ${finishedSnapshot.jumpsP2}`
+                    : `Puntuación: ${finishedSnapshot.jumps}`}
+                </div>
+
+                <div className="text-xs font-bold text-slate-600">
+                  🎤 Di <strong>«Sí»</strong> para empezar de nuevo o <strong>«No»</strong> para volver al menú
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFinishedSnapshot(null);
+                      lastSnapshotRef.current = null;
+                      autoStartOnRemountRef.current = true;
+                      setGameInstanceKey((k) => k + 1);
+                    }}
+                    className="h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 text-white font-cartoon text-xl font-bold border-[3px] border-white shadow-[0_5px_0_#15803D] cursor-pointer"
+                  >
+                    Sí
+                  </button>
+                  <button
+                    type="button"
+                    onClick={navigateCleanMenu}
+                    className="h-14 rounded-2xl bg-gradient-to-b from-[#FF6B4A] to-[#DC2626] hover:brightness-105 text-white font-cartoon text-xl font-bold border-[3px] border-white shadow-[0_5px_0_#7F1D1D] cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
         {showCameraPreview && (
           <div className="pointer-events-none fixed bottom-3 right-3 z-30">

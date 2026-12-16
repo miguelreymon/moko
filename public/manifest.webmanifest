@@ -1,0 +1,18 @@
+{
+  "name": "Moko TV · SaltaPlay",
+  "short_name": "Moko TV",
+  "description": "Mando y cámara corporal para jugar en tu Smart TV con Moko.",
+  "start_url": "/?mode=mobile",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#061529",
+  "theme_color": "#061529",
+  "icons": [
+    {
+      "src": "/assets/aistudio/Cargando_la_aventura_de_Moko_025a99c8.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

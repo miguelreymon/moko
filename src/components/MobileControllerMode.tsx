@@ -14,6 +14,7 @@ import {
   Gamepad2,
   Home,
   Lock,
+  Maximize2,
   Mic,
   MicOff,
   Pause,
@@ -21,7 +22,6 @@ import {
   RefreshCw,
   RotateCcw,
   Smartphone,
-  Users,
   Volume2,
   VolumeX,
   Wifi,
@@ -48,14 +48,16 @@ import {
   ACTION_META,
   type GameId,
   type GameStateSnapshot,
+  type MokoMenuModalId,
   type RemoteCommand,
   type RoomPresence,
   type TelemetryPacket,
+  type TorneosCategoryId,
+  type TorneosModalId,
+  type UiSyncState,
 } from '../types/game';
-import { useRealLoadProgress } from '../utils/loadingProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
-import { MokoLoadingScreen } from './MokoLoadingScreen';
 
 import type { TournamentCup } from './TorneosHubGame';
 
@@ -97,17 +99,11 @@ export function MobileControllerMode({
   const [isMobileFullscreen, setIsMobileFullscreen] = useState(false);
 
   const [cameraReady, setCameraReady] = useState(false);
+  const [aiReady, setAiReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPacket | null>(null);
   const [dualCalSkipped, setDualCalSkipped] = useState(false);
   const [fps, setFps] = useState(0);
-  const cameraLoad = useRealLoadProgress({
-    isChunkLoaded: true,
-    isSceneReady: cameraReady,
-    resetKey: joinedRoom ?? 'none',
-    inheritBoot: false,
-    disabled: Boolean(cameraError) || !joinedRoom,
-  });
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -126,6 +122,56 @@ export function MobileControllerMode({
     wsClientRef.current?.sendRemoteCommand(command);
   }, []);
 
+  const sendUiSync = useCallback(
+    (patch: Partial<UiSyncState>) => {
+      sendRemoteCommand({ type: 'SYNC_UI', uiSync: patch });
+      setTvGameState((prev) =>
+        prev
+          ? {
+              ...prev,
+              uiSync: { ...prev.uiSync, ...patch },
+            }
+          : prev,
+      );
+    },
+    [sendRemoteCommand],
+  );
+
+  const handleBackToMenuFromRemote = useCallback(() => {
+    sendRemoteCommand({ type: 'OPEN_MENU' });
+    setTvGameState((prev) =>
+      prev
+        ? {
+            ...prev,
+            view: 'menu',
+            status: 'READY',
+            paused: false,
+            uiSync: {
+              ...prev.uiSync,
+              menuModal: 'none',
+              hubModal: 'none',
+              hubCategory: 'todos',
+            },
+          }
+        : prev,
+    );
+  }, [sendRemoteCommand]);
+
+  const handlePlayAgainFromRemote = useCallback(() => {
+    sendRemoteCommand({ type: 'PLAY_AGAIN' });
+    setTvGameState((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'COUNTDOWN',
+            paused: false,
+            jumps: 0,
+            jumpsP2: undefined,
+          }
+        : prev,
+    );
+  }, [sendRemoteCommand]);
+
   const showVoiceToast = useCallback((text: string) => {
     setVoiceBanner(text);
     if (voiceBannerTimerRef.current !== null) {
@@ -139,18 +185,33 @@ export function MobileControllerMode({
   const handleVoiceAction = useCallback(
     (action: VoiceActionId) => {
       if (action === 'EXIT_TO_MENU') {
-        sendRemoteCommand({ type: 'EXIT_TO_MENU' });
+        handleBackToMenuFromRemote();
         showVoiceToast('Voz: «Salir del juego» · Volviendo al menú');
       } else if (action === 'PAUSE_GAME') {
         sendRemoteCommand({ type: 'PAUSE_GAME' });
         showVoiceToast('Voz: «Pausa» · Partida pausada');
+      } else if (action === 'RESUME_GAME') {
+        sendRemoteCommand({ type: 'RESUME_GAME' });
+        showVoiceToast('Voz: «Seguir jugando» · Reanudando partida');
+      } else if (action === 'PLAY_AGAIN_YES') {
+        handlePlayAgainFromRemote();
+        showVoiceToast('Voz: «Sí» · ¡Empezando de nuevo!');
+      } else if (action === 'PLAY_AGAIN_NO') {
+        handleBackToMenuFromRemote();
+        showVoiceToast('Voz: «No» · Volviendo al menú');
       }
     },
-    [sendRemoteCommand, showVoiceToast],
+    [
+      handleBackToMenuFromRemote,
+      handlePlayAgainFromRemote,
+      sendRemoteCommand,
+      showVoiceToast,
+    ],
   );
 
   const voice = useMobileVoiceCommands({
     active: Boolean(joinedRoom),
+    allowFinishReply: tvGameState?.status === 'FINISHED',
     onAction: handleVoiceAction,
   });
 
@@ -189,17 +250,42 @@ export function MobileControllerMode({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const enterImmersiveFullscreen = useCallback(async () => {
+    try {
+      const el = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (!document.fullscreenElement) {
+        if (el.requestFullscreen) {
+          try {
+            await el.requestFullscreen({ navigationUI: 'hide' });
+          } catch {
+            await el.requestFullscreen();
+          }
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
+      }
+      const orientation = screen.orientation as
+        | { lock?: (mode: string) => Promise<void> }
+        | undefined;
+      orientation?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // Ignore fullscreen denial on restricted mobile browsers (e.g. iOS Safari)
+    }
+  }, []);
+
   const toggleMobileFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
+        await enterImmersiveFullscreen();
       } else {
         await document.exitFullscreen();
       }
     } catch {
       // Ignore fullscreen denial on restricted mobile browsers (e.g. iOS Safari)
     }
-  }, []);
+  }, [enterImmersiveFullscreen]);
 
   useEffect(() => {
     return () => {
@@ -283,6 +369,7 @@ export function MobileControllerMode({
 
     let cancelled = false;
     setCameraReady(false);
+    setAiReady(false);
     setCameraError(null);
     setDualCalSkipped(false);
     wasCalibratedRef.current = false;
@@ -295,6 +382,9 @@ export function MobileControllerMode({
       minSendIntervalMs: 42,
       onReady: () => {
         if (!cancelled) setCameraReady(true);
+      },
+      onAiReady: () => {
+        if (!cancelled) setAiReady(true);
       },
       onFps: (val) => {
         if (!cancelled) setFps(val);
@@ -377,17 +467,8 @@ export function MobileControllerMode({
     }
     setErrorMsg(null);
     void requestDeviceMotionAccess();
+    void enterImmersiveFullscreen();
     setJoinedRoom(cleaned);
-
-    // Best-effort landscape orientation hint on Android Chrome / supported browsers
-    try {
-      const orientation = screen.orientation as {
-        lock?: (mode: string) => Promise<void>;
-      } | undefined;
-      orientation?.lock?.('landscape')?.catch(() => {});
-    } catch {
-      // Ignore on browsers that restrict orientation lock
-    }
   };
 
   const handleRecalibrate = () => {
@@ -440,13 +521,6 @@ export function MobileControllerMode({
         paused: false,
       }));
     }
-  };
-
-  const handleBackToMenuFromRemote = () => {
-    sendRemoteCommand({ type: 'OPEN_MENU' });
-    setTvGameState((prev) =>
-      prev ? { ...prev, view: 'menu', status: 'READY', paused: false } : prev,
-    );
   };
 
   const activeGameEntry = tvGameState ? MOKO_GAME_BY_ID[tvGameState.game] : undefined;
@@ -571,7 +645,14 @@ export function MobileControllerMode({
   }
 
   return (
-    <div className="fixed inset-0 z-40 w-screen h-dvh bg-black text-slate-50 overflow-hidden select-none">
+    <div
+      onPointerDownCapture={() => {
+        if (!document.fullscreenElement) {
+          void enterImmersiveFullscreen();
+        }
+      }}
+      className="fixed inset-0 z-40 w-screen h-dvh bg-black text-slate-50 overflow-hidden select-none"
+    >
       {/* Continuously Mounted Full-Bleed Camera + Pose Skeleton Layer (instant swap on Countdown) */}
       <video
         ref={videoRef}
@@ -722,7 +803,7 @@ export function MobileControllerMode({
                 {voice.enabled && voice.isSupported && (
                   <div className="pointer-events-none bg-slate-950/75 border border-slate-700/70 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
                     <Mic className="w-3 h-3 text-emerald-400" />
-                    <span>Di «Pausa» o «Salir del juego»</span>
+                    <span>Di «Pausa», «Seguir jugando» o «Salir del juego»</span>
                   </div>
                 )}
 
@@ -762,15 +843,21 @@ export function MobileControllerMode({
             📱 Gira el móvil en horizontal
           </div>
 
-          {/* Camera boot or error overlay */}
-          {!cameraLoad.dismissed && !cameraError && (
-            <MokoLoadingScreen
-              variant="contained"
-              progress={cameraLoad.progress}
-              fadingOut={cameraLoad.fadingOut}
-              subtitle="Cargando cámara horizontal e IA corporal..."
-              className="!absolute inset-0 z-30"
-            />
+          {/* Non-blocking camera & AI readiness indicator (never freezes mobile over TV gameplay) */}
+          {!cameraReady && !cameraError && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center">
+              <div className="bg-slate-950/85 border border-sky-400/50 rounded-2xl px-4 py-2 text-xs font-bold text-sky-100 shadow-xl">
+                Iniciando cámara...
+              </div>
+            </div>
+          )}
+
+          {cameraReady && !aiReady && !cameraError && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center">
+              <div className="bg-slate-950/85 border border-amber-400/60 rounded-2xl px-4 py-2 text-xs font-bold text-amber-200 shadow-xl">
+                Activando detector corporal...
+              </div>
+            </div>
           )}
 
           {cameraError && (
@@ -790,10 +877,10 @@ export function MobileControllerMode({
           )}
 
           {/* Calibration Card */}
-          {cameraReady && !cameraError && !isAnyCalibrated && (
+          {cameraReady && aiReady && !cameraError && !isAnyCalibrated && (
             <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,390px)]">
               <CalibrationGateOverlay
-                cameraReady={cameraReady}
+                cameraReady={cameraReady && aiReady}
                 cameraError={cameraError}
                 telemetry={telemetry}
                 isDualMode={camMode === 'dual'}
@@ -946,6 +1033,18 @@ export function MobileControllerMode({
                 </span>
               </button>
 
+              {!isMobileFullscreen && (
+                <button
+                  type="button"
+                  onClick={() => void enterImmersiveFullscreen()}
+                  aria-label="Pantalla completa"
+                  title="Pantalla completa"
+                  className="h-9 px-2.5 rounded-full bg-slate-950/85 text-amber-300 border border-white/35 text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setMobileSurface('motion')}
@@ -961,6 +1060,18 @@ export function MobileControllerMode({
               {isTorneosHub ? (
                 <TorneosHubGame
                   disableHandCursor
+                  externalCategory={tvGameState?.uiSync?.hubCategory}
+                  onCategoryChange={(hubCategory: TorneosCategoryId) =>
+                    sendUiSync({ hubCategory })
+                  }
+                  externalModal={tvGameState?.uiSync?.hubModal}
+                  onModalChange={(hubModal: TorneosModalId) =>
+                    sendUiSync({ hubModal })
+                  }
+                  externalFocusedIdx={tvGameState?.uiSync?.hubFocusedIdx}
+                  onFocusedIdxChange={(hubFocusedIdx: number) =>
+                    sendUiSync({ hubFocusedIdx })
+                  }
                   onLaunchGame={handleLaunchGameFromRemote}
                   onStartCup={handleStartCupFromRemote}
                   onBackToMenu={handleBackToMenuFromRemote}
@@ -969,6 +1080,14 @@ export function MobileControllerMode({
                 <MokoTvMenu
                   mirrorMode
                   disableHandCursor
+                  externalModal={tvGameState?.uiSync?.menuModal}
+                  onModalChange={(menuModal: MokoMenuModalId) =>
+                    sendUiSync({ menuModal })
+                  }
+                  externalFocusedIdx={tvGameState?.uiSync?.menuFocusedIdx}
+                  onFocusedIdxChange={(menuFocusedIdx: number) =>
+                    sendUiSync({ menuFocusedIdx })
+                  }
                   roomCode={joinedRoom}
                   transport={transport}
                   presence={{
@@ -1080,6 +1199,7 @@ export function MobileControllerMode({
                     <Mic className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                     <span>
                       Comandos de voz: <strong>«Pausa»</strong> ·{' '}
+                      <strong>«Seguir jugando»</strong> ·{' '}
                       <strong>«Salir del juego»</strong>
                     </span>
                   </span>
@@ -1162,7 +1282,7 @@ export function MobileControllerMode({
 
                           <button
                             type="button"
-                            onClick={() => sendRemoteCommand({ type: 'EXIT_TO_MENU' })}
+                            onClick={handleBackToMenuFromRemote}
                             className="h-12 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-cartoon text-base font-bold border-2 border-rose-300 inline-flex items-center justify-center gap-2 cursor-pointer"
                           >
                             <Home className="w-5 h-5" />
@@ -1170,8 +1290,41 @@ export function MobileControllerMode({
                           </button>
                         </div>
                       </div>
+                    ) : tvGameState.status === 'FINISHED' ? (
+                      /* UNIVERSAL PLAY AGAIN PROMPT */
+                      <div className="space-y-4 text-center py-2">
+                        <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl p-4 space-y-1.5">
+                          <div className="font-cartoon text-2xl sm:text-3xl font-bold text-[#0033AA]">
+                            ¿Quieres jugar otra vez?
+                          </div>
+                          <p className="text-xs sm:text-sm font-semibold text-slate-600">
+                            Di <strong>«Sí»</strong> para empezar de nuevo o{' '}
+                            <strong>«No»</strong> para volver al menú. Si no contestas, el aviso esperará aquí.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <button
+                            type="button"
+                            onClick={handlePlayAgainFromRemote}
+                            className="h-16 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-2xl font-bold border-[3px] border-white shadow-[0_6px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Play className="w-6 h-6 fill-white" />
+                            Sí, jugar otra vez
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleBackToMenuFromRemote}
+                            className="h-16 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-cartoon text-xl font-bold border-[3px] border-rose-300 shadow-[0_6px_0_#FDA4AF] inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Home className="w-6 h-6" />
+                            No, volver al menú
+                          </button>
+                        </div>
+                      </div>
                     ) : (
-                      /* PRE-START / FINISHED MODE SELECTOR & LAUNCHER */
+                      /* PRE-START MODE SELECTOR & LAUNCHER */
                       <>
                         {/* Variant Selector Chips */}
                         {variantSiblings.length > 1 && (
@@ -1304,9 +1457,7 @@ export function MobileControllerMode({
                             className="w-full h-16 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-2xl font-bold border-[3px] border-white shadow-[0_7px_0_#15803D] inline-flex items-center justify-center gap-2.5 cursor-pointer"
                           >
                             <Play className="w-7 h-7 fill-white" />
-                            {tvGameState.status === 'FINISHED'
-                              ? '¡JUGAR DE NUEVO!'
-                              : '¡EMPEZAR!'}
+                            ¡EMPEZAR!
                           </button>
                         ) : (
                           <button

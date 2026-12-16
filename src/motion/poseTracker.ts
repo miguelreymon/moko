@@ -27,6 +27,22 @@ const SKELETON_CONNECTIONS: Array<[number, number]> = [
 
 const landmarkerCache = new Map<number, Promise<PoseLandmarker>>();
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = window.setTimeout(() => reject(new Error('GPU init timeout')), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(id);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(id);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
   const existing = landmarkerCache.get(numPoses);
   if (existing) return existing;
@@ -34,13 +50,13 @@ async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
   const promise = (async () => {
     let vision;
     try {
-      vision = await FilesetResolver.forVisionTasks(LOCAL_WASM_URL);
+      vision = await withTimeout(FilesetResolver.forVisionTasks(LOCAL_WASM_URL), 6000);
     } catch {
       vision = await FilesetResolver.forVisionTasks(CDN_WASM_URL);
     }
 
-    const createWithModel = async (modelAssetPath: string, delegate: 'GPU' | 'CPU') =>
-      PoseLandmarker.createFromOptions(vision, {
+    const createWithModel = async (modelAssetPath: string, delegate: 'GPU' | 'CPU') => {
+      const task = PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath,
           delegate,
@@ -51,6 +67,8 @@ async function getPoseLandmarker(numPoses: 1 | 2): Promise<PoseLandmarker> {
         minPosePresenceConfidence: numPoses === 2 ? 0.36 : 0.42,
         minTrackingConfidence: numPoses === 2 ? 0.38 : 0.42,
       });
+      return delegate === 'GPU' ? withTimeout(task, 3500) : task;
+    };
 
     try {
       return await createWithModel(LOCAL_MODEL_URL, 'GPU');
@@ -199,6 +217,7 @@ export async function startPoseTrackingSession(options: {
   onPreviewFrame?: (dataUrl: string) => void;
   onFps?: (fps: number) => void;
   onReady?: () => void;
+  onAiReady?: () => void;
   onError?: (message: string) => void;
 }): Promise<PoseSessionController> {
   const {
@@ -213,6 +232,7 @@ export async function startPoseTrackingSession(options: {
     onPreviewFrame,
     onFps,
     onReady,
+    onAiReady,
     onError,
   } = options;
 
@@ -231,6 +251,19 @@ export async function startPoseTrackingSession(options: {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Tu navegador no permite acceso a la cámara (usa HTTPS o localhost).');
     }
+
+    // Load MediaPipe AI in parallel with camera stream acquisition (never block video live preview)
+    let landmarker: PoseLandmarker | null = null;
+    const landmarkerPromise = getPoseLandmarker(maxPoses)
+      .then((lm) => {
+        if (!stopped) {
+          landmarker = lm;
+          onAiReady?.();
+        }
+        return lm;
+      })
+      .catch(() => null);
+    void landmarkerPromise;
 
     stream = await navigator.mediaDevices.getUserMedia({
       video: {
@@ -257,7 +290,6 @@ export async function startPoseTrackingSession(options: {
     videoEl.muted = true;
     await videoEl.play();
 
-    const landmarker = await getPoseLandmarker(maxPoses);
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
       return {
@@ -268,6 +300,7 @@ export async function startPoseTrackingSession(options: {
       };
     }
 
+    // Camera live immediately!
     onReady?.();
 
     let lastVideoTime = -1;
@@ -291,6 +324,7 @@ export async function startPoseTrackingSession(options: {
 
       const now = performance.now();
       if (
+        landmarker &&
         videoEl.readyState >= 2 &&
         videoEl.videoWidth > 0 &&
         videoEl.currentTime !== lastVideoTime &&

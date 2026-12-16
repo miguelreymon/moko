@@ -17,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { soundFx } from '../../audio/soundEffects';
-import type { GameId, MiniSkeletonPoint, RoomPresence } from '../../types/game';
+import type {
+  GameId,
+  MiniSkeletonPoint,
+  MokoMenuModalId,
+  RoomPresence,
+} from '../../types/game';
 import {
   clearMokoProgress,
   loadMokoProgress,
@@ -98,6 +103,10 @@ interface MokoTvMenuProps {
   onBackHome: () => void;
   disableHandCursor?: boolean;
   mirrorMode?: boolean;
+  externalModal?: MokoMenuModalId;
+  onModalChange?: (modal: MokoMenuModalId) => void;
+  externalFocusedIdx?: number;
+  onFocusedIdxChange?: (idx: number) => void;
 }
 
 function clamp01(v: number): number {
@@ -458,11 +467,49 @@ export function MokoTvMenu({
   onBackHome,
   disableHandCursor = false,
   mirrorMode = false,
+  externalModal,
+  onModalChange,
+  externalFocusedIdx,
+  onFocusedIdxChange,
 }: MokoTvMenuProps) {
-  const [focusedIdx, setFocusedIdx] = useState(0);
+  const [localFocusedIdx, setLocalFocusedIdx] = useState(0);
   const [pressedIdx, setPressedIdx] = useState<number | null>(null);
-  const [modal, setModal] = useState<ActiveModal>('none');
+  const [localModal, setLocalModal] = useState<ActiveModal>('none');
   const [progress, setProgress] = useState<MokoProgressState>(() => loadMokoProgress());
+
+  const focusedIdx = externalFocusedIdx ?? localFocusedIdx;
+  const modal = externalModal ?? localModal;
+
+  useEffect(() => {
+    if (externalFocusedIdx !== undefined) {
+      setLocalFocusedIdx(externalFocusedIdx);
+    }
+  }, [externalFocusedIdx]);
+
+  useEffect(() => {
+    if (externalModal !== undefined) {
+      setLocalModal(externalModal);
+    }
+  }, [externalModal]);
+
+  const setFocusedIdx = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      setLocalFocusedIdx((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (next !== prev) onFocusedIdxChange?.(next);
+        return next;
+      });
+    },
+    [onFocusedIdxChange],
+  );
+
+  const setModal = useCallback(
+    (next: ActiveModal) => {
+      setLocalModal(next);
+      onModalChange?.(next);
+    },
+    [onModalChange],
+  );
 
   // Hand skeleton cursor state
   const [handActive, setHandActive] = useState(false);
@@ -488,11 +535,14 @@ export function MokoTvMenu({
     };
   }, []);
 
-  const selectIndex = useCallback((idx: number) => {
-    const target = STAGE_ITEMS[idx];
-    if (!target || target.kind === 'cloud') return;
-    setFocusedIdx(idx);
-  }, []);
+  const selectIndex = useCallback(
+    (idx: number) => {
+      const target = STAGE_ITEMS[idx];
+      if (!target || target.kind === 'cloud') return;
+      setFocusedIdx(idx);
+    },
+    [setFocusedIdx],
+  );
 
   const moveFocus = useCallback(
     (dir: NavDir) => {

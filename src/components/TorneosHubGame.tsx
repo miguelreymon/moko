@@ -10,7 +10,12 @@ import {
 import { Award, Grid2X2, Play, Trophy, Users, X } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import { MOKO_GAMES_CATALOG, type MokoGameCatalogEntry } from '../data/mokoGamesCatalog';
-import type { GameId, MiniSkeletonPoint } from '../types/game';
+import type {
+  GameId,
+  MiniSkeletonPoint,
+  TorneosCategoryId,
+  TorneosModalId,
+} from '../types/game';
 import { loadMokoProgress } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 
@@ -371,6 +376,12 @@ interface TorneosHubGameProps {
   onStartCup: (cup: TournamentCup) => void;
   onBackToMenu: () => void;
   disableHandCursor?: boolean;
+  externalCategory?: TorneosCategoryId;
+  onCategoryChange?: (category: TorneosCategoryId) => void;
+  externalModal?: TorneosModalId;
+  onModalChange?: (modal: TorneosModalId) => void;
+  externalFocusedIdx?: number;
+  onFocusedIdxChange?: (idx: number) => void;
 }
 
 export function TorneosHubGame({
@@ -378,12 +389,61 @@ export function TorneosHubGame({
   onStartCup,
   onBackToMenu,
   disableHandCursor = false,
+  externalCategory,
+  onCategoryChange,
+  externalModal,
+  onModalChange,
+  externalFocusedIdx,
+  onFocusedIdxChange,
 }: TorneosHubGameProps) {
-  const [selectedCategory, setSelectedCategory] = useState<ScreenCategory>('todos');
-  const [focusedIdx, setFocusedIdx] = useState(6);
+  const [localCategory, setLocalCategory] = useState<ScreenCategory>('todos');
+  const [localFocusedIdx, setLocalFocusedIdx] = useState(6);
   const [pressedIdx, setPressedIdx] = useState<number | null>(null);
-  const [activeModal, setActiveModal] = useState<'none' | 'cups' | 'all-games'>('none');
+  const [localModal, setLocalModal] = useState<'none' | 'cups' | 'all-games'>('none');
   const [progress] = useState(() => loadMokoProgress());
+
+  const selectedCategory = externalCategory ?? localCategory;
+  const focusedIdx = externalFocusedIdx ?? localFocusedIdx;
+  const activeModal = externalModal ?? localModal;
+
+  useEffect(() => {
+    if (externalCategory !== undefined) setLocalCategory(externalCategory);
+  }, [externalCategory]);
+
+  useEffect(() => {
+    if (externalFocusedIdx !== undefined) setLocalFocusedIdx(externalFocusedIdx);
+  }, [externalFocusedIdx]);
+
+  useEffect(() => {
+    if (externalModal !== undefined) setLocalModal(externalModal);
+  }, [externalModal]);
+
+  const setSelectedCategory = useCallback(
+    (next: ScreenCategory) => {
+      setLocalCategory(next);
+      onCategoryChange?.(next);
+    },
+    [onCategoryChange],
+  );
+
+  const setFocusedIdx = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      setLocalFocusedIdx((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (next !== prev) onFocusedIdxChange?.(next);
+        return next;
+      });
+    },
+    [onFocusedIdxChange],
+  );
+
+  const setActiveModal = useCallback(
+    (next: 'none' | 'cups' | 'all-games') => {
+      setLocalModal(next);
+      onModalChange?.(next);
+    },
+    [onModalChange],
+  );
 
   const [handActive, setHandActive] = useState(false);
   const [handHovering, setHandHovering] = useState(false);

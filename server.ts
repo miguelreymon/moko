@@ -13,6 +13,26 @@ const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 let cachedPoseModel: Buffer | null = null;
+let warmPosePromise: Promise<Buffer | null> | null = null;
+
+async function warmPoseModel(): Promise<Buffer | null> {
+  if (cachedPoseModel) return cachedPoseModel;
+  if (warmPosePromise) return warmPosePromise;
+  warmPosePromise = (async () => {
+    try {
+      const upstream = await fetch(POSE_MODEL_URL, { signal: AbortSignal.timeout(15000) });
+      if (!upstream.ok) return null;
+      const arrayBuf = await upstream.arrayBuffer();
+      cachedPoseModel = Buffer.from(arrayBuf);
+      return cachedPoseModel;
+    } catch {
+      return null;
+    } finally {
+      warmPosePromise = null;
+    }
+  })();
+  return warmPosePromise;
+}
 
 function getLanIpv4Addresses(): string[] {
   const interfaces = os.networkInterfaces();
@@ -48,18 +68,14 @@ async function startServer() {
   // Proxy and cache pose_landmarker_lite.task in memory
   app.get('/api/mediapipe/pose_landmarker_lite.task', async (_req, res) => {
     try {
-      if (!cachedPoseModel) {
-        const upstream = await fetch(POSE_MODEL_URL, { signal: AbortSignal.timeout(15000) });
-        if (!upstream.ok) {
-          res.status(502).json({ error: 'No se pudo descargar el modelo de pose.' });
-          return;
-        }
-        const arrayBuf = await upstream.arrayBuffer();
-        cachedPoseModel = Buffer.from(arrayBuf);
+      const model = await warmPoseModel();
+      if (!model) {
+        res.status(502).json({ error: 'No se pudo descargar el modelo de pose.' });
+        return;
       }
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(cachedPoseModel);
+      res.send(model);
     } catch {
       res.status(502).json({ error: 'Error descargando el modelo MediaPipe Pose.' });
     }
@@ -118,6 +134,7 @@ async function startServer() {
     if (ips.length > 0) {
       console.log(`Local Wi-Fi URL for mobile: http://${ips[0]}:${PORT}`);
     }
+    void warmPoseModel();
   });
 
   process.on('SIGTERM', () => {

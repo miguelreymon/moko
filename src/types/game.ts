@@ -105,18 +105,41 @@ export type GameId =
   | 'cartoon-jump'
   | 'youtube-runner';
 
+export type MokoMenuModalId =
+  | 'none'
+  | 'settings'
+  | 'records'
+  | 'achievements'
+  | 'fruit-picker'
+  | 'dance-picker'
+  | 'goalkeeper-picker'
+  | 'speedrun-picker';
+
+export type TorneosCategoryId = 'todos' | 'deportes' | 'aventuras' | 'musica' | 'puzzle';
+export type TorneosModalId = 'none' | 'cups' | 'all-games';
+
+export interface UiSyncState {
+  menuModal?: MokoMenuModalId;
+  menuFocusedIdx?: number;
+  hubCategory?: TorneosCategoryId;
+  hubModal?: TorneosModalId;
+  hubFocusedIdx?: number;
+}
+
 export type RemoteCommand =
   | { type: 'LAUNCH_GAME'; game: GameId }
   | { type: 'START_CUP'; cupId: string }
   | { type: 'OPEN_MENU' }
   | { type: 'EXIT_TO_MENU' }
   | { type: 'START_GAME' }
+  | { type: 'PLAY_AGAIN' }
   | { type: 'PAUSE_GAME' }
   | { type: 'RESUME_GAME' }
   | { type: 'RESTART_GAME' }
   | { type: 'SET_PLAYER_COUNT'; playerCount: 1 | 2 }
   | { type: 'SET_LEVEL'; level: number }
-  | { type: 'SET_MUTE'; muted: boolean };
+  | { type: 'SET_MUTE'; muted: boolean }
+  | { type: 'SYNC_UI'; uiSync: UiSyncState };
 
 export interface GameStateSnapshot {
   game: GameId;
@@ -134,6 +157,7 @@ export interface GameStateSnapshot {
   level?: number;
   supportsLevels?: boolean;
   levelLabels?: string[];
+  uiSync?: UiSyncState;
 }
 
 export type WsOutgoingMessage =
