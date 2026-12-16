@@ -1,4 +1,6 @@
-import { ShieldCheck, Trophy } from 'lucide-react';
+import { useEffect } from 'react';
+import { ShieldCheck, Sparkles, Trophy } from 'lucide-react';
+import { soundFx } from '../audio/soundEffects';
 
 interface MokoPlayAgainModalProps {
   scoreText: string;
@@ -22,17 +24,42 @@ export function MokoPlayAgainModal({
   onNo,
   compact = false,
 }: MokoPlayAgainModalProps) {
+  useEffect(() => {
+    soundFx.playVictoryPopup();
+  }, []);
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#061529]/80 flex flex-col items-center justify-center p-2 sm:p-4 select-none">
+    <div className="fixed inset-0 z-50 bg-[#061529]/75 backdrop-blur-sm flex flex-col items-center justify-center p-2 sm:p-4 select-none animate-victory-fade">
+      {/* Ambient celebratory radial aura behind modal so artwork integrates cleanly */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute w-[min(92vw,760px)] aspect-square rounded-full opacity-80 blur-2xl"
+        style={{
+          background:
+            'radial-gradient(circle, rgba(250,204,21,0.34) 0%, rgba(56,189,248,0.22) 45%, rgba(6,21,41,0) 74%)',
+        }}
+      />
+
       <div
         className={`relative w-full ${
           compact ? 'max-w-xl' : 'max-w-4xl'
-        } max-h-[92dvh] aspect-[1536/1024]`}
+        } max-h-[92dvh] aspect-[1536/1024] animate-victory-pop`}
       >
+        {/* Subtle animated celebration sparkles around the crown & mascots */}
+        <Sparkles
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-2 left-[14%] w-7 h-7 sm:w-10 sm:h-10 text-[#FDE047] drop-shadow-[0_0_10px_rgba(250,204,21,0.85)] animate-victory-sparkle"
+        />
+        <Sparkles
+          aria-hidden="true"
+          style={{ animationDelay: '-0.85s' }}
+          className="pointer-events-none absolute top-[6%] right-[12%] w-6 h-6 sm:w-9 sm:h-9 text-[#38BDF8] drop-shadow-[0_0_10px_rgba(56,189,248,0.85)] animate-victory-sparkle"
+        />
+
         <img
           src="/assets/aistudio/Pantalla_de_victoria__Genial__65e4db36.png"
           alt="¡Genial! ¿Jugar otra vez?"
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none drop-shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none drop-shadow-[0_22px_55px_rgba(0,0,0,0.68)]"
           draggable={false}
         />
 
@@ -93,7 +120,7 @@ export function MokoPlayAgainModal({
             width: `${(442 / ART_W) * 100}%`,
             height: `${(145 / ART_H) * 100}%`,
           }}
-          className="absolute rounded-full bg-transparent hover:bg-white/15 active:translate-y-0.5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FDE047] transition-all cursor-pointer"
+          className="absolute rounded-full bg-transparent hover:bg-white/20 hover:scale-[1.03] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FDE047] transition-all cursor-pointer"
         />
 
         {/* Red "No" Button */}
@@ -107,7 +134,7 @@ export function MokoPlayAgainModal({
             width: `${(438 / ART_W) * 100}%`,
             height: `${(145 / ART_H) * 100}%`,
           }}
-          className="absolute rounded-full bg-transparent hover:bg-white/15 active:translate-y-0.5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FDE047] transition-all cursor-pointer"
+          className="absolute rounded-full bg-transparent hover:bg-white/20 hover:scale-[1.03] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FDE047] transition-all cursor-pointer"
         />
       </div>
     </div>

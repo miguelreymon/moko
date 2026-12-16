@@ -1184,11 +1184,6 @@ export function SuperPorteroGame({
           )}
         </div>
 
-        {/* Top-Center: SÚPER PORTERO Logo */}
-        <div className="hidden sm:flex justify-center -mt-1">
-          <SuperPorteroLogoSvg />
-        </div>
-
         {/* Top-Right: Yellow Stopwatch + Training Finish / Pause Button */}
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="relative flex items-center bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1.5 shadow-[0_5px_0_#002280]">
@@ -1481,8 +1476,8 @@ export function SuperPorteroGame({
 
       {/* FINISHED SCREEN */}
       {phase === 'FINISHED' && !isCountingDown && (
-        <div className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#002280] space-y-5">
+        <div className="absolute inset-0 z-30 bg-[#061529]/60 backdrop-blur-sm flex items-center justify-center p-4 animate-victory-fade">
+          <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#002280] space-y-5 animate-victory-pop">
             <div>
               <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-[3px] border-white shadow-[0_5px_0_#B45309] flex items-center justify-center">
                 <Trophy className="w-9 h-9 text-[#78350F]" />

@@ -112,6 +112,31 @@ class SoundEffectsEngine {
     this.playTone(1046.5, 0.3, 'triangle', 0.18, 0.3);
   }
 
+  public playVictoryPopup(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    // Playful cartoon bubble-pop rising into a joyful celebratory fanfare chord
+    const start = ctx.currentTime + 0.04;
+    const popOsc = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    popOsc.type = 'sine';
+    popOsc.frequency.setValueAtTime(280, start);
+    popOsc.frequency.exponentialRampToValueAtTime(760, start + 0.1);
+    popGain.gain.setValueAtTime(0.001, start);
+    popGain.gain.exponentialRampToValueAtTime(0.18, start + 0.015);
+    popGain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
+    popOsc.connect(popGain);
+    popGain.connect(ctx.destination);
+    popOsc.start(start);
+    popOsc.stop(start + 0.14);
+
+    this.playTone(587.33, 0.11, 'triangle', 0.15, 0.1);
+    this.playTone(739.99, 0.11, 'triangle', 0.15, 0.18);
+    this.playTone(880.0, 0.12, 'triangle', 0.16, 0.26);
+    this.playTone(1174.66, 0.34, 'sine', 0.19, 0.34);
+    this.playTone(1479.98, 0.28, 'triangle', 0.11, 0.38);
+  }
+
   public playFunnyJumpP1(): void {
     const ctx = this.getCtx();
     if (!ctx) return;
