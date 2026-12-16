@@ -65,6 +65,17 @@ const ARCHETYPE_BY_GAME: Partial<Record<GameId, Omit<ShowcaseGamePreset, 'id' | 
     secondaryActionLabel: '⬇️ Sentadilla Láser',
     summary: 'Cardio HIIT cinematográfico en 1ª persona con emboscada en ventana, láseres de drones y boxeo.',
   },
+  'circus-run-3d': {
+    archetype: 'runner-clouds',
+    primaryHex: '#EF4444',
+    secondaryHex: '#FACC15',
+    skyHex: '#38BDF8',
+    floorHex: '#FDE68A',
+    accentHex: '#9333EA',
+    actionLabel: '⬆️ ¡Saltar Aro!',
+    secondaryActionLabel: '⬇️ Trapecio',
+    summary: 'Carrera en 1ª persona por el Gran Circo con Payaso Gigante delante y giros 180° sorpresa atrás.',
+  },
   'huida-jurasica-jungla': {
     archetype: 'runner-jungle-trex',
     primaryHex: '#0EA5E9',

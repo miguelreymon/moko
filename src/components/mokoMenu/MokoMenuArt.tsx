@@ -227,6 +227,40 @@ export function MokoCardIllustration({ gameId }: { gameId: GameId }) {
     );
   }
 
+  if (gameId === 'circus-run-3d') {
+    return (
+      <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">
+        <rect width="320" height="180" fill="#FEF3C7" />
+        {/* Big Top red & cream vertical tent stripes */}
+        <rect x="0" y="0" width="40" height="180" fill="#EF4444" />
+        <rect x="80" y="0" width="40" height="180" fill="#EF4444" />
+        <rect x="160" y="0" width="40" height="180" fill="#EF4444" />
+        <rect x="240" y="0" width="40" height="180" fill="#EF4444" />
+        {/* Sawdust runway */}
+        <polygon points="56,180 120,102 200,102 264,180" fill="#FDE68A" stroke="#DC2626" strokeWidth="4" />
+        {/* Giant Smiling Clown looming in front! */}
+        <g transform="translate(160, 74)">
+          <circle cx="-26" cy="-4" r="14" fill="#F97316" />
+          <circle cx="26" cy="-4" r="14" fill="#F97316" />
+          <circle cx="0" cy="0" r="24" fill="#FFFFFF" stroke="#0F172A" strokeWidth="2.5" />
+          <polygon points="-16,-18 16,-18 2,-48" fill="#9333EA" stroke="#0F172A" strokeWidth="2" />
+          <circle cx="2" cy="-50" r="6" fill="#FACC15" />
+          <circle cx="-9" cy="-4" r="4" fill="#0F172A" />
+          <circle cx="9" cy="-4" r="4" fill="#0F172A" />
+          <circle cx="0" cy="3" r="7" fill="#EF4444" />
+          <path d="M-11,12 Q0,21 11,12" fill="none" stroke="#EF4444" strokeWidth="3.5" strokeLinecap="round" />
+        </g>
+        {/* Flying Circus Ball */}
+        <circle cx="212" cy="140" r="18" fill="#FACC15" stroke="#EF4444" strokeWidth="4" />
+        {/* Label */}
+        <rect x="12" y="12" width="102" height="22" rx="6" fill="#FACC15" stroke="#0F172A" strokeWidth="2" />
+        <text x="63" y="27" textAnchor="middle" fill="#0F172A" fontSize="11" fontWeight="900">
+          CIRCO · 180°
+        </text>
+      </svg>
+    );
+  }
+
   if (gameId === 'action-fit-city') {
     return (
       <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">

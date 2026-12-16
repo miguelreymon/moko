@@ -12,6 +12,9 @@ const CitySpeedRun3DGame = lazy(() =>
 const ActionFitCityGame = lazy(() =>
   import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
 );
+const CircusRun3DGame = lazy(() =>
+  import('./CircusRun3DGame').then((m) => ({ default: m.CircusRun3DGame })),
+);
 const JurassicEscapeGame = lazy(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
@@ -251,6 +254,16 @@ export function RealGameShowcaseStage({
       case 'action-fit-city':
         return (
           <ActionFitCityGame
+            telemetryP1={demoTelemetry}
+            telemetryP2={null}
+            playerCount={playerCount}
+            onPlayerCountChange={setPlayerCount}
+            fullscreenLayout
+          />
+        );
+      case 'circus-run-3d':
+        return (
+          <CircusRun3DGame
             telemetryP1={demoTelemetry}
             telemetryP2={null}
             playerCount={playerCount}

@@ -1449,6 +1449,28 @@ export function MokoTvMenu({
                 type="button"
                 onClick={() => {
                   setModal('none');
+                  onLaunchGame('circus-run-3d');
+                }}
+                className="text-left rounded-3xl border-4 border-[#EF4444] bg-gradient-to-b from-red-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#991B1B] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EF4444] text-white text-[11px] font-extrabold">
+                  NUEVO MVP · 1.ª PERSONA + GIRO 180°
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  🎪 El Gran Circo Loco 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  El Gran Payaso delante lanzando aros y tartas + giros 180° atrás para ver quién te persigue.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#B91C1C]">
+                  ¡Entrar al Gran Circo! →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
                   onLaunchGame('action-fit-city');
                 }}
                 className="text-left rounded-3xl border-4 border-[#F59E0B] bg-gradient-to-b from-slate-900 to-slate-800 hover:brightness-110 p-5 shadow-[0_6px_0_#92400E] transition-transform hover:scale-[1.02] cursor-pointer space-y-2 text-white"

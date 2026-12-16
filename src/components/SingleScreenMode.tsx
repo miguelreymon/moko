@@ -55,6 +55,9 @@ const CitySpeedRun3DGame = lazy(() =>
 const ActionFitCityGame = lazy(() =>
   import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
 );
+const CircusRun3DGame = lazy(() =>
+  import('./CircusRun3DGame').then((m) => ({ default: m.CircusRun3DGame })),
+);
 const JurassicEscapeGame = lazy(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
@@ -538,6 +541,17 @@ export function SingleScreenMode({
               }`}
             >
               🔥 Action Fit HIIT
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('circus-run-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'circus-run-3d'
+                  ? 'bg-yellow-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🎪 Gran Circo 3D
             </button>
             <button
               type="button"
@@ -1184,6 +1198,14 @@ export function SingleScreenMode({
                 />
               ) : activeGame === 'action-fit-city' ? (
                 <ActionFitCityGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'circus-run-3d' ? (
+                <CircusRun3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}

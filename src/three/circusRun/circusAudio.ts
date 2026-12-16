@@ -1,0 +1,272 @@
+/**
+ * Procedural Cheerful Circus Web Audio Synth + Spanish Voice Callouts
+ * Zero external MP3s — instant load on Smart TVs and browsers.
+ */
+
+export class CircusAudioEngine {
+  private ctx: AudioContext | null = null;
+  private muted = false;
+  private voiceEnabled = true;
+  private musicTimer: number | null = null;
+  private stepIdx = 0;
+  private playing = false;
+  private lastVoiceMs = 0;
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (muted) this.cancelSpeech();
+  }
+
+  public setVoiceEnabled(enabled: boolean): void {
+    this.voiceEnabled = enabled;
+    if (!enabled) this.cancelSpeech();
+  }
+
+  public unlock(): void {
+    this.getCtx();
+  }
+
+  private getCtx(): AudioContext | null {
+    if (this.muted || typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  public startMusic(): void {
+    if (this.playing || typeof window === 'undefined') return;
+    this.playing = true;
+    this.stepIdx = 0;
+    // Bouncy upbeat oom-pah circus march at ~136 BPM (eighth notes = 220ms)
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.playing) return;
+      this.playCircusStep(this.stepIdx++);
+    }, 215);
+  }
+
+  public stopMusic(): void {
+    this.playing = false;
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+
+  private playCircusStep(step: number): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const pos = step % 16;
+
+    // Tuba bassline (oom-pah bounce)
+    if (pos % 2 === 0) {
+      const bassFreqs = [130.8, 196.0, 146.8, 196.0, 164.8, 196.0, 174.6, 196.0];
+      const f = bassFreqs[(pos / 2) % bassFreqs.length];
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    }
+
+    // Playful calliope melody notes
+    const melody = [
+      523.25, 0, 659.25, 587.33,
+      523.25, 659.25, 783.99, 0,
+      880.0, 783.99, 659.25, 587.33,
+      659.25, 0, 523.25, 0,
+    ];
+    const note = melody[pos];
+    if (note > 0) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(note, now);
+      gain.gain.setValueAtTime(0.065, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    }
+  }
+
+  public playClownHonk(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Classic double clown horn "HONK-HONK!"
+    [0, 0.16].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      const base = idx === 0 ? 340 : 415;
+      osc.frequency.setValueAtTime(base, now + offset);
+      osc.frequency.linearRampToValueAtTime(base * 0.9, now + offset + 0.12);
+      gain.gain.setValueAtTime(0.13, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.13);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.14);
+    });
+  }
+
+  public playJumpBoing(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(690, now + 0.16);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  public playThrowWhoosh(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(170, now + 0.16);
+    gain.gain.setValueAtTime(0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  public playDodgeSparkle(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.06;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
+
+  public playBonkSplat(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.2);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  }
+
+  public playCameraWhip(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.18);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  }
+
+  public playVictoryFanfare(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.1;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.16, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.34);
+    });
+  }
+
+  public speak(text: string, priority = false): void {
+    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    const now = performance.now();
+    if (!priority && now - this.lastVoiceMs < 1100) return;
+    this.lastVoiceMs = now;
+    try {
+      if (priority) synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'es-ES';
+      u.rate = 1.12;
+      u.pitch = 1.15;
+      u.volume = 0.92;
+      synth.speak(u);
+    } catch {
+      // Ignore speech synthesis errors on restricted TVs
+    }
+  }
+
+  public cancelSpeech(): void {
+    try {
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  public dispose(): void {
+    this.stopMusic();
+    this.cancelSpeech();
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+  }
+}

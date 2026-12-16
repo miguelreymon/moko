@@ -83,6 +83,7 @@ export type GameId =
   | 'speed-run-3d'
   | 'speed-run-ciudad'
   | 'action-fit-city'
+  | 'circus-run-3d'
   | 'huida-jurasica'
   | 'huida-jurasica-jungla'
   | 'pose-dojo-3d'
