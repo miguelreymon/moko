@@ -321,6 +321,63 @@ export interface PoseSessionController {
   setPreviewEnabled: (enabled: boolean) => void;
 }
 
+// Serialize camera open/close globally so fast mode switches on Android never trigger NotReadableError
+let pendingCameraRelease: Promise<void> = Promise.resolve();
+
+async function acquireCameraStream(maxPoses: 1 | 2): Promise<MediaStream> {
+  await pendingCameraRelease;
+  const attempts: MediaStreamConstraints[] = [
+    {
+      video: {
+        facingMode: 'user',
+        width: { ideal: maxPoses === 1 ? 480 : 640 },
+        height: { ideal: maxPoses === 1 ? 360 : 480 },
+        frameRate: { ideal: 24 },
+      },
+      audio: false,
+    },
+    {
+      video: { facingMode: 'user' },
+      audio: false,
+    },
+    {
+      video: true,
+      audio: false,
+    },
+  ];
+
+  let lastErr: unknown = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        throw err;
+      }
+    }
+  }
+  throw lastErr ?? new Error('No se pudo abrir la cámara del dispositivo.');
+}
+
+function releaseCameraStream(stream: MediaStream | null, videoEl: HTMLVideoElement): void {
+  if (stream) {
+    stream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    });
+  }
+  if (videoEl.srcObject) {
+    videoEl.srcObject = null;
+  }
+  // Brief release window so Android camera HAL frees the sensor before any immediate reopen
+  pendingCameraRelease = new Promise((r) => window.setTimeout(r, 90));
+}
+
 export async function startPoseTrackingSession(options: {
   videoEl: HTMLVideoElement;
   canvasEl: HTMLCanvasElement | null;
@@ -357,6 +414,7 @@ export async function startPoseTrackingSession(options: {
   let stopped = false;
   let hqPreview = highQualityPreview;
   let previewEnabled = enablePreviewFrames;
+  let unlockPlayHandler: (() => void) | null = null;
 
   const detectorP1 = new FullBodyMotionDetector();
   const detectorP2 = new FullBodyMotionDetector();
@@ -383,18 +441,10 @@ export async function startPoseTrackingSession(options: {
       .catch(() => null);
     void landmarkerPromise;
 
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: 'user',
-        width: { ideal: maxPoses === 1 ? 480 : 640, max: 640 },
-        height: { ideal: maxPoses === 1 ? 360 : 480, max: 480 },
-        frameRate: { ideal: 24, max: 30 },
-      },
-      audio: false,
-    });
+    stream = await acquireCameraStream(maxPoses);
 
     if (stopped) {
-      stream.getTracks().forEach((t) => t.stop());
+      releaseCameraStream(stream, videoEl);
       return {
         stop: () => {},
         recalibrate: () => {},
@@ -404,12 +454,26 @@ export async function startPoseTrackingSession(options: {
     }
 
     videoEl.srcObject = stream;
+    videoEl.autoplay = true;
     videoEl.playsInline = true;
     videoEl.muted = true;
-    await videoEl.play();
+    videoEl.setAttribute('playsinline', '');
+    videoEl.setAttribute('webkit-playsinline', '');
+
+    try {
+      await videoEl.play();
+    } catch {
+      // Some mobile browsers defer autoplay until metadata or first touch; keep session alive and auto-resume
+      unlockPlayHandler = () => {
+        if (stopped) return;
+        void videoEl.play().catch(() => {});
+      };
+      videoEl.addEventListener('loadedmetadata', unlockPlayHandler, { once: true });
+      window.addEventListener('pointerdown', unlockPlayHandler, { once: true, passive: true });
+    }
 
     if (stopped) {
-      stream.getTracks().forEach((t) => t.stop());
+      releaseCameraStream(stream, videoEl);
       return {
         stop: () => {},
         recalibrate: () => {},
@@ -763,12 +827,13 @@ export async function startPoseTrackingSession(options: {
     stop: () => {
       stopped = true;
       if (rafId !== null) cancelAnimationFrame(rafId);
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
+      if (unlockPlayHandler) {
+        videoEl.removeEventListener('loadedmetadata', unlockPlayHandler);
+        window.removeEventListener('pointerdown', unlockPlayHandler);
+        unlockPlayHandler = null;
       }
-      if (videoEl.srcObject) {
-        videoEl.srcObject = null;
-      }
+      releaseCameraStream(stream, videoEl);
+      stream = null;
     },
     recalibrate: () => {
       stickyP1 = null;

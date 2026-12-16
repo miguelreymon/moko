@@ -1525,18 +1525,23 @@ export function CitySpeedRun3DGame({
       else rafId = requestAnimationFrame(tick);
     };
 
+    const lowMemoryTv = cfg.isTv || cfg.isSoftwareGl || cfg.tier === 'tv-low';
+
     void Promise.all([
       loadCityAssetLibrary({
         shadows: cfg.shadows,
+        lowMemoryMode: lowMemoryTv,
         signal: abortController.signal,
         onProgress: (pct) => {
           if (!disposed) setLoadPct(pct);
         },
       }),
-      loadCityPedestrianLibrary({
-        shadows: cfg.shadows,
-        signal: abortController.signal,
-      }),
+      lowMemoryTv
+        ? Promise.resolve(null)
+        : loadCityPedestrianLibrary({
+            shadows: cfg.shadows,
+            signal: abortController.signal,
+          }),
     ]).then(([lib, pedLib]) => {
       if (disposed || abortController.signal.aborted) {
         lib.dispose();
@@ -1560,7 +1565,7 @@ export function CitySpeedRun3DGame({
         scene.add(world.group);
       };
 
-      if (!isSoftwareGl) {
+      if (!lowMemoryTv) {
         try {
           renderer.compile(scene, camera);
         } catch {

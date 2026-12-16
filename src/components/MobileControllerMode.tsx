@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   Gamepad2,
   Home,
-  Lock,
   Mic,
   MicOff,
   Pause,
@@ -19,11 +18,11 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Settings,
   Smartphone,
   Volume2,
   VolumeX,
-  Wifi,
-  WifiOff,
+  X,
 } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 import { MOKO_GAME_BY_ID, MOKO_GAMES_CATALOG } from '../data/mokoGamesCatalog';
@@ -40,7 +39,6 @@ import {
   type PoseSessionController,
 } from '../motion/poseTracker';
 import {
-  ACTION_META,
   type GameId,
   type GameStateSnapshot,
   type RemoteCommand,
@@ -198,6 +196,7 @@ export function MobileControllerMode({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [mobileSurface, setMobileSurface] = useState<MobileSurface>('remote');
+  const [showMotionSettings, setShowMotionSettings] = useState(false);
   const [voiceBanner, setVoiceBanner] = useState<string | null>(null);
   const [localMuted, setLocalMuted] = useState(false);
   const [permissionsUnlocked, setPermissionsUnlocked] = useState(false);
@@ -205,9 +204,9 @@ export function MobileControllerMode({
   const [cameraReady, setCameraReady] = useState(false);
   const [aiReady, setAiReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraRetrySeq, setCameraRetrySeq] = useState(0);
   const [telemetry, setTelemetry] = useState<TelemetryPacket | null>(null);
   const [dualCalSkipped, setDualCalSkipped] = useState(false);
-  const [fps, setFps] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -313,9 +312,9 @@ export function MobileControllerMode({
       !tvGameState.paused,
   );
 
-  // Defer ALL permissions (mic, camera, motion) until user selects the first playable game!
+  // Defer voice recognition until camera is live so Android Chrome never stalls getUserMedia with SpeechRecognition
   const voice = useMobileVoiceCommands({
-    active: Boolean(joinedRoom && permissionsUnlocked),
+    active: Boolean(joinedRoom && permissionsUnlocked && cameraReady),
     allowReadyStart: canVoiceStartReadyGame,
     allowFinishReply: tvGameState?.status === 'FINISHED',
     onAction: handleVoiceAction,
@@ -351,12 +350,22 @@ export function MobileControllerMode({
   useEffect(() => {
     if (!joinedRoom) {
       setPermissionsUnlocked(false);
+      setShowMotionSettings(false);
       return;
     }
-    if (tvGameState?.view === 'playing' && tvGameState.game !== 'tournaments') {
+    if (
+      mobileSurface === 'motion' ||
+      (tvGameState?.view === 'playing' && tvGameState.game !== 'tournaments')
+    ) {
       setPermissionsUnlocked(true);
     }
-  }, [joinedRoom, tvGameState?.view, tvGameState?.game]);
+  }, [joinedRoom, mobileSurface, tvGameState?.view, tvGameState?.game]);
+
+  useEffect(() => {
+    if (mobileSurface !== 'motion') {
+      setShowMotionSettings(false);
+    }
+  }, [mobileSurface]);
 
   const enterImmersiveFullscreen = useCallback((force = false) => {
     return requestImmersiveFullscreenAndLock(force);
@@ -563,9 +572,6 @@ export function MobileControllerMode({
       onAiReady: () => {
         if (!cancelled) setAiReady(true);
       },
-      onFps: (val) => {
-        if (!cancelled) setFps(val);
-      },
       onError: (msg) => {
         if (!cancelled) setCameraError(msg);
       },
@@ -622,7 +628,7 @@ export function MobileControllerMode({
       poseCtrlRef.current?.stop();
       poseCtrlRef.current = null;
     };
-  }, [joinedRoom, permissionsUnlocked, camMode]);
+  }, [joinedRoom, permissionsUnlocked, camMode, cameraRetrySeq]);
 
   // Restore fullscreen automatically right after OS camera permission modal settles
   useEffect(() => {
@@ -797,18 +803,6 @@ export function MobileControllerMode({
     );
   }, [activeGameEntry?.variantGroup]);
 
-  const currentActionMeta =
-    telemetry && telemetry.primaryAction !== 'IDLE'
-      ? ACTION_META[telemetry.primaryAction]
-      : telemetry?.p2 && telemetry.p2.primaryAction !== 'IDLE'
-        ? ACTION_META[telemetry.p2.primaryAction]
-        : null;
-
-  const p2ActionMeta =
-    telemetry?.p2 && telemetry.p2.primaryAction !== 'IDLE'
-      ? ACTION_META[telemetry.p2.primaryAction]
-      : null;
-
   const isDualComplete = Boolean(telemetry?.calibrated && telemetry?.p2?.calibrated);
   const isAnyCalibrated =
     camMode === 'dual'
@@ -819,7 +813,6 @@ export function MobileControllerMode({
   const isMainMenu = !tvGameState || tvGameState.view === 'menu';
   const isTorneosHub =
     tvGameState?.view === 'playing' && tvGameState.game === 'tournaments';
-  const isMenuOrHub = isMainMenu || isTorneosHub;
   const activePlayerCount: 1 | 2 =
     tvGameState?.playerCount ?? (camMode === 'dual' ? 2 : 1);
   const levelLabels =
@@ -936,6 +929,7 @@ export function MobileControllerMode({
       {/* Continuously Mounted Full-Bleed Camera + Pose Skeleton Layer (instant swap on Countdown) */}
       <video
         ref={videoRef}
+        autoPlay
         playsInline
         muted
         style={{ transform: 'scaleX(-1)' }}
@@ -954,118 +948,19 @@ export function MobileControllerMode({
         </div>
       )}
 
-      {/* ==================== SURFACE 1: MOTION DETECTOR VISOR ==================== */}
+      {/* ==================== SURFACE 1: CLEAN MOTION DETECTOR VISOR ==================== */}
       {mobileSurface === 'motion' && (
         <>
-          {/* Top Floating Bar */}
-          <div className="absolute top-[max(0.625rem,env(safe-area-inset-top))] left-[max(0.625rem,env(safe-area-inset-left))] right-[max(0.625rem,env(safe-area-inset-right))] z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-            <div className="pointer-events-auto flex items-center gap-1.5 bg-slate-950/80 border border-slate-700/80 rounded-2xl px-2 py-1.5 shadow-xl">
-              <button
-                type="button"
-                onClick={() => setMobileSurface('remote')}
-                className="h-9 px-3 rounded-xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] border border-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Gamepad2 className="w-4 h-4" />
-                Mando
-              </button>
-
-              <button
-                type="button"
-                onClick={voice.toggleEnabled}
-                title='Di "Pausa" o "Salir del juego"'
-                className={`h-9 px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer ${
-                  voice.enabled && voice.listening
-                    ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                    : voice.enabled
-                      ? 'bg-amber-400 text-slate-950 border-amber-200'
-                      : 'bg-slate-800 text-slate-300 border-slate-700'
-                }`}
-              >
-                {voice.enabled ? (
-                  <Mic className="w-3.5 h-3.5" />
-                ) : (
-                  <MicOff className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {voice.enabled ? 'Voz ON' : 'Voz OFF'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => sendRemoteCommand({ type: 'PAUSE_GAME' })}
-                aria-label="Pausar juego"
-                className="h-9 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Pause className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Pausa</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setJoinedRoom(null)}
-                className="h-9 px-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono font-bold text-amber-300 cursor-pointer"
-              >
-                {joinedRoom}
-              </button>
-
-              {wsConnected ? (
-                <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-emerald-400 pr-1">
-                  <Wifi className="w-3 h-3" />
-                  {fps}fps
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] text-amber-400 pr-1">
-                  <WifiOff className="w-3 h-3" />
-                </span>
-              )}
-            </div>
-
-            <div className="pointer-events-auto flex items-center gap-1 bg-slate-950/80 border border-slate-700/80 rounded-2xl p-1 shadow-xl">
-              <button
-                type="button"
-                onClick={() => handleSetPlayers(1)}
-                className={`h-9 px-2.5 rounded-xl text-xs font-bold cursor-pointer ${
-                  camMode === 'p1'
-                    ? 'bg-[#0055FF] text-white'
-                    : 'text-slate-200 hover:bg-slate-800'
-                }`}
-              >
-                1 Niño
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetPlayers(2)}
-                className={`h-9 px-2.5 rounded-xl text-xs font-bold cursor-pointer ${
-                  camMode === 'dual'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'text-slate-200 hover:bg-slate-800'
-                }`}
-              >
-                2 Niños
-              </button>
-              <button
-                type="button"
-                onClick={() => setCamMode('p2')}
-                className={`h-9 px-2.5 rounded-xl text-xs font-bold cursor-pointer ${
-                  camMode === 'p2'
-                    ? 'bg-[#F03A17] text-white'
-                    : 'text-slate-200 hover:bg-slate-800'
-                }`}
-              >
-                J2
-              </button>
-
-              <button
-                type="button"
-                onClick={handleRecalibrate}
-                className="h-9 px-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Recalibrar</span>
-              </button>
-            </div>
-          </div>
+          {/* Single clean Settings button (all controls live inside the modal when tapped) */}
+          <button
+            type="button"
+            onClick={() => setShowMotionSettings(true)}
+            aria-label="Ajustes"
+            className="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-30 h-11 px-4 rounded-2xl bg-slate-950/85 hover:bg-slate-900 border-2 border-white/60 text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-2xl cursor-pointer"
+          >
+            <Settings className="w-4 h-4" />
+            Ajustes
+          </button>
 
           {/* Countdown Banner on Mobile Visor */}
           {tvGameState?.status === 'COUNTDOWN' && (
@@ -1076,59 +971,21 @@ export function MobileControllerMode({
             </div>
           )}
 
-          {/* Voice & Phone Stability hint bar */}
-          {(isMenuOrHub || (voice.enabled && voice.isSupported)) &&
-            tvGameState?.status !== 'COUNTDOWN' && (
-              <div className="pointer-events-auto hidden sm:flex absolute top-15 left-3 z-20 flex-wrap items-center gap-2">
-                {voice.enabled && voice.isSupported && (
-                  <div className="pointer-events-none bg-slate-950/75 border border-slate-700/70 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-                    <Mic className="w-3 h-3 text-emerald-400" />
-                    <span>Di «Pausa», «Seguir jugando» o «Salir del juego»</span>
-                  </div>
-                )}
-
-                {isMenuOrHub && (
-                  stability.sensorStatus === 'needs-permission' ? (
-                    <button
-                      type="button"
-                      onClick={() => void stability.requestSensorPermission()}
-                      className="h-7 px-2.5 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-extrabold cursor-pointer"
-                    >
-                      Activar sensor para puntero TV
-                    </button>
-                  ) : (
-                    <div
-                      className={`pointer-events-none rounded-xl px-2.5 py-1 text-[11px] font-bold border flex items-center gap-1.5 ${
-                        stability.isFixedAndPrepared
-                          ? 'bg-emerald-500/90 text-slate-950 border-emerald-200'
-                          : 'bg-slate-950/80 text-amber-200 border-amber-400/50'
-                      }`}
-                    >
-                      <Lock className="w-3 h-3" />
-                      <span>
-                        {stability.isFixedAndPrepared
-                          ? 'Móvil fijado · Puntero TV activo'
-                          : cameraReady && stability.isCurrentlyStill
-                            ? `Fija el móvil ${stability.secondsRemaining}s para activar puntero`
-                            : 'Móvil en uso · Puntero TV desactivado'}
-                      </span>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-
-          {/* Portrait orientation prompt */}
-          <div className="portrait:flex hidden landscape:hidden absolute top-16 left-1/2 -translate-x-1/2 z-20 bg-amber-400 text-slate-950 rounded-xl px-3 py-1 text-[11px] font-extrabold shadow-lg whitespace-nowrap">
-            📱 Gira el móvil en horizontal
-          </div>
-
-          {/* Non-blocking camera & AI readiness indicator (never freezes mobile over TV gameplay) */}
+          {/* Camera startup tap-to-activate fallback if browser deferred autoplay/getUserMedia */}
           {!cameraReady && !cameraError && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center">
-              <div className="bg-slate-950/85 border border-sky-400/50 rounded-2xl px-4 py-2 text-xs font-bold text-sky-100 shadow-xl">
-                Iniciando cámara...
-              </div>
+            <div className="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setPermissionsUnlocked(true);
+                  setCameraRetrySeq((n) => n + 1);
+                  void videoRef.current?.play().catch(() => {});
+                }}
+                className="h-12 px-5 rounded-2xl bg-sky-500 hover:bg-sky-400 border-2 border-white text-slate-950 text-sm font-extrabold inline-flex items-center gap-2 shadow-2xl cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                Iniciando cámara... (Pulsa para activar)
+              </button>
             </div>
           )}
 
@@ -1146,17 +1003,31 @@ export function MobileControllerMode({
               <p className="text-xs text-slate-400">
                 Asegúrate de dar permiso de cámara en tu navegador (requiere HTTPS).
               </p>
-              <button
-                type="button"
-                onClick={() => setMobileSurface('remote')}
-                className="h-11 px-5 rounded-2xl bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
-              >
-                Volver al Mando
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraError(null);
+                    setPermissionsUnlocked(true);
+                    setCameraRetrySeq((n) => n + 1);
+                  }}
+                  className="h-11 px-5 rounded-2xl bg-emerald-400 text-slate-950 font-bold text-sm inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  Activar cámara
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileSurface('remote')}
+                  className="h-11 px-5 rounded-2xl bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
+                >
+                  Volver al Mando
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Calibration Card */}
+          {/* Calibration Card (only until player is calibrated) */}
           {cameraReady && aiReady && !cameraError && !isAnyCalibrated && (
             <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,390px)]">
               <CalibrationGateOverlay
@@ -1175,89 +1046,165 @@ export function MobileControllerMode({
             </div>
           )}
 
-          {/* Bottom Floating Live Action + Score HUD */}
-          {cameraReady && isAnyCalibrated && (
-            <div className="pointer-events-none absolute bottom-[max(0.625rem,env(safe-area-inset-bottom))] left-[max(0.625rem,env(safe-area-inset-left))] right-[max(0.625rem,env(safe-area-inset-right))] z-20 flex items-end justify-between gap-2">
-              <div className="bg-slate-950/80 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl max-w-[65%]">
-                <div className="text-[10px] text-slate-300 font-semibold">
-                  {camMode === 'dual'
-                    ? '🔵 J1 (Izq) · 🔴 J2 (Der)'
-                    : 'Movimiento detectado'}
+          {/* Settings Modal (opened ONLY when tapping Ajustes) */}
+          {showMotionSettings && (
+            <div
+              onClick={() => setShowMotionSettings(false)}
+              className="fixed inset-0 z-40 bg-slate-950/80 flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-5 space-y-3.5 shadow-2xl max-h-[90dvh] overflow-y-auto"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Settings className="w-5 h-5 text-amber-400" />
+                    <h3 className="font-display text-base font-extrabold text-white">
+                      Ajustes · Sala {joinedRoom}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowMotionSettings(false)}
+                    aria-label="Cerrar ajustes"
+                    className="h-9 w-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                {camMode === 'dual' ? (
-                  <div className="font-display text-xs sm:text-sm font-extrabold text-white truncate flex items-center gap-2">
-                    <span className="text-sky-300">
-                      🔵{' '}
-                      {telemetry && telemetry.primaryAction !== 'IDLE'
-                        ? `${ACTION_META[telemetry.primaryAction].emoji} ${ACTION_META[telemetry.primaryAction].shortLabel}`
-                        : 'Listo'}
-                    </span>
-                    <span className="text-slate-500">·</span>
-                    <span className="text-rose-300">
-                      🔴{' '}
-                      {p2ActionMeta
-                        ? `${p2ActionMeta.emoji} ${p2ActionMeta.shortLabel}`
-                        : telemetry?.p2?.calibrated
-                          ? 'Listo'
-                          : '⏳'}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="font-display text-sm sm:text-base font-extrabold text-white truncate">
-                    {currentActionMeta
-                      ? `${currentActionMeta.emoji} ${currentActionMeta.label}`
-                      : 'Listo · ¡Muévete frente a la cámara!'}
-                  </div>
-                )}
-              </div>
 
-              {tvGameState && tvGameState.game !== 'tournaments' && (
-                <div className="bg-slate-950/80 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-300 whitespace-nowrap">
-                  {tvGameState.game === 'speed-run-3d' || tvGameState.game === 'speed-run-ciudad'
-                    ? `${tvGameState.game === 'speed-run-ciudad' ? '🏙️ ' : ''}🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
-                    : tvGameState.game === 'huida-jurasica'
-                      ? `🦕 🔵 ${tvGameState.jumps} 🥚 · 🔴 ${tvGameState.jumpsP2 ?? 0} 🥚`
-                      : tvGameState.game === 'huida-jurasica-jungla'
-                        ? `🌴 ${tvGameState.jumps} pts · ${tvGameState.remainingSec}s`
-                        : tvGameState.game === 'ar-blocks'
-                          ? `🧱 Ronda ${tvGameState.jumps} · ${tvGameState.remainingSec}s`
-                          : tvGameState.game === 'pose-dojo-3d' ||
-                              tvGameState.game === 'pose-dojo-2d'
-                            ? `🥋 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                            : tvGameState.game === 'floor-is-lava-3d'
-                              ? `🔥 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                              : tvGameState.game === 'fruit-saber' ||
-                                  tvGameState.game === 'fruit-saber-libre'
-                                ? `⚔️ 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                                : tvGameState.game === 'fruit-catcher' ||
-                                    tvGameState.game === 'fruit-catcher-3d'
-                                  ? `🍎 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                  : tvGameState.game === 'super-goalkeeper' ||
-                                      tvGameState.game === 'super-goalkeeper-2d' ||
-                                      tvGameState.game === 'super-goalkeeper-strikers'
-                                    ? `⚽ 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                    : tvGameState.game === 'moko-basket'
-                                      ? `🏀 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                      : tvGameState.game === 'moko-laberinto'
-                                        ? `🧭 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                                        : tvGameState.game === 'topo-loco'
-                                      ? `🔨 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                      : tvGameState.game === 'limpia-pantalla'
-                                        ? `🟢 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                                        : tvGameState.game === 'dont-get-caught'
-                                          ? `🪨 🔴 ${tvGameState.jumps} · 🔵 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                          : tvGameState.game === 'moko-dance' ||
-                                              tvGameState.game === 'moko-disco'
-                                            ? `🎵 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                            : tvGameState.game === 'moko-remo'
-                                              ? `🛶 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                                              : tvGameState.game === 'espejo-loco'
-                                                ? `🪞 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
-                                                : tvGameState.jumpsP2 !== undefined
-                                              ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2} · ${tvGameState.remainingSec}s`
-                                              : `🐒 ${tvGameState.jumps} · ${tvGameState.remainingSec}s`}
+                {/* Players mode */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                    Jugadores
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSetPlayers(1)}
+                      className={`h-10 rounded-xl text-xs font-extrabold cursor-pointer ${
+                        camMode === 'p1'
+                          ? 'bg-[#0055FF] text-white'
+                          : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      1 Niño
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetPlayers(2)}
+                      className={`h-10 rounded-xl text-xs font-extrabold cursor-pointer ${
+                        camMode === 'dual'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      2 Niños
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCamMode('p2')}
+                      className={`h-10 rounded-xl text-xs font-extrabold cursor-pointer ${
+                        camMode === 'p2'
+                          ? 'bg-[#F03A17] text-white'
+                          : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      Solo J2
+                    </button>
+                  </div>
                 </div>
-              )}
+
+                {/* Quick actions grid */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sendRemoteCommand({ type: 'PAUSE_GAME' });
+                      setShowMotionSettings(false);
+                    }}
+                    className="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Pause className="w-4 h-4" />
+                    Pausar TV
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleRecalibrate();
+                      setShowMotionSettings(false);
+                    }}
+                    className="h-11 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    Recalibrar
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={voice.toggleEnabled}
+                    className={`h-11 px-3 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      voice.enabled
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                        : 'bg-slate-800 text-slate-200 border-slate-600'
+                    }`}
+                  >
+                    {voice.enabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+                    {voice.enabled ? 'Voz ON' : 'Voz OFF'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    className="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {localMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    {localMuted ? 'TV Silenciada' : 'Sonido TV'}
+                  </button>
+                </div>
+
+                {/* Camera retry & navigation */}
+                <div className="space-y-2 pt-1 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCameraError(null);
+                      setPermissionsUnlocked(true);
+                      setCameraRetrySeq((n) => n + 1);
+                      setShowMotionSettings(false);
+                    }}
+                    className="w-full h-11 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Reiniciar cámara
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMotionSettings(false);
+                      setMobileSurface('remote');
+                    }}
+                    className="w-full h-11 rounded-xl bg-gradient-to-b from-[#FDE047] to-[#F59E0B] text-[#0033AA] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Gamepad2 className="w-4 h-4" />
+                    Volver al Mando
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMotionSettings(false);
+                      setJoinedRoom(null);
+                    }}
+                    className="w-full h-10 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Salir de la sala
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </>
@@ -1390,7 +1337,11 @@ export function MobileControllerMode({
 
                 <button
                   type="button"
-                  onClick={() => setMobileSurface('motion')}
+                  onClick={() => {
+                    setPermissionsUnlocked(true);
+                    if (!cameraReady) setCameraRetrySeq((n) => n + 1);
+                    setMobileSurface('motion');
+                  }}
                   className="h-11 px-3 rounded-2xl bg-white text-[#0033AA] border-2 border-[#93C5FD] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Camera className="w-4 h-4" />
@@ -1671,11 +1622,17 @@ export function MobileControllerMode({
                           </button>
                         </div>
 
-                        {/* Primary CTA: Launch Countdown -> Auto Switches to Motion Visor */}
+                        {/* Primary CTA: Launch Countdown -> Immediately Unlock Camera & Switch to Motion Visor */}
                         {tvGameState.game !== 'youtube-runner' ? (
                           <button
                             type="button"
-                            onClick={() => sendRemoteCommand({ type: 'START_GAME' })}
+                            onClick={() => {
+                              setPermissionsUnlocked(true);
+                              void requestDeviceMotionAccess();
+                              if (!cameraReady) setCameraRetrySeq((n) => n + 1);
+                              setMobileSurface('motion');
+                              sendRemoteCommand({ type: 'START_GAME' });
+                            }}
                             className="w-full h-16 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-2xl font-bold border-[3px] border-white shadow-[0_7px_0_#15803D] inline-flex items-center justify-center gap-2.5 cursor-pointer"
                           >
                             <Play className="w-7 h-7 fill-white" />
@@ -1684,7 +1641,11 @@ export function MobileControllerMode({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setMobileSurface('motion')}
+                            onClick={() => {
+                              setPermissionsUnlocked(true);
+                              if (!cameraReady) setCameraRetrySeq((n) => n + 1);
+                              setMobileSurface('motion');
+                            }}
                             className="w-full h-14 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 text-white font-cartoon text-xl font-bold border-[3px] border-white shadow-[0_6px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
                           >
                             <Camera className="w-6 h-6" />
