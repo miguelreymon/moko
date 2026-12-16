@@ -379,13 +379,15 @@ export function SuperPorteroGame({
         score: totalScore,
         playerCount: playerCountRef.current,
       });
-      setBestScore(res.progress.records[activeId]?.bestScore ?? totalScore);
+      const nextBest = res.progress.records[activeId]?.bestScore ?? totalScore;
+      setBestScore(nextBest);
       soundFx.playRoundFinish();
       onGameStateRef.current?.({
         game: activeId,
         status: 'FINISHED',
         jumps: saves1Ref.current,
         jumpsP2: saves2Ref.current,
+        bestScore: nextBest,
         remainingSec: isTraining ? Math.floor(remainingRef.current) : 0,
         durationSec: isTraining ? 0 : ROUND_SEC,
         playerCount: playerCountRef.current,

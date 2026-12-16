@@ -58,6 +58,7 @@ import {
 } from '../types/game';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
+import { MokoPlayAgainModal } from './MokoPlayAgainModal';
 
 import type { TournamentCup } from './TorneosHubGame';
 
@@ -75,6 +76,14 @@ interface MobileControllerModeProps {
 
 type CameraPlayerMode = 'p1' | 'dual' | 'p2';
 type MobileSurface = 'remote' | 'motion';
+
+function isGoalkeeperGame(game: GameId): boolean {
+  return (
+    game === 'super-goalkeeper' ||
+    game === 'super-goalkeeper-2d' ||
+    game === 'super-goalkeeper-strikers'
+  );
+}
 
 export function MobileControllerMode({
   initialRoomCode = '',
@@ -1291,38 +1300,61 @@ export function MobileControllerMode({
                         </div>
                       </div>
                     ) : tvGameState.status === 'FINISHED' ? (
-                      /* UNIVERSAL PLAY AGAIN PROMPT */
-                      <div className="space-y-4 text-center py-2">
-                        <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl p-4 space-y-1.5">
-                          <div className="font-cartoon text-2xl sm:text-3xl font-bold text-[#0033AA]">
-                            ¿Quieres jugar otra vez?
+                      isGoalkeeperGame(tvGameState.game) ? (
+                        <MokoPlayAgainModal
+                          compact
+                          scoreLabel="Paradas"
+                          scoreText={
+                            tvGameState.playerCount === 2 &&
+                            tvGameState.jumpsP2 !== undefined
+                              ? `🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2}`
+                              : String(tvGameState.jumps)
+                          }
+                          rightLabel="Récord"
+                          rightValue={String(
+                            tvGameState.bestScore ??
+                              tvGameState.jumps +
+                                (tvGameState.playerCount === 2
+                                  ? (tvGameState.jumpsP2 ?? 0)
+                                  : 0),
+                          )}
+                          onYes={handlePlayAgainFromRemote}
+                          onNo={handleBackToMenuFromRemote}
+                        />
+                      ) : (
+                        /* UNIVERSAL PLAY AGAIN PROMPT */
+                        <div className="space-y-4 text-center py-2">
+                          <div className="bg-sky-50 border-2 border-[#93C5FD] rounded-2xl p-4 space-y-1.5">
+                            <div className="font-cartoon text-2xl sm:text-3xl font-bold text-[#0033AA]">
+                              ¿Quieres jugar otra vez?
+                            </div>
+                            <p className="text-xs sm:text-sm font-semibold text-slate-600">
+                              Di <strong>«Sí»</strong> para empezar de nuevo o{' '}
+                              <strong>«No»</strong> para volver al menú. Si no contestas, el aviso esperará aquí.
+                            </p>
                           </div>
-                          <p className="text-xs sm:text-sm font-semibold text-slate-600">
-                            Di <strong>«Sí»</strong> para empezar de nuevo o{' '}
-                            <strong>«No»</strong> para volver al menú. Si no contestas, el aviso esperará aquí.
-                          </p>
-                        </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <button
-                            type="button"
-                            onClick={handlePlayAgainFromRemote}
-                            className="h-16 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-2xl font-bold border-[3px] border-white shadow-[0_6px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <Play className="w-6 h-6 fill-white" />
-                            Sí, jugar otra vez
-                          </button>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <button
+                              type="button"
+                              onClick={handlePlayAgainFromRemote}
+                              className="h-16 rounded-2xl bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 active:translate-y-0.5 text-white font-cartoon text-2xl font-bold border-[3px] border-white shadow-[0_6px_0_#15803D] inline-flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <Play className="w-6 h-6 fill-white" />
+                              Sí, jugar otra vez
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={handleBackToMenuFromRemote}
-                            className="h-16 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-cartoon text-xl font-bold border-[3px] border-rose-300 shadow-[0_6px_0_#FDA4AF] inline-flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <Home className="w-6 h-6" />
-                            No, volver al menú
-                          </button>
+                            <button
+                              type="button"
+                              onClick={handleBackToMenuFromRemote}
+                              className="h-16 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-cartoon text-xl font-bold border-[3px] border-rose-300 shadow-[0_6px_0_#FDA4AF] inline-flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <Home className="w-6 h-6" />
+                              No, volver al menú
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      )
                     ) : (
                       /* PRE-START MODE SELECTOR & LAUNCHER */
                       <>

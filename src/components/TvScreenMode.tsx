@@ -50,7 +50,7 @@ import {
   saveStoredRoomCode,
   wasRoomPaired,
 } from '../utils/memoryCleanup';
-import { recordMokoGameResult } from '../utils/mokoProgress';
+import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { remoteCommandBus } from '../utils/remoteCommandBus';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { applySmartTvOptimizations } from '../utils/tvPerformance';
@@ -59,6 +59,7 @@ import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
+import { MokoPlayAgainModal } from './MokoPlayAgainModal';
 import { MOKO_CUPS, type TournamentCup } from './TorneosHubGame';
 
 const MokoTvMenu = lazy(() =>
@@ -155,6 +156,14 @@ interface ActiveCupSession {
   totalP2: number;
   roundDone: boolean;
   finished: boolean;
+}
+
+function isGoalkeeperGame(game: GameId): boolean {
+  return (
+    game === 'super-goalkeeper' ||
+    game === 'super-goalkeeper-2d' ||
+    game === 'super-goalkeeper-strikers'
+  );
 }
 
 export function TvScreenMode({
@@ -287,13 +296,76 @@ export function TvScreenMode({
   mutedRef.current = muted;
   uiSyncRef.current = uiSync;
 
+  const menuMusicRef = useRef<HTMLAudioElement | null>(null);
+  const shouldPlayMenuMusic =
+    tvView === 'menu' || activeGame === 'tournaments' || isStageLoading;
+  const shouldPlayMenuMusicRef = useRef<boolean>(shouldPlayMenuMusic);
+  shouldPlayMenuMusicRef.current = shouldPlayMenuMusic;
+
   useEffect(() => {
     applySmartTvOptimizations();
   }, []);
 
   useEffect(() => {
     soundFx.setMuted(muted);
+    if (menuMusicRef.current) {
+      menuMusicRef.current.muted = muted;
+    }
   }, [muted]);
+
+  // Menu background music (Playtime Bell) loops ONLY on TV during menu/hub navigation & game loading until inside a game
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!menuMusicRef.current) {
+      const audio = new Audio('/assets/aistudio/Playtime_Bell_37ba72ab.mp3');
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = 0.28;
+      audio.muted = mutedRef.current;
+      menuMusicRef.current = audio;
+    }
+
+    const audio = menuMusicRef.current;
+    audio.muted = muted;
+
+    if (shouldPlayMenuMusic) {
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      }
+    } else if (!audio.paused) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+  }, [shouldPlayMenuMusic, muted]);
+
+  // Unlock TV menu music on first browser user gesture if autoplay was blocked on initial mount
+  useEffect(() => {
+    const unlock = () => {
+      const audio = menuMusicRef.current;
+      if (!audio || !shouldPlayMenuMusicRef.current) return;
+      audio.muted = mutedRef.current;
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const audio = menuMusicRef.current;
+      if (audio) {
+        audio.pause();
+        audio.src = '';
+        menuMusicRef.current = null;
+      }
+    };
+  }, []);
 
   const setPlayerCount = useCallback((count: 1 | 2) => {
     saveStoredPlayerCount(count);
@@ -1633,7 +1705,35 @@ export function TvScreenMode({
           !gamePaused &&
           !showGameSettings &&
           !showPairingModal &&
-          activeGame !== 'tournaments' && (
+          activeGame !== 'tournaments' &&
+          (isGoalkeeperGame(finishedSnapshot.game) ? (
+            <MokoPlayAgainModal
+              scoreLabel="Paradas"
+              scoreText={
+                finishedSnapshot.playerCount === 2 &&
+                finishedSnapshot.jumpsP2 !== undefined
+                  ? `🔵 ${finishedSnapshot.jumps} · 🔴 ${finishedSnapshot.jumpsP2}`
+                  : String(finishedSnapshot.jumps)
+              }
+              rightLabel="Récord"
+              rightValue={String(
+                Math.max(
+                  loadMokoProgress().records[finishedSnapshot.game]?.bestScore ?? 0,
+                  finishedSnapshot.jumps +
+                    (finishedSnapshot.playerCount === 2
+                      ? (finishedSnapshot.jumpsP2 ?? 0)
+                      : 0),
+                ),
+              )}
+              onYes={() => {
+                setFinishedSnapshot(null);
+                lastSnapshotRef.current = null;
+                autoStartOnRemountRef.current = true;
+                setGameInstanceKey((k) => k + 1);
+              }}
+              onNo={navigateCleanMenu}
+            />
+          ) : (
             <div className="fixed inset-0 z-40 bg-[#061529]/70 flex items-center justify-center p-4">
               <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[34px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_14px_0_#002280] space-y-5">
                 <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-100 border-2 border-amber-300 text-amber-800 text-xs font-extrabold uppercase tracking-wide">
@@ -1677,7 +1777,7 @@ export function TvScreenMode({
                 </div>
               </div>
             </div>
-          )}
+          ))}
 
         {showCameraPreview && (
           <div className="pointer-events-none fixed bottom-3 right-3 z-30">

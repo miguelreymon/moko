@@ -157,6 +157,7 @@ export interface GameStateSnapshot {
   level?: number;
   supportsLevels?: boolean;
   levelLabels?: string[];
+  bestScore?: number;
   uiSync?: UiSyncState;
 }
 
