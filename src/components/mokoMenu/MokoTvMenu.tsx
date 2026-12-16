@@ -1,10 +1,11 @@
-import { type CSSProperties, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, type CSSProperties, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Camera,
   CheckCircle2,
   Maximize2,
   Minimize2,
+  Palette,
   QrCode,
   RefreshCw,
   Settings,
@@ -17,6 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import { soundFx } from '../../audio/soundEffects';
+
+const DesignShowcasePage = lazy(() =>
+  import('../DesignShowcasePage').then((m) => ({ default: m.DesignShowcasePage })),
+);
 import type {
   GameId,
   MiniSkeletonPoint,
@@ -475,6 +480,7 @@ export function MokoTvMenu({
   const [localFocusedIdx, setLocalFocusedIdx] = useState(0);
   const [pressedIdx, setPressedIdx] = useState<number | null>(null);
   const [localModal, setLocalModal] = useState<ActiveModal>('none');
+  const [showDesignLab, setShowDesignLab] = useState(false);
   const [progress, setProgress] = useState<MokoProgressState>(() => loadMokoProgress());
 
   const focusedIdx = externalFocusedIdx ?? localFocusedIdx;
@@ -625,6 +631,7 @@ export function MokoTvMenu({
 
   // Smart TV D-Pad, Keyboard Arrows & WASD navigation
   useEffect(() => {
+    if (showDesignLab) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (modal !== 'none') {
         if (e.code === 'Escape' || e.code === 'Backspace' || e.key === 'Escape') {
@@ -670,11 +677,11 @@ export function MokoTvMenu({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activateIndex, focusedIdx, modal, moveFocus, onToggleFullscreen]);
+  }, [activateIndex, focusedIdx, modal, moveFocus, onToggleFullscreen, showDesignLab]);
 
   // Gamepad polling (D-pad / stick + A button)
   useEffect(() => {
-    if (modal !== 'none' || typeof navigator.getGamepads !== 'function') return;
+    if (modal !== 'none' || showDesignLab || typeof navigator.getGamepads !== 'function') return;
 
     let rafId = 0;
     let padLast = 0;
@@ -942,6 +949,7 @@ export function MokoTvMenu({
                       progress.records['super-goalkeeper']?.bestScore ?? 0,
                       progress.records['super-goalkeeper-2d']?.bestScore ?? 0,
                       progress.records['super-goalkeeper-strikers']?.bestScore ?? 0,
+                      progress.records['moko-basket']?.bestScore ?? 0,
                     )
                   : item.gameId
                     ? (progress.records[item.gameId]?.bestScore ?? 0)
@@ -999,7 +1007,7 @@ export function MokoTvMenu({
           );
         })}
 
-        {/* Bottom Connection Status Bar + Quick New Game Shortcut */}
+        {/* Bottom Connection Status Bar */}
         <div className="absolute left-[1.6%] bottom-[1.6%] z-10 flex items-center gap-2">
           <button
             type="button"
@@ -1019,21 +1027,6 @@ export function MokoTvMenu({
               }`}
             >
               {presence.mobileConnected ? 'Conectado' : 'No conectado'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playHit();
-              onLaunchGame('limpia-pantalla');
-            }}
-            title="Jugar a Limpia la Pantalla (Slime)"
-            className="inline-flex items-center gap-[0.45em] px-[0.95em] py-[0.42em] rounded-full bg-gradient-to-b from-lime-400 to-green-600 hover:brightness-105 border-2 border-white shadow-[0_3px_0_#14532D] transition-transform hover:scale-[1.03] cursor-pointer"
-            style={{ fontSize: '1.15em', lineHeight: 1 }}
-          >
-            <span className="font-cartoon font-extrabold tracking-wide text-slate-950 whitespace-nowrap">
-              🟢 Limpia la Pantalla
             </span>
           </button>
         </div>
@@ -1190,6 +1183,33 @@ export function MokoTvMenu({
                 )}
               </button>
             </div>
+
+            {/* Design Lab & Engine Styles Showcase Entry */}
+            <button
+              type="button"
+              onClick={() => {
+                setModal('none');
+                setShowDesignLab(true);
+              }}
+              className="w-full rounded-2xl border-2 border-indigo-400 bg-gradient-to-r from-indigo-600 via-purple-600 to-sky-600 hover:brightness-110 text-white p-4 flex items-center justify-between gap-4 shadow-md cursor-pointer transition-all"
+            >
+              <div className="flex items-center gap-3 text-left">
+                <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                  <Palette className="w-6 h-6 text-amber-300" />
+                </div>
+                <div>
+                  <div className="font-display font-extrabold text-sm sm:text-base">
+                    🎨 Laboratorio de Diseño y Estilos (3D, Cartoon, Pixel, Paper Craft...)
+                  </div>
+                  <div className="text-xs text-indigo-100 leading-snug">
+                    Prueba 10 motores jugables en vivo, láminas conceptuales y límites reales en Smart TV.
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-indigo-900 font-display font-extrabold text-xs">
+                Abrir →
+              </span>
+            </button>
 
             <div className="flex items-center justify-between gap-3 pt-1">
               {mirrorMode ? (
@@ -1561,30 +1581,52 @@ export function MokoTvMenu({
         </div>
       )}
 
-      {/* SÚPER PORTERO 3D / ESTADIO IMAGEN + PÚBLICO / CHUTADORES MOKO PICKER MODAL */}
+      {/* SÚPER PORTERO & MOKO BASKET 3D PICKER MODAL */}
       {modal === 'goalkeeper-picker' && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-3xl w-full shadow-[0_12px_0_#002B80] space-y-5">
+          <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-4xl w-full shadow-[0_12px_0_#002B80] space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-                  🧤 Elige versión de Súper Portero
+                  🧤 Elige juego de Guantes 3D
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
-                  Elige entre los protagonistas chutando en el campo, el estadio imagen o la versión clásica 3D
+                  Controla los guantes con tus manos: para balones en Súper Portero o encesta en Moko Basket 3D
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModal('none')}
-                aria-label="Cerrar selector de Súper Portero"
+                aria-label="Cerrar selector de Guantes 3D"
                 className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('moko-basket');
+                }}
+                className="text-left rounded-3xl border-4 border-[#EA580C] bg-gradient-to-b from-orange-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#9A3412] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EA580C] text-white text-[11px] font-extrabold">
+                  NUEVO · BALONCESTO 3D
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  🏀 Moko Basket 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Coge balones con tus guantes transparentes, apunta a la canasta 3D y lanza hacia arriba.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#9A3412]">
+                  Encestar en 3D →
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1593,8 +1635,8 @@ export function MokoTvMenu({
                 }}
                 className="text-left rounded-3xl border-4 border-[#F59E0B] bg-gradient-to-b from-amber-100 to-orange-100 hover:brightness-105 p-5 shadow-[0_6px_0_#B45309] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EA580C] text-white text-[11px] font-extrabold">
-                  NUEVO · CHUTADORES MOKO
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F59E0B] text-slate-950 text-[11px] font-extrabold">
+                  CHUTADORES MOKO
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
                   Moko Chutadores 3D
@@ -1763,6 +1805,12 @@ export function MokoTvMenu({
             ringCircleRef={ringCircleRef}
           />
         </div>
+      )}
+      {/* Full-Screen Design Showcase & TV Engine Benchmark */}
+      {showDesignLab && (
+        <Suspense fallback={null}>
+          <DesignShowcasePage onClose={() => setShowDesignLab(false)} />
+        </Suspense>
       )}
     </div>
   );

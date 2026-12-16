@@ -930,7 +930,11 @@ export function MobileControllerMode({
                                       tvGameState.game === 'super-goalkeeper-2d' ||
                                       tvGameState.game === 'super-goalkeeper-strikers'
                                     ? `⚽ 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
-                                    : tvGameState.game === 'topo-loco'
+                                    : tvGameState.game === 'moko-basket'
+                                      ? `🏀 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
+                                      : tvGameState.game === 'moko-laberinto'
+                                        ? `🧭 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`
+                                        : tvGameState.game === 'topo-loco'
                                       ? `🔨 🔵 ${tvGameState.jumps} · 🔴 ${tvGameState.jumpsP2 ?? 0} · ${tvGameState.remainingSec}s`
                                       : tvGameState.game === 'limpia-pantalla'
                                         ? `🟢 🔵 ${tvGameState.jumps}${tvGameState.jumpsP2 !== undefined ? ` · 🔴 ${tvGameState.jumpsP2}` : ''} · ${tvGameState.remainingSec}s`

@@ -118,6 +118,12 @@ const QueNoTePilleGame = lazy(() =>
 const SuperPorteroGame = lazy(() =>
   import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
 );
+const MokoBasketGame = lazy(() =>
+  import('./MokoBasketGame').then((m) => ({ default: m.MokoBasketGame })),
+);
+const MokoLaberintoGame = lazy(() =>
+  import('./MokoLaberintoGame').then((m) => ({ default: m.MokoLaberintoGame })),
+);
 const TopoLocoGame = lazy(() =>
   import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
 );
@@ -1375,6 +1381,26 @@ export function TvScreenMode({
                 onGameStateChange={handleGameStateChange}
                 variant="2d"
                 onSwitchVariant={() => handleLaunchGame('super-goalkeeper')}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'moko-basket' ? (
+              <MokoBasketGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'moko-laberinto' ? (
+              <MokoLaberintoGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />

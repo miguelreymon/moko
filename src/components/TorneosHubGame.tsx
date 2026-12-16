@@ -179,9 +179,9 @@ const STAGE_ITEMS: ScreenStageItem[] = [
     y: 242,
     w: 342,
     h: 262,
-    gameId: 'huida-jurasica-jungla',
+    gameId: 'moko-laberinto',
     categories: ['todos', 'aventuras', 'puzzle'],
-    playableHint: 'Huida Jurásica · Templo Jungla',
+    playableHint: 'Laberinto Moko 3D · Estrellas y Portal',
   },
   // Row 2 Game Cards (Indices 10..13)
   {
@@ -239,6 +239,7 @@ const CATEGORY_QUICK_GAMES: Record<
   { id: GameId; label: string }[]
 > = {
   deportes: [
+    { id: 'moko-basket', label: 'Baloncesto 3D' },
     { id: 'super-goalkeeper-strikers', label: 'Chutadores 3D' },
     { id: 'super-goalkeeper', label: 'Portero 3D' },
     { id: 'floor-is-lava-3d', label: 'Suelo es Lava' },
@@ -246,6 +247,7 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'jump-contest', label: 'Concurso Saltos' },
   ],
   aventuras: [
+    { id: 'moko-laberinto', label: 'Laberinto Moko 3D' },
     { id: 'huida-jurasica-jungla', label: 'Templo Jungla' },
     { id: 'huida-jurasica', label: 'Huida T-Rex' },
     { id: 'dont-get-caught', label: 'Que no te pille' },
@@ -260,6 +262,7 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'youtube-runner', label: 'YouTube Retos' },
   ],
   puzzle: [
+    { id: 'moko-laberinto', label: 'Laberinto Moko 3D' },
     { id: 'ar-blocks', label: 'Bloques AR' },
     { id: 'limpia-pantalla', label: 'Limpia Slime' },
     { id: 'topo-loco', label: 'Topo Loco 3D' },

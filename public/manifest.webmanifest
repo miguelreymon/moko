@@ -1,6 +1,6 @@
 {
-  "name": "Moko TV · SaltaPlay",
-  "short_name": "Moko TV",
+  "name": "Moko - Disfruta de moko",
+  "short_name": "Moko",
   "description": "Mando y cámara corporal para jugar en tu Smart TV con Moko.",
   "start_url": "/?mode=mobile",
   "display": "fullscreen",

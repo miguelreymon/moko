@@ -19,7 +19,7 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundary
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('SaltaPlay ErrorBoundary:', error, info);
+    console.error('Moko ErrorBoundary:', error, info);
   }
 
   public render() {

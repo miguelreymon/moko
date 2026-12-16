@@ -130,7 +130,7 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     const ips = getLanIpv4Addresses();
-    console.log(`SaltaPlay server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Moko - Disfruta de moko server listening on http://0.0.0.0:${PORT}`);
     if (ips.length > 0) {
       console.log(`Local Wi-Fi URL for mobile: http://${ips[0]}:${PORT}`);
     }

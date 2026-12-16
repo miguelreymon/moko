@@ -93,6 +93,8 @@ export type GameId =
   | 'super-goalkeeper'
   | 'super-goalkeeper-2d'
   | 'super-goalkeeper-strikers'
+  | 'moko-basket'
+  | 'moko-laberinto'
   | 'topo-loco'
   | 'limpia-pantalla'
   | 'dont-get-caught'

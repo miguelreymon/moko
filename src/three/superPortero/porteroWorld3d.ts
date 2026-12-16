@@ -495,6 +495,15 @@ export class PorteroWorld3D {
   private crowdCheer = 0;
   private lastCrowdUpdateMs = -1;
   private strikers: MokoStrikersController | null = null;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight | null = null;
+  private floodSpotLights: THREE.SpotLight[] = [];
+  private floodLampMats: CartoonMaterial[] = [];
+  private floodBeamMats: THREE.MeshBasicMaterial[] = [];
+  private nightBlend = 0;
+  private dayBaseHemiIntensity = 1.3;
+  private dayBaseSunIntensity = 1.9;
   private disposed = false;
   private onContextLost: ((ev: Event) => void) | null = null;
 
@@ -747,31 +756,103 @@ export class PorteroWorld3D {
 
   private setupLighting(): void {
     const isTvLow = this.renderCfg.tier === 'tv-low';
-    const hemi = new THREE.HemisphereLight(
+    this.dayBaseHemiIntensity =
+      (this.renderCfg.useEnvMap ? 1.2 : 1.5) + (isTvLow ? 0.18 : 0);
+    this.hemiLight = new THREE.HemisphereLight(
       0xe0f2fe,
       0x4d7c0f,
-      (this.renderCfg.useEnvMap ? 1.2 : 1.5) + (isTvLow ? 0.18 : 0),
+      this.dayBaseHemiIntensity,
     );
-    this.scene.add(hemi);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xfffbeb, this.renderCfg.useEnvMap ? 1.85 : 2.1);
-    sun.position.set(10, 22, 12);
+    this.dayBaseSunIntensity = this.renderCfg.useEnvMap ? 1.85 : 2.1;
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, this.dayBaseSunIntensity);
+    this.sunLight.position.set(10, 22, 12);
     if (this.shadowsEnabled) {
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.camera.left = -14;
-      sun.shadow.camera.right = 14;
-      sun.shadow.camera.top = 14;
-      sun.shadow.camera.bottom = -14;
-      sun.shadow.bias = -0.0005;
-      sun.shadow.normalBias = 0.02;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.sunLight.shadow.camera.left = -14;
+      this.sunLight.shadow.camera.right = 14;
+      this.sunLight.shadow.camera.top = 14;
+      this.sunLight.shadow.camera.bottom = -14;
+      this.sunLight.shadow.bias = -0.0005;
+      this.sunLight.shadow.normalBias = 0.02;
     }
-    this.scene.add(sun);
+    this.scene.add(this.sunLight);
 
     if (!isTvLow) {
-      const rim = new THREE.DirectionalLight(0x60a5fa, 0.72);
-      rim.position.set(-12, 8, -16);
-      this.scene.add(rim);
+      this.rimLight = new THREE.DirectionalLight(0x60a5fa, 0.72);
+      this.rimLight.position.set(-12, 8, -16);
+      this.scene.add(this.rimLight);
+    }
+  }
+
+  private buildFloodlightTowers(towers: Array<{ x: number; yBase: number; z: number; height: number }>): void {
+    const poleMat = this.trackMat(
+      createCartoonMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.4 }),
+    );
+    const lampMat = this.trackMat(
+      createCartoonMaterial({
+        color: 0xffffff,
+        emissive: 0xfef08a,
+        emissiveIntensity: 0.45,
+      }),
+    );
+    this.floodLampMats.push(lampMat);
+
+    const beamMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfef9c3,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.floodBeamMats.push(beamMat);
+
+    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.36, 1, 10));
+    const headGeo = this.trackGeo(new THREE.BoxGeometry(3.4, 1.8, 0.5));
+    const lampsGeo = this.trackGeo(new THREE.BoxGeometry(3.0, 1.4, 0.2));
+    const beamGeo = this.trackGeo(new THREE.ConeGeometry(5.6, 26, 16, 1, true));
+    // Shift cone so apex sits at tower head and opens toward target along +Z after lookAt
+    beamGeo.translate(0, -13, 0);
+    beamGeo.rotateX(-Math.PI / 2);
+
+    const aimTarget = new THREE.Object3D();
+    aimTarget.position.set(0, 0.8, -5.5);
+    this.scene.add(aimTarget);
+
+    for (const t of towers) {
+      const pole = new THREE.Mesh(poleGeo, poleMat);
+      pole.scale.set(1, t.height, 1);
+      pole.position.set(t.x, t.yBase + t.height * 0.5, t.z);
+
+      const topY = t.yBase + t.height;
+      const head = new THREE.Mesh(headGeo, poleMat);
+      head.position.set(t.x, topY, t.z);
+      head.lookAt(0, 1, -4);
+
+      const lamps = new THREE.Mesh(lampsGeo, lampMat);
+      lamps.position.set(t.x, topY, t.z + 0.26);
+      lamps.lookAt(0, 1, -4);
+
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(t.x, topY, t.z + 0.35);
+      beam.lookAt(0, 0.8, -5.5);
+      beam.renderOrder = 6;
+
+      freezeStaticHierarchy(pole);
+      freezeStaticHierarchy(head);
+      freezeStaticHierarchy(lamps);
+      this.scene.add(pole, head, lamps, beam);
+
+      const spot = new THREE.SpotLight(0xfffbeb, 0, 52, Math.PI * 0.26, 0.55, 1.0);
+      spot.position.set(t.x, topY, t.z + 0.4);
+      spot.target = aimTarget;
+      this.scene.add(spot);
+      this.floodSpotLights.push(spot);
     }
   }
 
@@ -1013,6 +1094,14 @@ export class PorteroWorld3D {
     if (this.crowdBodyInst.instanceColor) {
       this.crowdBodyInst.instanceColor.needsUpdate = true;
     }
+
+    // Stadium Floodlight Towers positioned at upper-left & upper-right corners of the photo backdrop
+    const leftTop = this.projectPhotoToWorld(0.09, 0.28, -22.5);
+    const rightTop = this.projectPhotoToWorld(0.91, 0.28, -22.5);
+    this.buildFloodlightTowers([
+      { x: leftTop.x, yBase: 1.5, z: -22.5, height: Math.max(9.5, leftTop.y - 1.5) },
+      { x: rightTop.x, yBase: 1.5, z: -22.5, height: Math.max(9.5, rightTop.y - 1.5) },
+    ]);
   }
 
   private buildMokoStadium(): void {
@@ -1339,36 +1428,10 @@ export class PorteroWorld3D {
     });
 
     // 7. Stadium Floodlight Towers + Fluffy Moko Clouds + Trees
-    const poleMat = this.trackMat(
-      createCartoonMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.4 }),
-    );
-    const lampMat = this.trackMat(
-      createCartoonMaterial({
-        color: 0xffffff,
-        emissive: 0xfef08a,
-        emissiveIntensity: 0.9,
-      }),
-    );
-    const towerPoleGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.4, 13, 10));
-    const towerHeadGeo = this.trackGeo(new THREE.BoxGeometry(3.4, 1.8, 0.5));
-    const towerLampsGeo = this.trackGeo(new THREE.BoxGeometry(3.0, 1.4, 0.2));
-    [
-      [-17, -26],
-      [17, -26],
-    ].forEach(([tx, tz]) => {
-      const pole = new THREE.Mesh(towerPoleGeo, poleMat);
-      pole.position.set(tx, 6.5, tz);
-      const head = new THREE.Mesh(towerHeadGeo, poleMat);
-      head.position.set(tx, 13.2, tz);
-      head.lookAt(0, 1, 0);
-      const lamps = new THREE.Mesh(towerLampsGeo, lampMat);
-      lamps.position.set(tx, 13.2, tz + 0.25);
-      lamps.lookAt(0, 1, 0);
-      freezeStaticHierarchy(pole);
-      freezeStaticHierarchy(head);
-      freezeStaticHierarchy(lamps);
-      this.scene.add(pole, head, lamps);
-    });
+    this.buildFloodlightTowers([
+      { x: -17, yBase: 0, z: -26, height: 13.2 },
+      { x: 17, yBase: 0, z: -26, height: 13.2 },
+    ]);
 
     // Fluffy clouds in bright sky
     const cloudMat = this.trackMat(
@@ -1525,6 +1588,7 @@ export class PorteroWorld3D {
     nowMs: number;
     dtSec: number;
     freezeStrikers?: boolean;
+    isNightMode?: boolean;
   }): void {
     if (this.disposed) return;
     const {
@@ -1536,8 +1600,43 @@ export class PorteroWorld3D {
       nowMs,
       dtSec,
       freezeStrikers = false,
+      isNightMode = false,
     } = params;
     this.scaler.recordFrame(dtSec * 1000);
+
+    // Smooth day -> night stadium transition + floodlight activation
+    const targetNight = isNightMode ? 1 : 0;
+    this.nightBlend = THREE.MathUtils.damp(this.nightBlend, targetNight, 1.8, dtSec);
+    const nb = this.nightBlend;
+
+    this.hemiLight.intensity = THREE.MathUtils.lerp(this.dayBaseHemiIntensity, 0.24, nb);
+    this.hemiLight.color.setHex(0xe0f2fe).lerp(new THREE.Color(0x1e293b), nb);
+    this.sunLight.intensity = THREE.MathUtils.lerp(this.dayBaseSunIntensity, 0.22, nb);
+    this.sunLight.color.setHex(0xfffbeb).lerp(new THREE.Color(0x64748b), nb);
+    if (this.rimLight) {
+      this.rimLight.intensity = THREE.MathUtils.lerp(0.72, 0.28, nb);
+    }
+
+    if (this.worldMode === 'full-3d' && this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(0x38bdf8).lerp(new THREE.Color(0x020617), nb);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.setHex(0x7dd3fc).lerp(new THREE.Color(0x090d1e), nb);
+      }
+    }
+
+    for (const spot of this.floodSpotLights) {
+      spot.intensity = nb * 4.2;
+    }
+    for (const lMat of this.floodLampMats) {
+      lMat.emissiveIntensity = THREE.MathUtils.lerp(0.45, 2.2, nb);
+    }
+    for (const bMat of this.floodBeamMats) {
+      bMat.opacity = nb * 0.18;
+    }
+
+    // Make balls slightly harder to read in night shadows (subtle dim color + dimmed trail)
+    this.ballMat.color.setHex(0xffffff).lerp(new THREE.Color(0x64748b), nb * 0.72);
+    this.trailNormalMat.opacity = THREE.MathUtils.lerp(0.42, 0.14, nb);
 
     if (this.crowdCheer > 0) {
       this.crowdCheer = Math.max(0, this.crowdCheer - dtSec * 0.72);

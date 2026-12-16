@@ -6,6 +6,8 @@ import coverNinjaFrutas from '../assets/images/cover_ninja_frutas_1797410259366.
 import coverQueNoTePille from '../assets/images/cover_que_no_te_pille_1797410261937.jpg';
 import coverSueloLava from '../assets/images/cover_suelo_lava_1797410261920.jpg';
 import coverTopoLoco from '../assets/images/cover_topo_loco_1797410258652.jpg';
+import coverMokoBasket from '../assets/images/cover_moko_basket_1797429780270.jpg';
+import coverLaberintoMoko from '../assets/images/cover_laberinto_moko_1797430362857.jpg';
 
 export type GameCategory = 'todos' | 'correr' | 'manos' | 'baile' | 'saltos';
 
@@ -119,6 +121,34 @@ export const MOKO_GAMES_CATALOG: MokoGameCatalogEntry[] = [
     badgeColor: 'bg-sky-400 text-slate-950',
     playersText: '1-2 Niños',
     variantGroup: 'goalkeeper',
+  },
+  {
+    id: 'moko-basket',
+    title: 'Moko Basket 3D · Canastas',
+    shortTitle: 'Moko Basket 3D',
+    subtitle: 'Coge balones con tus guantes transparentes y lánzalos a la canasta 3D en pista cubierta.',
+    category: 'manos',
+    categoryLabel: 'Reflejos',
+    imageUrl: coverMokoBasket,
+    accentGradient: 'from-amber-400 to-orange-600',
+    borderColor: '#EA580C',
+    badgeColor: 'bg-orange-500 text-white',
+    playersText: '1-2 Niños',
+    featuredInMainMenu: true,
+  },
+  {
+    id: 'moko-laberinto',
+    title: 'Laberinto Moko 3D · Estrellas',
+    shortTitle: 'Laberinto Moko',
+    subtitle: 'Guía a Moko con tu mano, dedo o flechas, recoge estrellas y cruza el Portal Arcoíris.',
+    category: 'correr',
+    categoryLabel: 'Carreras',
+    imageUrl: coverLaberintoMoko,
+    accentGradient: 'from-emerald-400 to-sky-500',
+    borderColor: '#16A34A',
+    badgeColor: 'bg-emerald-500 text-slate-950',
+    playersText: '1-2 Niños',
+    featuredInMainMenu: true,
   },
   {
     id: 'fruit-catcher-3d',

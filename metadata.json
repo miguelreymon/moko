@@ -1,5 +1,5 @@
 {
-  "name": "SaltaPlay — Brain Break Motion",
+  "name": "Moko - Disfruta de moko",
   "description": "Juego interactivo estilo Brain Break / Endless Runner con YouTube y detección corporal en tiempo real desde el móvil o webcam.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

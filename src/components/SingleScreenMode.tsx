@@ -99,6 +99,12 @@ const QueNoTePilleGame = lazy(() =>
 const SuperPorteroGame = lazy(() =>
   import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
 );
+const MokoBasketGame = lazy(() =>
+  import('./MokoBasketGame').then((m) => ({ default: m.MokoBasketGame })),
+);
+const MokoLaberintoGame = lazy(() =>
+  import('./MokoLaberintoGame').then((m) => ({ default: m.MokoLaberintoGame })),
+);
 const TopoLocoGame = lazy(() =>
   import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
 );
@@ -265,6 +271,8 @@ export function SingleScreenMode({
       activeGame === 'super-goalkeeper' ||
       activeGame === 'super-goalkeeper-2d' ||
       activeGame === 'super-goalkeeper-strikers' ||
+      activeGame === 'moko-basket' ||
+      activeGame === 'moko-laberinto' ||
       activeGame === 'topo-loco' ||
       activeGame === 'limpia-pantalla' ||
       activeGame === 'dont-get-caught' ||
@@ -627,6 +635,28 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('moko-basket')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'moko-basket'
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Moko Basket 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('moko-laberinto')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'moko-laberinto'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Laberinto Moko
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('topo-loco')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'topo-loco'
@@ -834,8 +864,12 @@ export function SingleScreenMode({
                             : activeGame === 'topo-loco'
                               ? 'limpia-pantalla'
                               : activeGame === 'limpia-pantalla'
-                                ? 'cartoon-jump'
-                                : 'monky-jump',
+                                ? 'moko-basket'
+                                : activeGame === 'moko-basket'
+                                  ? 'moko-laberinto'
+                                  : activeGame === 'moko-laberinto'
+                                    ? 'cartoon-jump'
+                                    : 'monky-jump',
               )
             }
             className="h-8 px-2.5 rounded-xl bg-slate-950/85 border border-white/30 text-[11px] font-bold text-white cursor-pointer"
@@ -975,6 +1009,22 @@ export function SingleScreenMode({
                   onGameStateChange={handleGameStateChange}
                   variant="2d"
                   onSwitchVariant={() => switchGameClean('super-goalkeeper')}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'moko-basket' ? (
+                <MokoBasketGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'moko-laberinto' ? (
+                <MokoLaberintoGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'topo-loco' ? (

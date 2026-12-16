@@ -555,6 +555,100 @@ class SoundEffectsEngine {
     osc.start(now);
     osc.stop(now + 0.18);
   }
+
+  public playBallGrab(): void {
+    this.playTone(340, 0.06, 'sine', 0.12, 0);
+    this.playTone(510, 0.08, 'triangle', 0.11, 0.03);
+  }
+
+  public playBasketThrow(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.13);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.15, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  public playRimClank(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(360, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.11);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  public playBasketSwish(isClean = false, isGolden = false): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Soft net swish noise burst
+    const sampleRate = ctx.sampleRate;
+    const len = Math.floor(sampleRate * 0.18);
+    const buffer = ctx.createBuffer(1, len, sampleRate);
+    const ch = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2400, now);
+    filter.Q.setValueAtTime(1.4, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.18, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.19);
+
+    // Joyful arcade chime
+    this.playTone(587.33, 0.08, 'triangle', 0.16, 0);
+    this.playTone(880, 0.1, 'triangle', 0.17, 0.06);
+    if (isClean || isGolden) {
+      this.playTone(1174.66, 0.18, 'sine', 0.18, 0.12);
+    }
+    if (isGolden) {
+      this.playTone(1479.98, 0.22, 'triangle', 0.14, 0.18);
+    }
+  }
+
+  public playMazeKeyPickup(): void {
+    this.playTone(659.25, 0.08, 'triangle', 0.16, 0);
+    this.playTone(880.0, 0.09, 'triangle', 0.16, 0.07);
+    this.playTone(1174.66, 0.11, 'sine', 0.18, 0.14);
+    this.playTone(1567.98, 0.22, 'triangle', 0.15, 0.21);
+  }
+
+  public playMazeClear(): void {
+    this.playTone(523.25, 0.09, 'triangle', 0.16, 0);
+    this.playTone(659.25, 0.09, 'triangle', 0.16, 0.075);
+    this.playTone(783.99, 0.09, 'triangle', 0.16, 0.15);
+    this.playTone(1046.5, 0.12, 'triangle', 0.18, 0.225);
+    this.playTone(1318.51, 0.28, 'sine', 0.19, 0.31);
+  }
 }
 
 export const soundFx = new SoundEffectsEngine();

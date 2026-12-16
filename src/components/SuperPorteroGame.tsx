@@ -230,12 +230,14 @@ export function SuperPorteroGame({
     setBestScore(loadMokoProgress().records[gameId]?.bestScore ?? 0);
   }, [gameId]);
   const [cueBanner, setCueBanner] = useState<{ text: string; tone: 'save' | 'gold' | 'goal' } | null>(null);
+  const [nightMode, setNightMode] = useState(false);
   const [handsConnected, setHandsConnected] = useState(false);
   const [webglError, setWebglError] = useState(false);
 
   const phaseRef = useRef<Phase>('READY');
   const porteroModeRef = useRef<PorteroMode>('match');
   const gameIdRef = useRef<GameId>(gameId);
+  const nightModeRef = useRef(false);
   const playerCountRef = useRef<1 | 2>(playerCount);
   const onGameStateRef = useRef(onGameStateChange);
   const externalPausedRef = useRef<boolean>(externalPaused);
@@ -319,13 +321,16 @@ export function SuperPorteroGame({
   const cueTimerRef = useRef<number | null>(null);
   const recordedFinishRef = useRef(false);
 
-  const showBanner = useCallback((text: string, tone: 'save' | 'gold' | 'goal') => {
-    setCueBanner({ text, tone });
-    if (cueTimerRef.current) window.clearTimeout(cueTimerRef.current);
-    cueTimerRef.current = window.setTimeout(() => {
-      setCueBanner(null);
-    }, 950);
-  }, []);
+  const showBanner = useCallback(
+    (text: string, tone: 'save' | 'gold' | 'goal', durationMs = 950) => {
+      setCueBanner({ text, tone });
+      if (cueTimerRef.current) window.clearTimeout(cueTimerRef.current);
+      cueTimerRef.current = window.setTimeout(() => {
+        setCueBanner(null);
+      }, durationMs);
+    },
+    [],
+  );
 
   useEffect(() => {
     worldRef.current?.setPlayerColors(playerCount);
@@ -401,11 +406,12 @@ export function SuperPorteroGame({
   const startGameImmediate = useCallback(() => {
     const isTraining = porteroModeRef.current === 'training';
     const initialSec = isTraining ? 0 : ROUND_SEC;
+    const hasStrikers = variant === 'strikers' || variant === '2d';
     ballsRef.current = [];
     pendingShotsRef.current = [];
     nextStrikerRef.current = 0;
     worldRef.current?.resetStrikers();
-    spawnTimerRef.current = variant === 'strikers' ? 0.15 : 0.65;
+    spawnTimerRef.current = hasStrikers ? 0.15 : 0.65;
     remainingRef.current = initialSec;
     saves1Ref.current = 0;
     saves2Ref.current = 0;
@@ -413,6 +419,7 @@ export function SuperPorteroGame({
     goalsConcededRef.current = 0;
     comboRef.current = 0;
     recordedFinishRef.current = false;
+    nightModeRef.current = false;
 
     setRemainingSec(initialSec);
     setSavesP1(0);
@@ -421,6 +428,7 @@ export function SuperPorteroGame({
     setGoalsConceded(0);
     setCombo(0);
     setCueBanner(null);
+    setNightMode(false);
 
     phaseRef.current = 'PLAYING';
     setPhase('PLAYING');
@@ -607,6 +615,10 @@ export function SuperPorteroGame({
     const mount = mountRef.current;
     if (!mount) return;
 
+    const hasStrikers = variant === 'strikers' || variant === '2d';
+    nightModeRef.current = false;
+    setNightMode(false);
+
     let world: PorteroWorld3D;
     try {
       world = new PorteroWorld3D(
@@ -616,7 +628,7 @@ export function SuperPorteroGame({
           setWebglError(true);
         },
         variant === '2d' ? 'image-backdrop' : 'full-3d',
-        variant === 'strikers',
+        hasStrikers,
       );
       worldRef.current = world;
     } catch {
@@ -666,19 +678,29 @@ export function SuperPorteroGame({
     };
 
     const spawnBall = () => {
-      const totalScore = saves1Ref.current + saves2Ref.current;
+      const totalScore =
+        saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
       const difficulty = clamp(totalScore / 18, 0, 1);
-      const isGolden = Math.random() < 0.16;
+      const isNightChallenge = totalScore >= 25;
+      const nightBoost = isNightChallenge ? clamp((totalScore - 25) / 20, 0.25, 1) : 0;
+      const isGolden = Math.random() < (isNightChallenge ? 0.22 : 0.16);
 
-      // Launch from around the penalty area / midfield toward a random spot in the goal mouth
+      // Launch from around the penalty area / midfield toward a spot in the goal mouth
       const startX = (Math.random() - 0.5) * 4.4;
       const startY = 0.5 + Math.random() * 0.55;
-      const targetX = (Math.random() - 0.5) * 5.2;
+      const rawAim = Math.random() * 2 - 1;
+      const cornerBias = isNightChallenge
+        ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.68)
+        : rawAim;
+      const targetX = cornerBias * (isNightChallenge ? 2.85 : 2.6);
       const targetY = 0.65 + Math.random() * 2.05;
 
       const travelTime =
-        (isGolden ? 1.05 : 1.38) - difficulty * 0.32 + (Math.random() - 0.5) * 0.14;
-      const clampedT = clamp(travelTime, 0.85, 1.55);
+        (isGolden ? 1.05 : 1.38) -
+        difficulty * 0.32 -
+        nightBoost * 0.2 +
+        (Math.random() - 0.5) * 0.12;
+      const clampedT = clamp(travelTime, isNightChallenge ? 0.66 : 0.85, 1.55);
       launchBallFrom(startX, startY, BALL_START_Z, targetX, targetY, clampedT, isGolden);
     };
 
@@ -693,9 +715,12 @@ export function SuperPorteroGame({
       const strikerIndex = primaryBusy ? secondary : primary;
       nextStrikerRef.current = strikerIndex === 0 ? 1 : 0;
 
-      const totalScore = saves1Ref.current + saves2Ref.current;
+      const totalScore =
+        saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
       const difficulty = clamp(totalScore / 18, 0, 1);
-      const isGolden = Math.random() < 0.18;
+      const isNightChallenge = totalScore >= 25;
+      const nightBoost = isNightChallenge ? clamp((totalScore - 25) / 20, 0.25, 1) : 0;
+      const isGolden = Math.random() < (isNightChallenge ? 0.22 : 0.18);
 
       const ballX =
         strikerIndex === 0
@@ -703,14 +728,25 @@ export function SuperPorteroGame({
           : 0.5 + Math.random() * 2.65;
       const ballZ = -11.6 - Math.random() * 2.4;
       const ballY = 0.44;
-      const targetX = (Math.random() - 0.5) * 5.2;
+      const rawAim = Math.random() * 2 - 1;
+      const cornerBias = isNightChallenge
+        ? Math.sign(rawAim || 1) * Math.pow(Math.abs(rawAim), 0.68)
+        : rawAim;
+      const targetX = cornerBias * (isNightChallenge ? 2.85 : 2.6);
       const targetY = 0.65 + Math.random() * 2.05;
       const travelTime = clamp(
-        (isGolden ? 1.02 : 1.32) - difficulty * 0.3 + (Math.random() - 0.5) * 0.12,
-        0.82,
+        (isGolden ? 1.02 : 1.32) -
+          difficulty * 0.3 -
+          nightBoost * 0.2 +
+          (Math.random() - 0.5) * 0.1,
+        isNightChallenge ? 0.64 : 0.82,
         1.48,
       );
-      const windupSec = clamp((isGolden ? 0.72 : 0.58) - difficulty * 0.15, 0.38, 0.76);
+      const windupSec = clamp(
+        (isGolden ? 0.72 : 0.58) - difficulty * 0.15 - nightBoost * 0.12,
+        isNightChallenge ? 0.28 : 0.38,
+        0.76,
+      );
 
       pending.push({
         strikerIndex,
@@ -883,19 +919,25 @@ export function SuperPorteroGame({
         if (roundActive) {
           spawnTimerRef.current -= dt;
           if (spawnTimerRef.current <= 0) {
-            const pace = clamp(1 - (saves1Ref.current + saves2Ref.current) * 0.025, 0.58, 1);
-            if (variant === 'strikers') {
+            const totalNow =
+              saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
+            const isNightChallenge = totalNow >= 25;
+            const nightBoost = isNightChallenge ? clamp((totalNow - 25) / 20, 0.25, 1) : 0;
+            const pace = isNightChallenge
+              ? clamp(0.58 - nightBoost * 0.18, 0.38, 0.58)
+              : clamp(1 - totalNow * 0.025, 0.58, 1);
+            if (hasStrikers) {
               const scheduled = scheduleStrikerShot();
               spawnTimerRef.current = scheduled
                 ? (1.02 + Math.random() * 0.45) * pace
-                : 0.18;
+                : 0.16;
             } else {
               spawnBall();
               spawnTimerRef.current = (1.15 + Math.random() * 0.55) * pace;
             }
           }
 
-          if (variant === 'strikers') {
+          if (hasStrikers) {
             const pending = pendingShotsRef.current;
             for (let i = pending.length - 1; i >= 0; i--) {
               const shot = pending[i];
@@ -990,17 +1032,27 @@ export function SuperPorteroGame({
                     GLOVE_PLANE_Z,
                     b.isGolden ? '#FACC15' : savedByP2 ? '#FF3B24' : '#38BDF8',
                   );
-                  if (variant === 'strikers') world.notifyStrikerOutcome('saved');
+                  if (hasStrikers) world.notifyStrikerOutcome('saved');
                   soundFx.playGoalSave();
-                  const playerTag = playerCountRef.current === 2 ? (savedByP2 ? ' J2' : ' J1') : '';
-                  showBanner(
-                    b.isGolden
-                      ? `¡BALÓN DE ORO${playerTag}! +2`
-                      : comboRef.current >= 3
-                        ? `¡PARADÓN${playerTag} x${comboRef.current}!`
-                        : `¡PARADA${playerTag}! +1`,
-                    b.isGolden ? 'gold' : 'save',
-                  );
+
+                  const totalSavesNow =
+                    saves1Ref.current + (playerCountRef.current === 2 ? saves2Ref.current : 0);
+                  const justTriggeredNight = !nightModeRef.current && totalSavesNow >= 25;
+                  if (justTriggeredNight) {
+                    nightModeRef.current = true;
+                    setNightMode(true);
+                    showBanner('🌙 ¡SE HIZO DE NOCHE! · ¡FOCOS ENCENDIDOS!', 'gold', 2600);
+                  } else {
+                    const playerTag = playerCountRef.current === 2 ? (savedByP2 ? ' J2' : ' J1') : '';
+                    showBanner(
+                      b.isGolden
+                        ? `¡BALÓN DE ORO${playerTag}! +2`
+                        : comboRef.current >= 3
+                          ? `¡PARADÓN${playerTag} x${comboRef.current}!`
+                          : `¡PARADA${playerTag}! +1`,
+                      b.isGolden ? 'gold' : 'save',
+                    );
+                  }
                 }
               }
 
@@ -1014,7 +1066,7 @@ export function SuperPorteroGame({
                 setGoalsConceded(goalsConcededRef.current);
 
                 world.triggerGoalFlash();
-                if (variant === 'strikers') world.notifyStrikerOutcome('goal');
+                if (hasStrikers) world.notifyStrikerOutcome('goal');
                 soundFx.playObstacleBonk();
 
                 if (isTraining) {
@@ -1073,6 +1125,7 @@ export function SuperPorteroGame({
         nowMs: now,
         dtSec: dt,
         freezeStrikers: phaseRef.current === 'PAUSED' || externalPausedRef.current,
+        isNightMode: nightModeRef.current,
       });
 
       rafId = requestAnimationFrame(tick);
@@ -1105,25 +1158,37 @@ export function SuperPorteroGame({
     <div
       onPointerMove={handlePointerMove}
       onPointerDown={handlePointerMove}
-      className={
+      className={`${
         fullscreenLayout
-          ? 'relative w-full h-full bg-[#38BDF8] overflow-hidden select-none touch-none'
-          : 'relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-[#93C5FD]/60 bg-[#38BDF8] shadow-2xl select-none touch-none'
-      }
+          ? 'relative w-full h-full overflow-hidden select-none touch-none'
+          : 'relative w-full aspect-video min-h-[380px] max-h-[78vh] rounded-3xl overflow-hidden border-4 border-[#93C5FD]/60 shadow-2xl select-none touch-none'
+      } transition-colors duration-1000 ${nightMode ? 'bg-[#020617]' : 'bg-[#38BDF8]'}`}
     >
-      {/* Illustrated Stadium Backdrop (Version 2) */}
+      {/* Illustrated Stadium Backdrop (Version 2) + Dynamic Night Scrim at 25+ Saves */}
       {variant === '2d' && (
-        <img
-          src="/assets/aistudio/Estadio_de_f_tbol_colorido_bajo_cielo_azul_12316cd4.png"
-          alt=""
-          aria-hidden="true"
-          decoding="async"
-          className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center"
-        />
+        <>
+          <img
+            src="/assets/aistudio/Estadio_de_f_tbol_colorido_bajo_cielo_azul_12316cd4.png"
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            className={`pointer-events-none absolute inset-0 w-full h-full object-cover object-center transition-all duration-1000 ${
+              nightMode
+                ? 'brightness-[0.26] contrast-125 saturate-75 hue-rotate-[190deg]'
+                : ''
+            }`}
+          />
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 bg-gradient-to-b from-[#020617]/85 via-[#0f172a]/70 to-[#020617]/75 transition-opacity duration-1000 ${
+              nightMode ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        </>
       )}
 
-      {/* Full-bleed First-Person 3D Moko Stadium + Crowd + Balls + Transparent Gloves */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      {/* Full-bleed First-Person 3D Moko Stadium + Crowd + Floodlights + Strikers + Balls + Transparent Gloves */}
+      <div ref={mountRef} className="absolute inset-0 z-[1] w-full h-full" />
 
       {/* WebGL fallback notice if unavailable */}
       {webglError && (
@@ -1184,8 +1249,13 @@ export function SuperPorteroGame({
           )}
         </div>
 
-        {/* Top-Right: Yellow Stopwatch + Training Finish / Pause Button */}
+        {/* Top-Right: Night Badge (25+) + Yellow Stopwatch + Training Finish / Pause Button */}
         <div className="flex items-center gap-2 sm:gap-3">
+          {nightMode && phase === 'PLAYING' && (
+            <div className="hidden sm:flex items-center gap-1.5 bg-[#090D1E]/90 border-2 border-[#FACC15] text-[#FEF08A] rounded-full px-3.5 py-1.5 font-cartoon text-xs font-bold shadow-[0_4px_0_#000000]">
+              <span>🌙 NOCHE · FOCOS ON</span>
+            </div>
+          )}
           <div className="relative flex items-center bg-gradient-to-b from-[#1D6BFF] to-[#0044CC] border-[3px] border-[#93C5FD] rounded-full pl-11 pr-5 py-1.5 shadow-[0_5px_0_#002280]">
             <svg
               viewBox="0 0 44 48"
@@ -1347,7 +1417,7 @@ export function SuperPorteroGame({
                 {variant === 'strikers'
                   ? 'Chutadores Moko en el Campo · Récord: '
                   : variant === '2d'
-                    ? 'Estadio Imagen + Público Animado · Récord: '
+                    ? 'Estadio Imagen + Chutadores Moko + Focos Nocturnos · Récord: '
                     : 'Primera Persona 100% 3D · Récord: '}
                 {bestScore} paradas
               </div>
@@ -1357,6 +1427,12 @@ export function SuperPorteroGame({
                     ¡Duelo directo contra <strong>Moko Azul y Moko Rojo</strong>! Chutan desde el
                     fondo del campo con carreras y tiros especiales: sigue su animación y coloca tus{' '}
                     <strong>guantes</strong> para parar cada balón.
+                  </>
+                ) : variant === '2d' ? (
+                  <>
+                    ¡Duelo contra <strong>Moko Azul y Moko Rojo</strong> con público animado y torres de
+                    luz! Al llegar a <strong>25 paradas</strong> se hace de noche, se encienden los focos
+                    y los tiros van más rápidos y escondidos.
                   </>
                 ) : (
                   <>
