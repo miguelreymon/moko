@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   type CartoonMaterial,
   computeCappedRenderSize,
@@ -80,6 +81,14 @@ interface AnimatedGateVisual {
 interface AnimatedBalloonVisual {
   group: THREE.Group;
   baseY: number;
+  phase: number;
+}
+
+interface AnimatedDinoCameo {
+  group: THREE.Group;
+  baseY: number;
+  baseRotY: number;
+  baseScale: number;
   phase: number;
 }
 
@@ -665,6 +674,7 @@ export class RemoWorld3D {
   private ripples: WaterRippleRing[] = [];
   private clouds: THREE.Group[] = [];
   private balloons: AnimatedBalloonVisual[] = [];
+  private dinoCameos: AnimatedDinoCameo[] = [];
   private gateVisuals: AnimatedGateVisual[] = [];
   private riverGates: RiverGateDef[] = [];
   private flags: Array<{ mesh: THREE.Mesh; baseRotY: number; phase: number }> = [];
@@ -772,6 +782,7 @@ export class RemoWorld3D {
     this.buildRiverAndBanks();
     this.buildScenicLandscape();
     this.buildThematicZonesAndGates();
+    this.loadDinosaurCameos();
 
     // First-Person Boat Bow & Paddles
     this.boatRig = createMokoBoatBowGroup(this.isTwoPlayers);
@@ -1646,6 +1657,116 @@ export class RemoWorld3D {
     });
   }
 
+  private loadDinosaurCameos(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      '/models/dino-friend-tv.glb',
+      (gltf) => {
+        if (this.disposed) {
+          gltf.scene.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (mesh.isMesh) {
+              mesh.geometry?.dispose();
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              mats.forEach((m) => {
+                if (m) {
+                  const std = m as THREE.MeshStandardMaterial;
+                  std.map?.dispose();
+                  m.dispose();
+                }
+              });
+            }
+          });
+          return;
+        }
+
+        const template = gltf.scene;
+        template.updateMatrixWorld(true);
+
+        // Normalize model height (~3.8m) and shift feet cleanly to y = 0
+        const box = new THREE.Box3().setFromObject(template);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+
+        const maxDim = Math.max(0.01, size.y, size.x, size.z);
+        const normScale = 3.8 / maxDim;
+
+        const baseHolder = new THREE.Group();
+        template.scale.multiplyScalar(normScale);
+        template.position.set(
+          -center.x * normScale,
+          -box.min.y * normScale,
+          -center.z * normScale,
+        );
+
+        template.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          if (mesh.geometry) this.trackedGeos.push(mesh.geometry);
+          const orig = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          const std = orig as THREE.MeshStandardMaterial | undefined;
+          const tex = std?.map ?? null;
+          if (tex) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            this.trackedTextures.push(tex);
+          }
+          const toonMat = this.trackMat(
+            createCartoonMaterial({
+              map: tex ?? undefined,
+              color: tex ? 0xffffff : 0x4ade80,
+              roughness: 0.72,
+              metalness: 0.02,
+            }),
+          );
+          if (orig && orig !== toonMat) orig.dispose();
+          mesh.material = toonMat;
+          mesh.userData.__noOutline = true;
+        });
+
+        baseHolder.add(template);
+
+        // Place 3 cheerful dinosaurs on riverbanks facing the canoe path
+        const spots = [
+          { u: 0.075, side: -1, distOut: RIVER_HALF_WIDTH + 3.8, scale: 1.05, y: 0.35 },
+          { u: 0.315, side: -1, distOut: RIVER_HALF_WIDTH + 4.4, scale: 1.15, y: 0.4 },
+          { u: 0.64, side: 1, distOut: RIVER_HALF_WIDTH + 4.2, scale: 1.0, y: 0.38 },
+        ];
+        const pt = new THREE.Vector3();
+        const tan = new THREE.Vector3();
+        const right = new THREE.Vector3();
+
+        spots.forEach((sp, idx) => {
+          this.riverCurve.getPointAt(sp.u, pt);
+          this.riverCurve.getTangentAt(sp.u, tan);
+          tan.y = 0;
+          tan.normalize();
+          right.crossVectors(tan, _vUp).normalize();
+
+          const clone = idx === 0 ? baseHolder : baseHolder.clone(true);
+          clone.position.copy(pt).addScaledVector(right, sp.side * sp.distOut);
+          clone.position.y = sp.y;
+          clone.lookAt(pt.x, sp.y, pt.z);
+          clone.scale.setScalar(sp.scale);
+
+          this.scene.add(clone);
+          this.dinoCameos.push({
+            group: clone,
+            baseY: sp.y,
+            baseRotY: clone.rotation.y,
+            baseScale: sp.scale,
+            phase: idx * 1.7,
+          });
+        });
+      },
+      undefined,
+      () => {
+        // Non-blocking optional scenery cameo if asset cannot be fetched
+      },
+    );
+  }
+
   public spawnWaterSplash(side: 'left' | 'right', strength = 1): void {
     if (this.disposed) return;
     const xSign = side === 'left' ? -1 : 1;
@@ -1818,6 +1939,13 @@ export class RemoWorld3D {
       const b = this.balloons[i];
       b.group.position.y = b.baseY + Math.sin(nowMs * 0.0014 + b.phase) * 1.1;
       b.group.rotation.z = Math.sin(nowMs * 0.0011 + b.phase) * 0.06;
+    }
+    for (let i = 0; i < this.dinoCameos.length; i++) {
+      const d = this.dinoCameos[i];
+      const hop = Math.abs(Math.sin(nowMs * 0.0032 + d.phase)) * 0.28;
+      d.group.position.y = d.baseY + hop;
+      d.group.rotation.y = d.baseRotY + Math.sin(nowMs * 0.0018 + d.phase) * 0.22;
+      d.group.rotation.z = Math.sin(nowMs * 0.0032 + d.phase) * 0.05;
     }
     for (let i = 0; i < this.gateVisuals.length; i++) {
       const g = this.gateVisuals[i];
