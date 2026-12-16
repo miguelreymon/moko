@@ -1416,7 +1416,7 @@ export function FruitSaberGame({
       )}
 
       {/* FINISHED OVERLAY */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_#002A80]">
             <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-400 text-white flex items-center justify-center shadow-[0_4px_0_#B45309]">

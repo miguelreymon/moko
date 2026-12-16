@@ -30,13 +30,13 @@ const ART_RATIO = ART_W / ART_H;
 
 function computeStageSize(compact: boolean): { width: number; height: number } {
   if (typeof window === 'undefined') {
-    return compact ? { width: 576, height: 384 } : { width: 896, height: 597 };
+    return compact ? { width: 390, height: 260 } : { width: 560, height: 373 };
   }
-  const vw = Math.max(260, window.innerWidth - (compact ? 24 : 40));
-  const vh = Math.max(200, window.innerHeight - (compact ? 24 : 40));
-  const maxW = compact ? Math.min(vw, 576) : Math.min(vw, 940);
-  const maxH = vh * 0.9;
-  const width = Math.max(240, Math.min(maxW, maxH * ART_RATIO));
+  const vw = Math.max(240, window.innerWidth - (compact ? 24 : 40));
+  const vh = Math.max(180, window.innerHeight - (compact ? 24 : 40));
+  const maxW = compact ? Math.min(vw, 390) : Math.min(vw, 560);
+  const maxH = vh * (compact ? 0.58 : 0.64);
+  const width = Math.max(230, Math.min(maxW, maxH * ART_RATIO));
   const height = width / ART_RATIO;
   return {
     width: Math.round(width),
@@ -77,14 +77,16 @@ export function MokoPlayAgainModal({
     };
   }, [compact]);
 
-  const isNarrow = stageSize.width < 520;
+  const isCompact = stageSize.width < 460;
+  const isMedium = !isCompact && stageSize.width < 700;
+  const longScore = scoreText.length > 5;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="¡Genial! ¿Jugar otra vez?"
-      className="fixed inset-0 z-[90] bg-[#061529]/82 flex items-center justify-center p-2 sm:p-4 select-none animate-victory-fade"
+      className="fixed inset-0 z-[90] bg-[#061529]/72 flex items-center justify-center p-2 sm:p-4 select-none animate-victory-fade"
     >
       {/* Ambient celebratory radial aura behind modal (no CSS blur filter so Smart TV WebGL layers stay intact) */}
       <div
@@ -108,12 +110,12 @@ export function MokoPlayAgainModal({
         {/* Subtle animated celebration sparkles around the crown & mascots */}
         <Sparkles
           aria-hidden="true"
-          className="pointer-events-none absolute -top-2 left-[14%] w-7 h-7 sm:w-10 sm:h-10 text-[#FDE047] animate-victory-sparkle"
+          className="pointer-events-none absolute -top-2 left-[14%] w-6 h-6 sm:w-8 sm:h-8 text-[#FDE047] animate-victory-sparkle"
         />
         <Sparkles
           aria-hidden="true"
           style={{ animationDelay: '-0.85s' }}
-          className="pointer-events-none absolute top-[6%] right-[12%] w-6 h-6 sm:w-9 sm:h-9 text-[#38BDF8] animate-victory-sparkle"
+          className="pointer-events-none absolute top-[6%] right-[12%] w-5 h-5 sm:w-7 sm:h-7 text-[#38BDF8] animate-victory-sparkle"
         />
 
         {!imgError ? (
@@ -146,27 +148,53 @@ export function MokoPlayAgainModal({
                 height: `${(156 / ART_H) * 100}%`,
               }}
               className={`pointer-events-none absolute ${
-                isNarrow ? 'rounded-[14px] border-[2px] px-2 gap-2' : 'rounded-[26px] border-[3px] px-5 gap-4'
+                isCompact
+                  ? 'rounded-[11px] border-[2px] px-1.5 gap-1.5'
+                  : isMedium
+                    ? 'rounded-[16px] border-[2px] px-3 gap-2.5'
+                    : 'rounded-[24px] border-[3px] px-4 gap-3.5'
               } bg-gradient-to-b from-[#FFFDF7] to-[#FFF6DA] border-[#F6C343] shadow-[inset_0_2px_0_rgba(255,255,255,0.9),0_3px_0_rgba(217,119,6,0.2)] flex items-center justify-center`}
             >
               <div
                 className={`${
-                  isNarrow ? 'w-8 h-8 rounded-xl' : 'w-14 h-14 rounded-2xl'
+                  isCompact
+                    ? 'w-6 h-6 rounded-lg'
+                    : isMedium
+                      ? 'w-9 h-9 rounded-xl'
+                      : 'w-12 h-12 rounded-2xl'
                 } bg-gradient-to-b from-[#FDE047] to-[#F59E0B] border-2 border-white shadow-[0_3px_0_#B45309] flex items-center justify-center shrink-0`}
               >
-                <Trophy className={isNarrow ? 'w-4 h-4 text-[#78350F]' : 'w-8 h-8 text-[#78350F]'} />
+                <Trophy
+                  className={
+                    isCompact
+                      ? 'w-3.5 h-3.5 text-[#78350F]'
+                      : isMedium
+                        ? 'w-5 h-5 text-[#78350F]'
+                        : 'w-7 h-7 text-[#78350F]'
+                  }
+                />
               </div>
-              <div className={`min-w-0 ${isNarrow ? 'text-center' : 'text-left'}`}>
+              <div className={`min-w-0 ${isCompact ? 'text-center' : 'text-left'}`}>
                 <div
                   className={`font-cartoon ${
-                    isNarrow ? 'text-[10px]' : 'text-base'
+                    isCompact ? 'text-[9px]' : isMedium ? 'text-xs' : 'text-sm'
                   } font-bold text-[#0033AA] leading-none truncate`}
                 >
                   {scoreLabel}
                 </div>
                 <div
                   className={`font-cartoon ${
-                    isNarrow ? 'text-base' : 'text-4xl'
+                    isCompact
+                      ? longScore
+                        ? 'text-xs'
+                        : 'text-sm'
+                      : isMedium
+                        ? longScore
+                          ? 'text-base'
+                          : 'text-xl'
+                        : longScore
+                          ? 'text-2xl'
+                          : 'text-3xl'
                   } font-extrabold text-[#002277] leading-tight tabular-nums truncate`}
                 >
                   {scoreText}
@@ -183,27 +211,43 @@ export function MokoPlayAgainModal({
                 height: `${(156 / ART_H) * 100}%`,
               }}
               className={`pointer-events-none absolute ${
-                isNarrow ? 'rounded-[14px] border-[2px] px-2 gap-2' : 'rounded-[26px] border-[3px] px-5 gap-4'
+                isCompact
+                  ? 'rounded-[11px] border-[2px] px-1.5 gap-1.5'
+                  : isMedium
+                    ? 'rounded-[16px] border-[2px] px-3 gap-2.5'
+                    : 'rounded-[24px] border-[3px] px-4 gap-3.5'
               } bg-gradient-to-b from-[#FFFDF7] to-[#FFF6DA] border-[#F6C343] shadow-[inset_0_2px_0_rgba(255,255,255,0.9),0_3px_0_rgba(217,119,6,0.2)] flex items-center justify-center`}
             >
               <div
                 className={`${
-                  isNarrow ? 'w-8 h-8 rounded-xl' : 'w-14 h-14 rounded-2xl'
+                  isCompact
+                    ? 'w-6 h-6 rounded-lg'
+                    : isMedium
+                      ? 'w-9 h-9 rounded-xl'
+                      : 'w-12 h-12 rounded-2xl'
                 } bg-gradient-to-b from-[#38BDF8] to-[#0284C7] border-2 border-white shadow-[0_3px_0_#0369A1] flex items-center justify-center shrink-0`}
               >
-                <ShieldCheck className={isNarrow ? 'w-4 h-4 text-white' : 'w-8 h-8 text-white'} />
+                <ShieldCheck
+                  className={
+                    isCompact
+                      ? 'w-3.5 h-3.5 text-white'
+                      : isMedium
+                        ? 'w-5 h-5 text-white'
+                        : 'w-7 h-7 text-white'
+                  }
+                />
               </div>
-              <div className={`min-w-0 ${isNarrow ? 'text-center' : 'text-left'}`}>
+              <div className={`min-w-0 ${isCompact ? 'text-center' : 'text-left'}`}>
                 <div
                   className={`font-cartoon ${
-                    isNarrow ? 'text-[10px]' : 'text-base'
+                    isCompact ? 'text-[9px]' : isMedium ? 'text-xs' : 'text-sm'
                   } font-bold text-[#0033AA] leading-none truncate`}
                 >
                   {rightLabel}
                 </div>
                 <div
                   className={`font-cartoon ${
-                    isNarrow ? 'text-base' : 'text-4xl'
+                    isCompact ? 'text-sm' : isMedium ? 'text-xl' : 'text-3xl'
                   } font-extrabold text-[#002277] leading-tight tabular-nums truncate`}
                 >
                   {rightValue}

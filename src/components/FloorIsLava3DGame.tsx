@@ -1204,7 +1204,7 @@ export function FloorIsLava3DGame({
       )}
 
       {/* Finish Overlay */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/65">
           <div className="animate-pop-in bg-slate-900 text-white border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full text-center shadow-2xl space-y-4">
             <div className="text-4xl">🏆</div>

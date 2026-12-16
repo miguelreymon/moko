@@ -748,7 +748,7 @@ export function CartoonJumpGame({
         </div>
       )}
 
-      {status === 'FINISHED' && !isCountingDown && (
+      {status === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-white text-slate-900 border-4 border-slate-900 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-[0_8px_0_#0f172a] space-y-5">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">

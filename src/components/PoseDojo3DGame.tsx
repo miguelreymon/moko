@@ -1082,7 +1082,7 @@ export function PoseDojo3DGame({
       )}
 
       {/* FINISHED Podium Overlay */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-20 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF8] border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_#002A80]">
             <div className="text-5xl">🏆</div>

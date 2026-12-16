@@ -797,7 +797,7 @@ export function QueNoTePilleGame({
 
       <GameCountdownOverlay seconds={countdownSec} />
 
-      {phase !== 'PLAYING' && !isCountingDown && (
+      {(phase === 'READY' || (phase === 'FINISHED' && !onGameStateChange)) && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-white text-slate-900 border-4 border-orange-400 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-2xl">
             <div className="inline-flex items-center gap-2 bg-red-600 text-white font-display font-extrabold text-sm px-4 py-1 rounded-full">

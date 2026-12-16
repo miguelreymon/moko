@@ -1818,7 +1818,7 @@ export function JurassicEscapeGame({
       )}
 
       {/* Finish Overlay (Escaped vs Caught) */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !onGameStateChange && (
         <div className="absolute inset-0 z-20 bg-slate-950/70 flex items-center justify-center p-4">
           <div className="bg-[#FFF8E7] border-4 border-white rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_0_rgba(15,23,42,0.4)]">
             <div className="text-4xl">{outcome === 'caught' ? '🦖' : '🏛️'}</div>

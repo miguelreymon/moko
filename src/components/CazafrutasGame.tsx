@@ -1295,7 +1295,7 @@ export function CazafrutasGame({
       )}
 
       {/* Finished Modal */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="animate-pop-in bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-3xl p-6 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#002B80] space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-amber-300 border-3 border-slate-900 mx-auto flex items-center justify-center text-slate-900">

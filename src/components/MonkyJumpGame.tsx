@@ -1027,7 +1027,7 @@ export function MonkyJumpGame({
       )}
 
       {/* Finished Celebration Modal */}
-      {status === 'FINISHED' && !isCountingDown && (
+      {status === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-[#18181B]/30">
           <div className="animate-pop-in bg-[#FFFDF6] text-[#18181B] border-4 border-[#18181B] rounded-3xl p-6 sm:p-7 max-w-md w-full text-center shadow-[0_10px_0_#18181B] space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-[#FFD21F] border-3 border-[#18181B] mx-auto flex items-center justify-center text-[#18181B]">

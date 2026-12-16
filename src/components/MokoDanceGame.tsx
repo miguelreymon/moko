@@ -816,7 +816,7 @@ export function MokoDanceGame({
       <GameCountdownOverlay seconds={countdownSec} />
 
       {/* READY / FINISHED Modal (Solid cards, zero backdrop-blur over WebGL) */}
-      {(phase === 'READY' || phase === 'FINISHED') && !isCountingDown && (
+      {(phase === 'READY' || (phase === 'FINISHED' && !onGameStateChange)) && !isCountingDown && (
         <div className="absolute inset-0 z-30 bg-slate-950/65 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF5] text-slate-900 border-4 border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-[0_12px_0_#002B80]">
             <div className="inline-flex items-center gap-2 bg-[#1166FF] text-white font-cartoon font-extrabold text-sm px-4 py-1.5 rounded-full border-2 border-white shadow">

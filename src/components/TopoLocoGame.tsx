@@ -1196,7 +1196,7 @@ export function TopoLocoGame({
       )}
 
       {/* FINISHED SCREEN */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#061529]/60 flex items-center justify-center p-4"

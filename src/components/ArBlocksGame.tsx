@@ -1697,7 +1697,7 @@ export function ArBlocksGame({
         )}
 
         {/* GAME OVER SCREEN (Moko Cartoon Card) */}
-        {phase === 'GAME_OVER' && (
+        {phase === 'GAME_OVER' && !onGameStateChange && (
           <div className="absolute inset-0 z-30 bg-[#061529]/65 flex items-center justify-center p-4">
             <div className="relative max-w-md w-full pt-8">
               <div className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 w-52 z-10">

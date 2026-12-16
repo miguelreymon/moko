@@ -1551,7 +1551,7 @@ export function SuperPorteroGame({
       )}
 
       {/* FINISHED SCREEN */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div className="absolute inset-0 z-30 bg-[#061529]/60 backdrop-blur-sm flex items-center justify-center p-4 animate-victory-fade">
           <div className="bg-[#FFFDF8] text-slate-900 border-[5px] border-[#0044CC] rounded-[32px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#002280] space-y-5 animate-victory-pop">
             <div>

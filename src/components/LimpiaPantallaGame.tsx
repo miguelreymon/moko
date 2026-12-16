@@ -1777,7 +1777,7 @@ export function LimpiaPantallaGame({
       )}
 
       {/* FINISHED SCREEN */}
-      {phase === 'FINISHED' && !isCountingDown && (
+      {phase === 'FINISHED' && !isCountingDown && !onGameStateChange && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#061529]/65 flex items-center justify-center p-4"

@@ -1722,7 +1722,7 @@ export function MokoLaberintoGame({
       )}
 
       {/* ==================== FINISHED OVERLAY ==================== */}
-      {phase === 'FINISHED' && (
+      {phase === 'FINISHED' && !onGameStateChange && (
         <div className="absolute inset-0 z-30 bg-slate-950/75 flex items-center justify-center p-4">
           <div className="bg-[#FFFDF5] border-[5px] border-[#F59E0B] rounded-[34px] p-6 sm:p-8 max-w-md w-full text-center shadow-[0_12px_0_#B45309] space-y-4">
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-100 border-4 border-amber-400 text-amber-600 mx-auto">
