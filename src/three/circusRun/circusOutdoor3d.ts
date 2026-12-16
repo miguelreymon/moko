@@ -69,11 +69,19 @@ export interface GiantTrampolineRig {
   starMesh: THREE.Mesh;
 }
 
+export interface AmbushClownRig {
+  root: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  head: THREE.Group;
+}
+
 export interface SkyTightropeRig {
   root: THREE.Group;
   farTowerZ: number;
   heightY: number;
   finishArch: THREE.Group;
+  ambushClown: AmbushClownRig;
   clouds: THREE.Group[];
 }
 
@@ -767,12 +775,68 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     clouds.push(cg);
   }
 
+  // Cheeky Ambush Clown waiting at the end of the Sky Tightrope to push you off!
+  const ambushRoot = new THREE.Group();
+  ambushRoot.position.set(0, heightY, farTowerZ + 3.2);
+  ambushRoot.visible = false;
+
+  const acBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.65, 0.85, 1.8, 12)), matPurple);
+  acBody.position.set(0, 0.95, 0);
+  const acCollar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.66, 0.16, 6, 16)), matYellow);
+  acCollar.rotation.x = Math.PI * 0.5;
+  acCollar.position.set(0, 1.85, 0);
+  ambushRoot.add(acBody, acCollar);
+
+  const acHead = new THREE.Group();
+  acHead.position.set(0, 2.45, 0);
+  const acSkull = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.62, 12, 10)), matWhite);
+  const acNose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.2, 8, 8)), matRed);
+  acNose.position.set(0, -0.02, 0.6);
+  const acHat = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.45, 0.95, 10)), matRed);
+  acHat.position.set(0, 0.92, 0);
+  const acSmile = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.28, 0.06, 6, 12, Math.PI)), matRed);
+  acSmile.position.set(0, -0.18, 0.52);
+  acSmile.rotation.z = Math.PI;
+  acHead.add(acSkull, acNose, acHat, acSmile);
+  for (const sx of [-1, 1] as const) {
+    const acEye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.1, 6, 6)), matDark);
+    acEye.position.set(sx * 0.22, 0.16, 0.55);
+    const acHair = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.32, 8, 8)), matOrange);
+    acHair.position.set(sx * 0.64, 0.1, -0.05);
+    acHead.add(acEye, acHair);
+  }
+  ambushRoot.add(acHead);
+
+  const makeAmbushArm = (side: -1 | 1): THREE.Group => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.85, 1.65, 0.15);
+    const sleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.25, 8)), matRed);
+    sleeve.rotation.x = Math.PI * 0.5;
+    sleeve.position.set(0, 0, 0.65);
+    const glove = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.38, 10, 8)), matWhite);
+    glove.position.set(0, 0, 1.35);
+    arm.add(sleeve, glove);
+    return arm;
+  };
+  const acLeftArm = makeAmbushArm(-1);
+  const acRightArm = makeAmbushArm(1);
+  ambushRoot.add(acLeftArm, acRightArm);
+  skyRoot.add(ambushRoot);
+
+  const ambushClown: AmbushClownRig = {
+    root: ambushRoot,
+    leftArm: acLeftArm,
+    rightArm: acRightArm,
+    head: acHead,
+  };
+
   outdoorRoot.add(skyRoot);
   const skyTightrope: SkyTightropeRig = {
     root: skyRoot,
     farTowerZ,
     heightY,
     finishArch: skyFinishArch,
+    ambushClown,
     clouds,
   };
 
