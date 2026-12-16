@@ -15,7 +15,8 @@ interface MokoLoadingScreenProps {
   className?: string;
 }
 
-const LOADING_ARTWORK_SRC = '/assets/aistudio/Cargando_la_aventura_de_Moko_025a99c8.png';
+const LOADING_ARTWORK_SRC = '/assets/cargando-moko.webp';
+const LOADING_ARTWORK_FALLBACK_SRC = '/assets/aistudio/Cargando_la_aventura_de_Moko_025a99c8.png';
 const ARTWORK_RATIO = 1672 / 941;
 
 export function MokoLoadingScreen({
@@ -26,6 +27,7 @@ export function MokoLoadingScreen({
   ariaLabel = 'Cargando tu aventura',
   className = '',
 }: MokoLoadingScreenProps) {
+  const [artworkSrc, setArtworkSrc] = useState(LOADING_ARTWORK_SRC);
   const [imgFailed, setImgFailed] = useState(false);
   const outerRef = useRef<HTMLDivElement | null>(null);
   const [containedSize, setContainedSize] = useState<{ w: number; h: number } | null>(null);
@@ -87,7 +89,7 @@ export function MokoLoadingScreen({
       {/* Soft edge fill so non-16:9 screens never show dark borders */}
       {!imgFailed && (
         <img
-          src={LOADING_ARTWORK_SRC}
+          src={artworkSrc}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
@@ -100,11 +102,18 @@ export function MokoLoadingScreen({
       <div className={stageClass} style={stageStyle}>
         {!imgFailed ? (
           <img
-            src={LOADING_ARTWORK_SRC}
+            src={artworkSrc}
             alt="Cargando tu aventura con Moko"
             referrerPolicy="no-referrer"
-            decoding="async"
-            onError={() => setImgFailed(true)}
+            loading="eager"
+            decoding="sync"
+            onError={() => {
+              if (artworkSrc !== LOADING_ARTWORK_FALLBACK_SRC) {
+                setArtworkSrc(LOADING_ARTWORK_FALLBACK_SRC);
+              } else {
+                setImgFailed(true);
+              }
+            }}
             className="w-full h-full object-fill block pointer-events-none"
           />
         ) : (

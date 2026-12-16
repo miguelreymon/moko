@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { ShieldCheck, Sparkles, Trophy } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
 
-export const MOKO_VICTORY_ART_SRC = '/assets/aistudio/Pantalla_de_victoria__Genial__65e4db36.png';
+export const MOKO_VICTORY_ART_SRC = '/assets/moko-victory.webp';
+const MOKO_VICTORY_ART_FALLBACK_SRC = '/assets/aistudio/Pantalla_de_victoria__Genial__65e4db36.png';
 
 let preloadedVictoryImg: HTMLImageElement | null = null;
 export function preloadMokoVictoryArt(): void {
@@ -55,6 +56,7 @@ export function MokoPlayAgainModal({
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>(() =>
     computeStageSize(compact),
   );
+  const [artworkSrc, setArtworkSrc] = useState(MOKO_VICTORY_ART_SRC);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
@@ -117,14 +119,20 @@ export function MokoPlayAgainModal({
         {!imgError ? (
           <>
             <img
-              src={MOKO_VICTORY_ART_SRC}
+              src={artworkSrc}
               alt="¡Genial! ¿Jugar otra vez?"
               width={ART_W}
               height={ART_H}
               loading="eager"
               decoding="sync"
               referrerPolicy="no-referrer"
-              onError={() => setImgError(true)}
+              onError={() => {
+                if (artworkSrc !== MOKO_VICTORY_ART_FALLBACK_SRC) {
+                  setArtworkSrc(MOKO_VICTORY_ART_FALLBACK_SRC);
+                } else {
+                  setImgError(true);
+                }
+              }}
               className="block w-full h-full object-fill pointer-events-none select-none"
               draggable={false}
             />

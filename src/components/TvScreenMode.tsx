@@ -221,6 +221,8 @@ export function TvScreenMode({
 
   const [stageChunkLoaded, setStageChunkLoaded] = useState(false);
   const [stageSceneReady, setStageSceneReady] = useState(false);
+  const [menuBgReady, setMenuBgReady] = useState<boolean>(() => !startInMenu);
+  const [bgProcessesReady, setBgProcessesReady] = useState<boolean>(() => !startInMenu);
   const screenKey = tvView === 'menu' ? 'menu' : activeGame;
   const isScreenCached = loadedScreens.has(screenKey);
   const loadResetKey = `${tvView}-${activeGame}-${gameInstanceKey}`;
@@ -229,6 +231,41 @@ export function TvScreenMode({
     setStageChunkLoaded(false);
     setStageSceneReady(false);
   }, [loadResetKey]);
+
+  // Decode the lightweight WebP menu background in GPU memory before dismissing the splash screen
+  useEffect(() => {
+    if (tvView !== 'menu') {
+      setMenuBgReady(true);
+      return;
+    }
+    if (loadedScreens.has('menu')) {
+      setMenuBgReady(true);
+      return;
+    }
+    let cancelled = false;
+    const finish = () => {
+      if (!cancelled) setMenuBgReady(true);
+    };
+    const img = new Image();
+    img.decoding = 'sync';
+    img.src = '/assets/moko-menu-bg.webp';
+    const safetyTimer = window.setTimeout(finish, 1800);
+    if (typeof img.decode === 'function') {
+      img.decode().then(finish).catch(() => {
+        img.onload = finish;
+        img.onerror = finish;
+      });
+    } else if (img.complete) {
+      finish();
+    } else {
+      img.onload = finish;
+      img.onerror = finish;
+    }
+    return () => {
+      cancelled = true;
+      window.clearTimeout(safetyTimer);
+    };
+  }, [tvView, loadedScreens]);
 
   const markStageChunkLoaded = useCallback(() => setStageChunkLoaded(true), []);
   const markStageSceneReady = useCallback(() => {
@@ -248,9 +285,12 @@ export function TvScreenMode({
     }
   }, []);
 
+  const effectiveSceneReady =
+    tvView === 'menu' ? stageSceneReady && menuBgReady : stageSceneReady;
+
   const stageLoad = useRealLoadProgress({
     isChunkLoaded: stageChunkLoaded,
-    isSceneReady: stageSceneReady,
+    isSceneReady: effectiveSceneReady,
     resetKey: loadResetKey,
     inheritBoot: gameInstanceKey === 0 && loadedScreens.size === 0,
     disabled: isScreenCached || (tvView === 'playing' && activeGame === 'youtube-runner'),
@@ -259,6 +299,17 @@ export function TvScreenMode({
     !isScreenCached &&
     !stageLoad.dismissed &&
     !(tvView === 'playing' && activeGame === 'youtube-runner');
+
+  // Defer background processes (WS/PeerJS, QR probe, audio, secondary images) until visual splash & menu are painted
+  useEffect(() => {
+    if (bgProcessesReady) return;
+    if (effectiveSceneReady || !isStageLoading) {
+      const id = window.setTimeout(() => setBgProcessesReady(true), 60);
+      return () => window.clearTimeout(id);
+    }
+    const fallback = window.setTimeout(() => setBgProcessesReady(true), 1200);
+    return () => window.clearTimeout(fallback);
+  }, [bgProcessesReady, effectiveSceneReady, isStageLoading]);
 
   const [roomCode, setRoomCode] = useState<string>(
     () => (initialRoom && /^\d{4}$/.test(initialRoom) ? initialRoom : getStoredRoomCode() || '----'),
@@ -304,8 +355,16 @@ export function TvScreenMode({
 
   useEffect(() => {
     applySmartTvOptimizations();
-    preloadMokoVictoryArt();
   }, []);
+
+  // Preload secondary artwork quietly in the background once the main TV menu is already smooth & painted
+  useEffect(() => {
+    if (!bgProcessesReady) return;
+    preloadMokoVictoryArt();
+    const advImg = new Image();
+    advImg.decoding = 'async';
+    advImg.src = '/assets/moko-adventures-bg.webp';
+  }, [bgProcessesReady]);
 
   useEffect(() => {
     soundFx.setMuted(muted);
@@ -314,9 +373,9 @@ export function TvScreenMode({
     }
   }, [muted]);
 
-  // Menu background music (Playtime Bell) loops ONLY on TV during menu/hub navigation & game loading until inside a game
+  // Menu background music (Playtime Bell) loads and loops ONLY after initial TV visuals are up
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !bgProcessesReady) return;
     if (!menuMusicRef.current) {
       const audio = new Audio('/assets/aistudio/Playtime_Bell_37ba72ab.mp3');
       audio.loop = true;
@@ -337,7 +396,7 @@ export function TvScreenMode({
       audio.pause();
       audio.currentTime = 0;
     }
-  }, [shouldPlayMenuMusic, muted]);
+  }, [bgProcessesReady, shouldPlayMenuMusic, muted]);
 
   // Unlock TV menu music on first browser user gesture if autoplay was blocked on initial mount
   useEffect(() => {
@@ -400,8 +459,9 @@ export function TvScreenMode({
     isPlaying: tvView === 'playing' && activeGame === 'youtube-runner' && isPlaying,
   });
 
-  // Connect WebSocket (or automatic PeerJS P2P fallback) as TV, preserving roomCode across reloads
+  // Connect WebSocket (or automatic PeerJS P2P fallback) as TV AFTER initial splash & menu images are painted
   useEffect(() => {
+    if (!bgProcessesReady) return;
     const requestedRoom =
       initialRoom && /^\d{4}$/.test(initialRoom)
         ? initialRoom
@@ -578,11 +638,11 @@ export function TvScreenMode({
       wsClientRef.current = null;
       liveTelemetryBus.clear();
     };
-  }, [initialRoom]);
+  }, [initialRoom, bgProcessesReady]);
 
-  // Build QR code URL (substituting LAN IP when accessed from localhost on PC)
+  // Build QR code URL (substituting LAN IP when accessed from localhost on PC) after visuals are up
   useEffect(() => {
-    if (!roomCode || roomCode === '----') return;
+    if (!bgProcessesReady || !roomCode || roomCode === '----') return;
     let active = true;
 
     (async () => {
