@@ -1213,8 +1213,8 @@ export function MobileControllerMode({
 
               {tvGameState && tvGameState.game !== 'tournaments' && (
                 <div className="bg-slate-950/80 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-xl font-mono tabular-nums text-xs sm:text-sm font-extrabold text-amber-300 whitespace-nowrap">
-                  {tvGameState.game === 'speed-run-3d'
-                    ? `🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
+                  {tvGameState.game === 'speed-run-3d' || tvGameState.game === 'speed-run-ciudad'
+                    ? `${tvGameState.game === 'speed-run-ciudad' ? '🏙️ ' : ''}🔵 ${tvGameState.jumps} ⭐ · 🔴 ${tvGameState.jumpsP2 ?? 0} ⭐`
                     : tvGameState.game === 'huida-jurasica'
                       ? `🦕 🔵 ${tvGameState.jumps} 🥚 · 🔴 ${tvGameState.jumpsP2 ?? 0} 🥚`
                       : tvGameState.game === 'huida-jurasica-jungla'

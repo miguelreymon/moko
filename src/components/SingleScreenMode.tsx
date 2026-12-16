@@ -49,6 +49,9 @@ import { MokoPlayAgainModal, preloadMokoVictoryArt } from './MokoPlayAgainModal'
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const CitySpeedRun3DGame = lazy(() =>
+  import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
+);
 const JurassicEscapeGame = lazy(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
@@ -220,6 +223,7 @@ export function SingleScreenMode({
         recordedFinishKeyRef.current = key;
         if (
           snapshot.game === 'speed-run-3d' ||
+          snapshot.game === 'speed-run-ciudad' ||
           snapshot.game === 'floor-is-lava-3d' ||
           snapshot.game === 'monky-jump' ||
           snapshot.game === 'jump-contest' ||
@@ -293,6 +297,7 @@ export function SingleScreenMode({
       activeGame === 'pose-dojo-2d' ||
       activeGame === 'ar-blocks' ||
       activeGame === 'speed-run-3d' ||
+      activeGame === 'speed-run-ciudad' ||
       activeGame === 'huida-jurasica' ||
       activeGame === 'huida-jurasica-jungla') &&
     playerCount === 2
@@ -508,6 +513,17 @@ export function SingleScreenMode({
               }`}
             >
               Speed Run
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('speed-run-ciudad')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'speed-run-ciudad'
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🏙️ Ciudad 30s
             </button>
             <button
               type="button"
@@ -882,8 +898,10 @@ export function SingleScreenMode({
                     : activeGame === 'jump-contest'
                       ? 'speed-run-3d'
                       : activeGame === 'speed-run-3d'
-                        ? 'huida-jurasica'
-                        : activeGame === 'huida-jurasica'
+                        ? 'speed-run-ciudad'
+                        : activeGame === 'speed-run-ciudad'
+                          ? 'huida-jurasica'
+                          : activeGame === 'huida-jurasica'
                           ? 'huida-jurasica-jungla'
                           : activeGame === 'huida-jurasica-jungla'
                             ? 'pose-dojo-3d'
@@ -1136,6 +1154,14 @@ export function SingleScreenMode({
                 />
               ) : activeGame === 'speed-run-3d' ? (
                 <SpeedRun3DGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'speed-run-ciudad' ? (
+                <CitySpeedRun3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}

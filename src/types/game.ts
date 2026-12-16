@@ -81,6 +81,7 @@ export type ClientRole = 'tv' | 'mobile';
 
 export type GameId =
   | 'speed-run-3d'
+  | 'speed-run-ciudad'
   | 'huida-jurasica'
   | 'huida-jurasica-jungla'
   | 'pose-dojo-3d'

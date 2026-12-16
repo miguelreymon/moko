@@ -6,6 +6,9 @@ import artWatercolorHybrid from '../assets/images/style_speedrun_watercolor_1797
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const CitySpeedRun3DGame = lazy(() =>
+  import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
+);
 const JurassicEscapeGame = lazy(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
@@ -225,6 +228,16 @@ export function RealGameShowcaseStage({
       case 'youtube-runner':
         return (
           <SpeedRun3DGame
+            telemetryP1={demoTelemetry}
+            telemetryP2={null}
+            playerCount={playerCount}
+            onPlayerCountChange={setPlayerCount}
+            fullscreenLayout
+          />
+        );
+      case 'speed-run-ciudad':
+        return (
+          <CitySpeedRun3DGame
             telemetryP1={demoTelemetry}
             telemetryP2={null}
             playerCount={playerCount}

@@ -29,6 +29,7 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
+  'speed-run-ciudad': { title: 'Speed Run Ciudad 3D', unit: 'pts' },
   'huida-jurasica': { title: 'Huida Jurásica 3D', unit: 'huevos' },
   'huida-jurasica-jungla': { title: 'Huida Jurásica · Templo Jungla', unit: 'pts' },
   'pose-dojo-3d': { title: '¡Imita las Poses! (Dojo 3D)', unit: 'pts' },

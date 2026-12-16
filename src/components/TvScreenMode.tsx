@@ -68,6 +68,9 @@ const MokoTvMenu = lazy(() =>
 const SpeedRun3DGame = lazy(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
+const CitySpeedRun3DGame = lazy(() =>
+  import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
+);
 const JurassicEscapeGame = lazy(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
@@ -1116,6 +1119,7 @@ export function TvScreenMode({
           recordedSnapshotKeyRef.current = key;
           if (
             snapshot.game === 'speed-run-3d' ||
+            snapshot.game === 'speed-run-ciudad' ||
             snapshot.game === 'floor-is-lava-3d' ||
             snapshot.game === 'monky-jump' ||
             snapshot.game === 'jump-contest' ||
@@ -1308,6 +1312,16 @@ export function TvScreenMode({
             />
             {activeGame === 'speed-run-3d' ? (
               <SpeedRun3DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'speed-run-ciudad' ? (
+              <CitySpeedRun3DGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}

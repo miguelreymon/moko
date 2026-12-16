@@ -227,6 +227,42 @@ export function MokoCardIllustration({ gameId }: { gameId: GameId }) {
     );
   }
 
+  if (gameId === 'speed-run-ciudad') {
+    return (
+      <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">
+        <defs>
+          <linearGradient id="srcCitySky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#0284C7" />
+            <stop offset="100%" stopColor="#BAE6FD" />
+          </linearGradient>
+        </defs>
+        <rect width="320" height="180" fill="url(#srcCitySky)" />
+        {/* Skyline silhouettes */}
+        <rect x="14" y="34" width="44" height="110" rx="4" fill="#1E3A8A" />
+        <rect x="64" y="54" width="38" height="90" rx="4" fill="#2563EB" />
+        <rect x="220" y="42" width="42" height="102" rx="4" fill="#1D4ED8" />
+        <rect x="268" y="26" width="40" height="118" rx="4" fill="#1E40AF" />
+        {/* Road perspective */}
+        <polygon points="78,180 128,96 192,96 242,180" fill="#334155" />
+        <line x1="160" y1="102" x2="160" y2="174" stroke="#FACC15" strokeWidth="4" strokeDasharray="10 8" />
+        {/* Parked red car */}
+        <rect x="190" y="122" width="34" height="20" rx="5" fill="#EF4444" />
+        <rect x="195" y="114" width="24" height="10" rx="3" fill="#FCA5A5" />
+        {/* Running Blue Spiky Mascot */}
+        <g transform="translate(132, 114)">
+          <circle cx="0" cy="0" r="24" fill="#1166FF" />
+          <ellipse cx="-7" cy="-3" rx="6" ry="7" fill="#FFFFFF" />
+          <ellipse cx="8" cy="-3" rx="6" ry="7" fill="#FFFFFF" />
+          <circle cx="-6" cy="-2" r="3.5" fill="#0F172A" />
+          <circle cx="9" cy="-2" r="3.5" fill="#0F172A" />
+          <path d="M-6,9 Q0,17 6,9 Z" fill="#0F172A" />
+        </g>
+        <rect x="12" y="12" width="76" height="22" rx="11" fill="#FACC15" />
+        <text x="50" y="27" textAnchor="middle" fill="#0F172A" fontSize="11" fontWeight="900">30s MVP</text>
+      </svg>
+    );
+  }
+
   if (gameId === 'fruit-catcher') {
     return (
       <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">

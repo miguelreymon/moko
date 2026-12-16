@@ -43,6 +43,17 @@ const ARCHETYPE_BY_GAME: Partial<Record<GameId, Omit<ShowcaseGamePreset, 'id' | 
     secondaryActionLabel: '⬇️ Deslizarse',
     summary: 'Carrera infinita sobre pasarelas doradas entre nubes y monedas giratorias.',
   },
+  'speed-run-ciudad': {
+    archetype: 'runner-clouds',
+    primaryHex: '#0284C7',
+    secondaryHex: '#FACC15',
+    skyHex: '#60A5FA',
+    floorHex: '#334155',
+    accentHex: '#EF4444',
+    actionLabel: '⬆️ ¡Saltar Contenedor!',
+    secondaryActionLabel: '⬇️ Pasar Semáforo',
+    summary: 'Sprint urbano de 30 segundos por la avenida esquivando coches, furgonetas y semáforos.',
+  },
   'huida-jurasica-jungla': {
     archetype: 'runner-jungle-trex',
     primaryHex: '#0EA5E9',

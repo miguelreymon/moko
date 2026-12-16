@@ -628,6 +628,7 @@ export function MokoTvMenu({
             item.gameId === 'speed-run-3d'
               ? Math.max(
                   progress.records['speed-run-3d']?.bestScore ?? 0,
+                  progress.records['speed-run-ciudad']?.bestScore ?? 0,
                   progress.records['huida-jurasica']?.bestScore ?? 0,
                   progress.records['huida-jurasica-jungla']?.bestScore ?? 0,
                 )
@@ -1430,7 +1431,7 @@ export function MokoTvMenu({
                   🏃 Elige tu aventura Speed Run
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
-                  Escapa del T-Rex en dos estilos visuales distintos o corre entre las nubes
+                  Corre por la ciudad en 30 segundos, escapa del T-Rex o vuela entre las nubes
                 </p>
               </div>
               <button
@@ -1443,7 +1444,29 @@ export function MokoTvMenu({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('speed-run-ciudad');
+                }}
+                className="text-left rounded-3xl border-4 border-[#0284C7] bg-gradient-to-b from-cyan-100 to-sky-100 hover:brightness-105 p-5 shadow-[0_6px_0_#0369A1] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0284C7] text-white text-[11px] font-extrabold">
+                  NUEVO MVP · 30 SEGUNDOS
+                </span>
+                <div className="font-display text-xl font-extrabold text-slate-900">
+                  🏙️ Speed Run Ciudad 3D
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Sprint urbano de 30s esquivando coches, contenedores y semáforos entre rascacielos.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#0369A1]">
+                  ¡Correr por la Ciudad! →
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1453,7 +1476,7 @@ export function MokoTvMenu({
                 className="text-left rounded-3xl border-4 border-[#B45309] bg-gradient-to-b from-amber-100 to-orange-100 hover:brightness-105 p-5 shadow-[0_6px_0_#78350F] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#B45309] text-white text-[11px] font-extrabold">
-                  NUEVO · DISEÑO JUNGLA
+                  DISEÑO JUNGLA
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
                   🌴 Templo de la Jungla
