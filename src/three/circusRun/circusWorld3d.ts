@@ -85,6 +85,7 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
   const root = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -94,6 +95,162 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
     materials.push(m);
     return m;
   };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    textures.push(t);
+    return t;
+  };
+
+  const makeProceduralTex = (
+    w: number,
+    h: number,
+    draw: (ctx: CanvasRenderingContext2D, cw: number, ch: number) => void,
+    repeatX = 1,
+    repeatY = 1,
+  ): THREE.CanvasTexture | null => {
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    draw(ctx, w, h);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.needsUpdate = true;
+    return trackTex(tex);
+  };
+
+  const tentWallTex = makeProceduralTex(
+    512,
+    512,
+    (ctx, w, h) => {
+      const stripes = ['#dc2626', '#fef3c7', '#dc2626', '#fef3c7', '#dc2626', '#fef3c7'];
+      const sw = w / stripes.length;
+      for (let i = 0; i < stripes.length; i++) {
+        const x = i * sw;
+        ctx.fillStyle = stripes[i];
+        ctx.fillRect(x, 0, sw + 1, h);
+        const fold = ctx.createLinearGradient(x, 0, x + sw, 0);
+        fold.addColorStop(0, 'rgba(55, 14, 14, 0.16)');
+        fold.addColorStop(0.5, 'rgba(255, 255, 255, 0.14)');
+        fold.addColorStop(1, 'rgba(55, 14, 14, 0.18)');
+        ctx.fillStyle = fold;
+        ctx.fillRect(x, 0, sw, h);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.72)';
+        ctx.fillRect(x, 0, 3, h);
+      }
+      // Top decorative golden scallop valance
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, 0, w, 18);
+      for (let sx = 0; sx < w; sx += 64) {
+        ctx.fillStyle = '#b91c1c';
+        ctx.beginPath();
+        ctx.arc(sx + 32, 18, 26, 0, Math.PI);
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      // Warm wainscot skirt at base
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(0, h - 78, w, 78);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, h - 88, w, 12);
+    },
+    3,
+    1,
+  );
+
+  const tentRoofTex = makeProceduralTex(
+    512,
+    256,
+    (ctx, w, h) => {
+      const stripes = ['#dc2626', '#fef3c7', '#ef4444', '#fef3c7', '#dc2626', '#fef3c7'];
+      const sw = w / stripes.length;
+      for (let i = 0; i < stripes.length; i++) {
+        const x = i * sw;
+        ctx.fillStyle = stripes[i];
+        ctx.fillRect(x, 0, sw + 1, h);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.7)';
+        ctx.fillRect(x, 0, 3, h);
+      }
+      // Decorative bright circus stars
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.45)';
+      for (let sy = 40; sy < h; sy += 64) {
+        for (let sx = sw * 0.5; sx < w; sx += sw) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    },
+    3,
+    2,
+  );
+
+  const outerFloorTex = makeProceduralTex(
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#b97336';
+      ctx.fillRect(0, 0, w, h);
+      const tones = ['#c88342', '#b56e2e', '#d18e4b', '#aa6327', '#bf7838', '#b0692b'];
+      const pw = w / 8;
+      for (let i = 0; i < 8; i++) {
+        const x = i * pw;
+        ctx.fillStyle = tones[i % tones.length];
+        ctx.fillRect(x, 0, pw, h);
+        ctx.fillStyle = 'rgba(255, 226, 178, 0.14)';
+        ctx.fillRect(x + 8, 0, 9, h);
+        ctx.fillStyle = 'rgba(72, 32, 10, 0.36)';
+        ctx.fillRect(x, 0, 3, h);
+        const jy = ((i * 157) % 410) + 45;
+        ctx.fillRect(x, jy, pw, 3);
+      }
+      for (let s = 0; s < 120; s++) {
+        ctx.fillStyle = s % 2 === 0 ? 'rgba(254, 240, 185, 0.18)' : 'rgba(130, 68, 22, 0.12)';
+        ctx.beginPath();
+        ctx.arc((s * 97) % w, (s * 131) % h, 2 + (s % 4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    4,
+    4,
+  );
+
+  const runwayFloorTex = makeProceduralTex(
+    512,
+    512,
+    (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, '#f59e0b');
+      grad.addColorStop(0.08, '#fde68a');
+      grad.addColorStop(0.5, '#fef3c7');
+      grad.addColorStop(0.92, '#fde68a');
+      grad.addColorStop(1, '#f59e0b');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      // Warm subtle sawdust speckles
+      for (let s = 0; s < 220; s++) {
+        ctx.fillStyle = s % 2 === 0 ? 'rgba(217, 119, 6, 0.14)' : 'rgba(255, 251, 235, 0.28)';
+        ctx.beginPath();
+        ctx.arc((s * 73) % w, (s * 149) % h, 2 + (s % 5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Subtle outer crimson borders on runway
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(0, 0, 16, h);
+      ctx.fillRect(w - 16, 0, 16, h);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(16, 0, 6, h);
+      ctx.fillRect(w - 22, 0, 6, h);
+    },
+    1,
+    3,
+  );
 
   // Vibrant Circus Palette (matte finish in 4K so obstacles/props don't glare; stage bulbs keep HDR bloom)
   const makeMatteMat = (params: THREE.MeshStandardMaterialParameters) => {
@@ -118,7 +275,33 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
   const matOrange = makeMatteMat({ color: 0xf97316, roughness: 0.84 });
   const matWhite = makeMatteMat({ color: 0xf8fafc, roughness: 0.88 });
   const matDark = makeMatteMat({ color: 0x0f172a, roughness: 0.9 });
-  const matSandFloor = makeMatteMat({ color: 0xfde68a, roughness: 0.92 });
+  const matSandFloor = makeMatteMat({
+    color: 0xffffff,
+    map: runwayFloorTex ?? undefined,
+    roughness: 0.92,
+  });
+  const matOuterFloor = makeMatteMat({
+    color: 0xffffff,
+    map: outerFloorTex ?? undefined,
+    roughness: 0.9,
+  });
+  const matTentWall = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tentWallTex ?? undefined,
+      roughness: 0.88,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+      envMapIntensity: 0.1,
+    }),
+  );
+  const matTentRoof = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: tentRoofTex ?? undefined,
+      side: THREE.DoubleSide,
+    }),
+  );
   const matWood = makeMatteMat({ color: 0xb45309, roughness: 0.88 });
   const matFireGlow = makeMatteMat({ color: 0xf97316, roughness: 0.82 });
   const matGoldGlow = makeMatteMat({ color: 0xeab308, roughness: 0.82 });
@@ -136,19 +319,64 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
   const numChunks = lowMemory ? 6 : 8;
   const tentChunks: THREE.Group[] = [];
 
+  const outerFloorGeo = trackGeo(new THREE.BoxGeometry(24, 0.24, chunkLength));
   const floorGeo = trackGeo(new THREE.BoxGeometry(10.5, 0.3, chunkLength));
   const curbGeo = trackGeo(new THREE.BoxGeometry(0.65, 0.65, chunkLength));
   const stripeGeo = trackGeo(new THREE.BoxGeometry(0.22, 0.04, 4.5));
   const pillarGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.44, 10.5, 8));
-  const tentPanelGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.35, chunkLength));
+  const sideWallGeo = trackGeo(new THREE.PlaneGeometry(chunkLength, 10.6));
+  const standTier1Geo = trackGeo(new THREE.BoxGeometry(3.2, 0.95, chunkLength - 0.4));
+  const standTier2Geo = trackGeo(new THREE.BoxGeometry(1.9, 1.85, chunkLength - 0.4));
   const flagGeo = trackGeo(new THREE.ConeGeometry(0.45, 0.85, 3));
   const bulbGeo = trackGeo(new THREE.SphereGeometry(0.22, 8, 6));
+
+  // Build seamless vaulted Big Top roof spanning from x = -10.2 to +10.2 (zero ceiling gaps!)
+  const buildClassicVaultGeo = () => {
+    const segs = lowMemory ? 12 : 18;
+    const halfW = 10.2;
+    const baseY = 9.6;
+    const peakRise = 5.2;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let iz = 0; iz <= 1; iz++) {
+      const z = iz === 0 ? -chunkLength : 0;
+      for (let ix = 0; ix <= segs; ix++) {
+        const u = ix / segs;
+        const x = -halfW + u * halfW * 2;
+        const y = baseY + Math.sin(u * Math.PI) * peakRise;
+        positions.push(x, y, z);
+        uvs.push(u, iz);
+      }
+    }
+    const stride = segs + 1;
+    for (let ix = 0; ix < segs; ix++) {
+      const a = ix;
+      const b = ix + 1;
+      const c = stride + ix;
+      const d = stride + ix + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return trackGeo(g);
+  };
+  const roofVaultGeo = buildClassicVaultGeo();
 
   const pennantMats = [matRed, matYellow, matCyan, matPurple, matGreen];
 
   for (let i = 0; i < numChunks; i++) {
     const chunk = new THREE.Group();
-    chunk.position.set(0, 0, -i * chunkLength);
+    chunk.position.set(0, 0, (1 - i) * chunkLength);
+
+    // Full-width Wooden Circus Floor extending underneath stands & tent walls (no black outer ground!)
+    const outerFloor = new THREE.Mesh(outerFloorGeo, matOuterFloor);
+    outerFloor.position.set(0, -0.24, -chunkLength * 0.5);
+    outerFloor.userData.__noOutline = true;
+    chunk.add(outerFloor);
 
     // Sawdust / Golden Circus Runway Floor
     const floor = new THREE.Mesh(floorGeo, matSandFloor);
@@ -181,38 +409,35 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
       chunk.add(sR);
     }
 
-    // Circus Tent Wooden Poles + Glowing Bulbs on Both Sides
+    // Continuous striped vaulted Big Top roof (seals overhead completely with zero gaps!)
+    const roofVault = new THREE.Mesh(roofVaultGeo, matTentRoof);
+    roofVault.userData.__noOutline = true;
+    chunk.add(roofVault);
+
+    // Circus Tent Wooden Poles, Striped Drapery Side Walls + 2-Tier Spectator Stands
     for (const side of [-1, 1] as const) {
       const pole = new THREE.Mesh(pillarGeo, matWood);
       pole.position.set(side * 7.8, 5.2, -12);
       pole.userData.__noOutline = true;
       chunk.add(pole);
 
-      // Sloped Red & Cream Big Top Tent Wall + Ceiling Ribs
-      const wall = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.45, 9.5, chunkLength)),
-        i % 2 === 0 ? matRed : matCream,
-      );
-      wall.position.set(side * 9.8, 4.75, -chunkLength * 0.5);
+      // Full-height Red & Cream Striped Big Top Tent Side Wall
+      const wall = new THREE.Mesh(sideWallGeo, matTentWall);
+      wall.position.set(side * 9.8, 5.0, -chunkLength * 0.5);
+      wall.rotation.y = side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       wall.userData.__noOutline = true;
       chunk.add(wall);
 
-      // Slanted roof awning panels
-      const roof = new THREE.Mesh(tentPanelGeo, i % 2 === 0 ? matCream : matRed);
-      roof.position.set(side * 5.8, 10.6, -chunkLength * 0.5);
-      roof.rotation.z = side * -0.45;
-      roof.scale.set(3.2, 1, 1);
-      roof.userData.__noOutline = true;
-      chunk.add(roof);
+      // Circus spectator stands (2 colorful grounded tiers sitting cleanly on the wooden floor)
+      const stand1 = new THREE.Mesh(standTier1Geo, i % 2 === 0 ? matBlue : matPurple);
+      stand1.position.set(side * 7.6, 0.36, -chunkLength * 0.5);
+      stand1.userData.__noOutline = true;
+      chunk.add(stand1);
 
-      // Circus spectator stands (low-poly colorful tiers)
-      const stand = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(2.4, 1.4, chunkLength - 1)),
-        i % 2 === 0 ? matBlue : matPurple,
-      );
-      stand.position.set(side * 7.2, 0.7, -chunkLength * 0.5);
-      stand.userData.__noOutline = true;
-      chunk.add(stand);
+      const stand2 = new THREE.Mesh(standTier2Geo, i % 2 === 0 ? matRed : matYellow);
+      stand2.position.set(side * 8.65, 0.82, -chunkLength * 0.5);
+      stand2.userData.__noOutline = true;
+      chunk.add(stand2);
 
       // Warm marquee bulb on top of each pole (HDR stage light only)
       const bulb = new THREE.Mesh(bulbGeo, matStageBulbGlow);
@@ -791,6 +1016,7 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
     finishArch,
     spawnConfetti,
     dispose: () => {
+      textures.forEach((t) => t.dispose());
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

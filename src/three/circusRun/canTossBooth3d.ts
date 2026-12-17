@@ -320,21 +320,114 @@ export function buildCanTossBoothRig(options?: {
 
   const priceSignTex = trackTex(
     makeCanvasTexture(
-      256,
-      192,
+      512,
+      384,
       (ctx, w, h) => {
-        ctx.fillStyle = '#fde047';
+        // Vibrant YouTube Red gradient background
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+        bgGrad.addColorStop(0, '#ff1a1a');
+        bgGrad.addColorStop(0.55, '#dc0000');
+        bgGrad.addColorStop(1, '#a30000');
+        ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = '#ea580c';
-        ctx.lineWidth = 10;
-        ctx.strokeRect(6, 6, w - 12, h - 12);
-        ctx.fillStyle = '#1e3a8a';
-        ctx.font = '900 38px sans-serif';
+
+        // Subtle radial highlight behind text
+        const radGrad = ctx.createRadialGradient(w * 0.5, h * 0.42, 20, w * 0.5, h * 0.42, w * 0.58);
+        radGrad.addColorStop(0, 'rgba(255, 110, 110, 0.35)');
+        radGrad.addColorStop(1, 'rgba(120, 0, 0, 0)');
+        ctx.fillStyle = radGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Crisp white rounded border frame
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 14;
+        ctx.strokeRect(14, 14, w - 28, h - 28);
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.75)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(26, 26, w - 52, h - 52);
+
+        // Top YouTube Play Badge (white rounded rectangle with red play triangle)
+        const bx = w * 0.5 - 52;
+        const by = 40;
+        const bw = 104;
+        const bh = 68;
+        const br = 18;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(bx + br, by);
+        ctx.arcTo(bx + bw, by, bx + bw, by + bh, br);
+        ctx.arcTo(bx + bw, by + bh, bx, by + bh, br);
+        ctx.arcTo(bx, by + bh, bx, by, br);
+        ctx.arcTo(bx, by, bx + bw, by, br);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Red Play Triangle inside white badge
+        ctx.fillStyle = '#e50000';
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 - 15, by + 16);
+        ctx.lineTo(w * 0.5 + 24, by + bh * 0.5);
+        ctx.lineTo(w * 0.5 - 15, by + bh - 16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bold white "SUSCRÍBETE" headline
+        ctx.save();
         ctx.textAlign = 'center';
-        ctx.fillText('3 BALLS  1$', w * 0.5, h * 0.38);
-        ctx.fillStyle = '#b91c1c';
-        ctx.font = '900 30px sans-serif';
-        ctx.fillText('¡TUMBA TODO!', w * 0.5, h * 0.74);
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 62px "Outfit", "Arial Black", sans-serif';
+        ctx.fillStyle = 'rgba(80, 0, 0, 0.85)';
+        ctx.fillText('¡SUSCRÍBETE!', w * 0.5, h * 0.48 + 5);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('¡SUSCRÍBETE!', w * 0.5, h * 0.48);
+
+        // High-contrast bottom CTA pill: "Y DALE A LIKE"
+        const px = 52;
+        const py = h * 0.65;
+        const pw = w - 104;
+        const ph = 78;
+        const pr = 22;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(px + pr, py);
+        ctx.arcTo(px + pw, py, px + pw, py + ph, pr);
+        ctx.arcTo(px + pw, py + ph, px, py + ph, pr);
+        ctx.arcTo(px, py + ph, px, py, pr);
+        ctx.arcTo(px, py, px + pw, py, pr);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#dc0000';
+        ctx.font = '900 42px "Outfit", "Arial Black", sans-serif';
+        ctx.fillText('Y DALE A LIKE', w * 0.5 + 22, py + ph * 0.53);
+
+        // Crisp red thumbs-up icon inside left side of pill
+        ctx.save();
+        ctx.translate(px + 42, py + ph * 0.52);
+        ctx.fillStyle = '#dc0000';
+        // Wrist cuff
+        ctx.fillRect(-18, -6, 11, 22);
+        // Thumb & palm silhouette
+        ctx.beginPath();
+        ctx.moveTo(-4, -6);
+        ctx.lineTo(2, -22);
+        ctx.quadraticCurveTo(9, -24, 9, -15);
+        ctx.lineTo(7, -6);
+        ctx.lineTo(18, -6);
+        ctx.quadraticCurveTo(23, -6, 22, 0);
+        ctx.lineTo(19, 13);
+        ctx.quadraticCurveTo(18, 17, 12, 17);
+        ctx.lineTo(-4, 17);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
       },
       aniso,
     ),
@@ -382,7 +475,11 @@ export function buildCanTossBoothRig(options?: {
   const frontStripedMat = trackMat(createMat(useToon, { map: frontStripesTex, roughness: 0.86 }));
   const signMat = trackMat(createMat(useToon, { map: marqueeBannerTex, roughness: 0.82 }));
   const headerMat = trackMat(createMat(useToon, { map: headerMotifTex, roughness: 0.85 }));
-  const priceSignMat = trackMat(createMat(useToon, { map: priceSignTex, roughness: 0.82 }));
+  const priceSignMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: priceSignTex,
+    }),
+  );
   const cupMat = trackMat(createMat(useToon, { map: cupStripeTex, roughness: 0.84 }));
   const canMat = trackMat(
     createMat(useToon, { map: canRibTex, roughness: 0.72, metalness: 0.14 }),
@@ -491,8 +588,8 @@ export function buildCanTossBoothRig(options?: {
     boothGroup.add(cup);
   }
 
-  const priceEasel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.44, 0.06)), priceSignMat);
-  priceEasel.position.set(0.32, 1.38, 0.48);
+  const priceEasel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.56, 0.06)), priceSignMat);
+  priceEasel.position.set(0.32, 1.44, 0.48);
   priceEasel.rotation.x = -0.18;
   boothGroup.add(priceEasel);
 

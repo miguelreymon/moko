@@ -42,6 +42,7 @@ export interface PieBattleRig {
   rightGlove: THREE.Group;
   catchPies: CatchPieTarget[];
   thrownPies: ThrownPieProjectile[];
+  giantBossPie: THREE.Group;
   explosion: BossExplosionRig;
 }
 
@@ -87,6 +88,16 @@ export interface SkyTightropeRig {
   clouds: THREE.Group[];
 }
 
+export interface PieAmbushClownRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  head: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  pieGroup: THREE.Group;
+  update: (timeSec: number, lunge01: number) => void;
+}
+
 export interface ZiplineFinaleRig {
   root: THREE.Group;
   trolleyGroup: THREE.Group;
@@ -98,7 +109,8 @@ export interface ZiplineFinaleRig {
   endAnchorLocalPos: THREE.Vector3;
   podiumLocalPos: THREE.Vector3;
   getCablePointAt: (u: number, out: THREE.Vector3) => void;
-  updateTrolleyAt: (u: number, timeSec: number) => void;
+  updateTrolleyAt: (u: number, timeSec: number, leanOffsetX?: number) => void;
+  updateZiplineBirds: (visible: boolean, progress01: number, cableU: number, timeSec: number) => void;
   updateHeroVictory: (timeSec: number, bounceInFrac?: number) => void;
   spawnFireworkBurst: (localX: number, localY: number, localZ: number, colorIdx?: number) => void;
   updateFireworks: (dt: number, timeSec: number) => void;
@@ -112,6 +124,7 @@ export interface CircusOutdoorExtensions {
   outdoorChunkLength: number;
   animalCages: AnimalCageInstance[];
   outdoorObstacles: OutdoorObstacle[];
+  pieAmbushClown: PieAmbushClownRig;
   trampoline: GiantTrampolineRig;
   skyTightrope: SkyTightropeRig;
   ziplineFinale: ZiplineFinaleRig;
@@ -280,12 +293,65 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
   }
   pieBattleRoot.add(expRoot);
 
+  // Giant Counter-Pie hurled by the Giant Clown Boss on the 3rd pie hit!
+  // Massive ~3.6x scale multi-layered whipped-cream pie with gold/red rim, sprinkles & giant cherry.
+  const giantBossPie = new THREE.Group();
+  giantBossPie.name = 'GiantBossCounterPie';
+  const gPlate = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1.75, 1.38, 0.42, 24)),
+    matGoldGlow,
+  );
+  gPlate.rotation.x = Math.PI * 0.5;
+  const gRim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(1.74, 0.14, 12, 28)),
+    matRed,
+  );
+  gRim.position.z = 0.16;
+  const gCreamBase = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(1.52, 20, 16)),
+    matWhite,
+  );
+  gCreamBase.scale.set(1, 1, 0.52);
+  gCreamBase.position.z = 0.28;
+  const gCreamSwirl = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.92, 16, 12)),
+    matCream,
+  );
+  gCreamSwirl.scale.set(1, 1, 0.65);
+  gCreamSwirl.position.z = 0.72;
+  const gCherry = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.42, 14, 12)),
+    matRed,
+  );
+  gCherry.position.z = 1.24;
+  giantBossPie.add(gPlate, gRim, gCreamBase, gCreamSwirl, gCherry);
+
+  // Scalloped whipped-cream tufts & colorful sprinkles around the giant pie
+  const gTuftGeo = trackGeo(new THREE.SphereGeometry(0.42, 10, 8));
+  const gSprinkleGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.34, 0.12));
+  const sprinkleMats = [matRed, matBlue, matYellow, matGreen, matPinkGlow, matCyan];
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2;
+    const tuft = new THREE.Mesh(gTuftGeo, matWhite);
+    tuft.position.set(Math.cos(ang) * 1.26, Math.sin(ang) * 1.26, 0.36);
+    tuft.scale.set(1, 1, 0.75);
+    giantBossPie.add(tuft);
+
+    const spr = new THREE.Mesh(gSprinkleGeo, sprinkleMats[i % sprinkleMats.length]);
+    spr.position.set(Math.cos(ang + 0.25) * 0.92, Math.sin(ang + 0.25) * 0.92, 0.78);
+    spr.rotation.z = ang * 1.7;
+    giantBossPie.add(spr);
+  }
+  giantBossPie.visible = false;
+  pieBattleRoot.add(giantBossPie);
+
   const pieBattle: PieBattleRig = {
     root: pieBattleRoot,
     leftGlove,
     rightGlove,
     catchPies,
     thrownPies,
+    giantBossPie,
     explosion: {
       root: expRoot,
       shockRing,
@@ -885,6 +951,163 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
   };
 
   // ===========================================================================
+  // 4B. POST-COASTER PIE-HOLDING AMBUSH CLOWN (Dodge LEFT before Trampoline!)
+  // ===========================================================================
+  const pieClownRoot = new THREE.Group();
+  pieClownRoot.visible = false;
+  const pieClownBody = new THREE.Group();
+  pieClownRoot.add(pieClownBody);
+
+  // Oversized red clown shoes grounded flush at y = 0 + striped legs
+  const shoeGeo = trackGeo(new THREE.SphereGeometry(0.26, 10, 8));
+  const legGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.21, 0.78, 10));
+  for (const sx of [-1, 1] as const) {
+    const shoe = new THREE.Mesh(shoeGeo, matRed);
+    shoe.scale.set(0.95, 0.56, 1.85);
+    shoe.position.set(sx * 0.34, 0.14, 0.16);
+    const leg = new THREE.Mesh(legGeo, sx < 0 ? matBlue : matCyan);
+    leg.position.set(sx * 0.32, 0.58, 0);
+    pieClownBody.add(shoe, leg);
+  }
+
+  // Plump colorful circus jumpsuit torso + oversized yellow ruffled collar + bowtie + buttons
+  const pcTorso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.54, 0.72, 1.18, 14)), matPurple);
+  pcTorso.position.set(0, 1.48, 0);
+  const pcBellyPatch = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.52, 12, 10)), matYellow);
+  pcBellyPatch.scale.set(0.92, 0.96, 0.52);
+  pcBellyPatch.position.set(0, 1.38, 0.38);
+  pieClownBody.add(pcTorso, pcBellyPatch);
+
+  for (let b = 0; b < 3; b++) {
+    const btn = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.11, 8, 8)),
+      b % 2 === 0 ? matRed : matCyan,
+    );
+    btn.scale.set(1, 1, 0.45);
+    btn.position.set(0, 1.12 + b * 0.28, 0.65);
+    pieClownBody.add(btn);
+  }
+
+  const pcCollar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.56, 0.15, 8, 18)), matYellow);
+  pcCollar.rotation.x = Math.PI * 0.5;
+  pcCollar.position.set(0, 2.08, 0);
+  const pcBowL = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.22, 0.38, 4)), matRed);
+  pcBowL.rotation.z = -Math.PI * 0.5;
+  pcBowL.position.set(-0.22, 1.98, 0.54);
+  const pcBowR = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.22, 0.38, 4)), matRed);
+  pcBowR.rotation.z = Math.PI * 0.5;
+  pcBowR.position.set(0.22, 1.98, 0.54);
+  pieClownBody.add(pcCollar, pcBowL, pcBowR);
+
+  // Expressive Circus Clown Head (faces +Z toward oncoming player!)
+  const pcHead = new THREE.Group();
+  pcHead.position.set(0, 2.66, 0);
+  const pcSkull = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.56, 14, 12)), matWhite);
+  const pcNose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), matRed);
+  pcNose.position.set(0, -0.02, 0.55);
+  const pcSmile = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.26, 0.055, 6, 14, Math.PI)),
+    matRed,
+  );
+  pcSmile.position.set(0, -0.17, 0.48);
+  pcSmile.rotation.z = Math.PI;
+  const pcHatBrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.46, 0.5, 0.1, 12)), matYellow);
+  pcHatBrim.position.set(0, 0.52, 0);
+  const pcHatCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.36, 0.88, 12)), matRed);
+  pcHatCone.position.set(0, 0.96, 0);
+  pcHatCone.rotation.z = -0.14;
+  const pcHatPom = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 8, 8)), matCyan);
+  pcHatPom.position.set(0.12, 1.4, 0);
+  pcHead.add(pcSkull, pcNose, pcSmile, pcHatBrim, pcHatCone, pcHatPom);
+
+  for (const sx of [-1, 1] as const) {
+    const diamond = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.24, 0.06)), matCyan);
+    diamond.position.set(sx * 0.2, 0.14, 0.48);
+    diamond.rotation.z = Math.PI * 0.25;
+    const eye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.085, 8, 8)), matDark);
+    eye.position.set(sx * 0.2, 0.14, 0.53);
+    const cheek = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 8)), matPinkGlow);
+    cheek.scale.set(1, 0.72, 0.45);
+    cheek.position.set(sx * 0.34, -0.08, 0.44);
+    pcHead.add(diamond, eye, cheek);
+
+    // Curly orange hair tufts
+    for (let h = 0; h < 2; h++) {
+      const tuft = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 8, 8)), matOrange);
+      tuft.position.set(sx * (0.56 + h * 0.06), 0.05 + (h === 0 ? 0.16 : -0.14), -0.04);
+      pcHead.add(tuft);
+    }
+  }
+  pieClownBody.add(pcHead);
+
+  // Left arm waving joyfully!
+  const pcLeftArm = new THREE.Group();
+  pcLeftArm.position.set(-0.68, 1.88, 0.06);
+  const pcLSleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 0.92, 8)), matGreen);
+  pcLSleeve.position.set(-0.22, 0.3, 0.12);
+  pcLSleeve.rotation.z = 0.65;
+  const pcLGlove = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 10, 8)), matWhite);
+  pcLGlove.position.set(-0.5, 0.66, 0.22);
+  pcLeftArm.add(pcLSleeve, pcLGlove);
+  pieClownBody.add(pcLeftArm);
+
+  // Right arm stretched forward holding a BIG unmistakable Cream Pie!
+  const pcRightArm = new THREE.Group();
+  pcRightArm.position.set(0.68, 1.82, 0.12);
+  const pcRSleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.15, 0.19, 1.05, 8)), matRed);
+  pcRSleeve.rotation.x = Math.PI * 0.46;
+  pcRSleeve.position.set(0.06, -0.04, 0.52);
+  const pcRGlove = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.25, 10, 8)), matWhite);
+  pcRGlove.position.set(0.08, -0.05, 1.06);
+  const pcPie = makeCartoonPie(1.42);
+  pcPie.position.set(0.08, 0.05, 1.36);
+  // Subtle golden highlight ring behind the held pie so it reads instantly from 25m away!
+  const pcPieAura = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.66, 0.055, 6, 18)),
+    matGoldGlow,
+  );
+  pcPieAura.position.set(0, 0, -0.06);
+  pcPieAura.userData.__noOutline = true;
+  pcPie.add(pcPieAura);
+  pcRightArm.add(pcRSleeve, pcRGlove, pcPie);
+  pieClownBody.add(pcRightArm);
+
+  // Subtle grounded contact shadow disc at y = 0.03
+  const pcShadow = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(0.95, 16)),
+    trackMat(new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.34, depthWrite: false })),
+  );
+  pcShadow.rotation.x = -Math.PI * 0.5;
+  pcShadow.position.y = 0.03;
+  pcShadow.userData.__noOutline = true;
+  pieClownRoot.add(pcShadow);
+
+  outdoorRoot.add(pieClownRoot);
+
+  const pieAmbushClown: PieAmbushClownRig = {
+    root: pieClownRoot,
+    bodyGroup: pieClownBody,
+    head: pcHead,
+    leftArm: pcLeftArm,
+    rightArm: pcRightArm,
+    pieGroup: pcPie,
+    update: (timeSec: number, lunge01: number) => {
+      const bounce = Math.abs(Math.sin(timeSec * 6.4)) * 0.14;
+      pieClownBody.position.y = bounce;
+      pieClownBody.rotation.z = Math.sin(timeSec * 3.2) * 0.07;
+      pcHead.rotation.y = Math.sin(timeSec * 4.5) * 0.18;
+      pcHead.rotation.z = Math.sin(timeSec * 6.4) * 0.1;
+      pcLeftArm.rotation.z = Math.sin(timeSec * 9.5) * 0.38;
+      // Thrust pie arm eagerly forward & slightly inward as the player approaches!
+      const thrust = THREE.MathUtils.clamp(lunge01, 0, 1);
+      pcRightArm.position.z = 0.12 + thrust * 0.45;
+      pcRightArm.rotation.y = -0.18 - thrust * 0.22;
+      pcRightArm.rotation.x = -0.08 + Math.sin(timeSec * 10.5) * 0.08;
+      pcPie.rotation.z = Math.sin(timeSec * 7.5) * 0.22;
+    },
+  };
+
+  // ===========================================================================
   // 5. ACT 7 — GIANT ZIPLINE ("TIROLINA GIGANTE") + FIREWORKS + PODIUM & TROPHY
   // ===========================================================================
   const ziplineRoot = new THREE.Group();
@@ -1176,13 +1399,199 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // 3-Bird Colorful Circus Flock flying head-on along the Zipline (Dodge RIGHT!)
+  // ---------------------------------------------------------------------------
+  interface ZiplineBirdEntry {
+    root: THREE.Group;
+    leftWingPivot: THREE.Group;
+    rightWingPivot: THREE.Group;
+    phaseOffset: number;
+  }
+
+  const zipBirdBodyGeo = trackGeo(new THREE.SphereGeometry(0.24, 12, 10));
+  const zipBirdBellyGeo = trackGeo(new THREE.SphereGeometry(0.18, 10, 8));
+  const zipBirdHeadGeo = trackGeo(new THREE.SphereGeometry(0.165, 12, 10));
+  const zipBirdCrestGeo = trackGeo(new THREE.ConeGeometry(0.06, 0.18, 7));
+  const zipBirdBeakGeo = trackGeo(new THREE.ConeGeometry(0.072, 0.24, 8));
+  const zipBirdEyeGeo = trackGeo(new THREE.SphereGeometry(0.034, 6, 6));
+  const zipBirdGlintGeo = trackGeo(new THREE.SphereGeometry(0.014, 5, 5));
+  const zipBirdTailGeo = trackGeo(new THREE.BoxGeometry(0.3, 0.045, 0.36));
+  const zipBirdWingGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.045, 0.3));
+  const zipBirdTipGeo = trackGeo(new THREE.ConeGeometry(0.13, 0.26, 6));
+
+  const zipBirdBellyMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfef9c3,
+      emissive: 0xfef08a,
+      emissiveIntensity: 0.25,
+      roughness: 0.5,
+    }),
+  );
+  const zipBirdBeakMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 0.28,
+      roughness: 0.35,
+    }),
+  );
+  const zipBirdEyeMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+  const zipBirdGlintMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+
+  const zipBirdPalette: Array<[number, number, number, number]> = [
+    [0xef4444, 0xfacc15, 0x38bdf8, 0.0], // Scarlet & Gold leader
+    [0x06b6d4, 0x84cc16, 0xf43f5e, 1.5], // Turquoise & Lime wingman
+    [0xd946ef, 0xfde047, 0x4ade80, 3.0], // Magenta & Lemon wingman
+  ];
+
+  const ziplineBirds: ZiplineBirdEntry[] = zipBirdPalette.map(
+    ([bodyHex, wingHex, crestHex, phaseOffset]) => {
+      const bRoot = new THREE.Group();
+      bRoot.visible = false;
+
+      const bBodyMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: bodyHex,
+          emissive: bodyHex,
+          emissiveIntensity: 0.32,
+          roughness: 0.42,
+        }),
+      );
+      const bWingMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: wingHex,
+          emissive: wingHex,
+          emissiveIntensity: 0.3,
+          roughness: 0.4,
+        }),
+      );
+      const bCrestMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: crestHex,
+          emissive: crestHex,
+          emissiveIntensity: 0.32,
+          roughness: 0.38,
+        }),
+      );
+
+      const body = new THREE.Mesh(zipBirdBodyGeo, bBodyMat);
+      body.scale.set(0.92, 0.85, 1.55);
+      bRoot.add(body);
+
+      const belly = new THREE.Mesh(zipBirdBellyGeo, zipBirdBellyMat);
+      belly.scale.set(0.88, 0.72, 1.25);
+      belly.position.set(0, -0.05, 0.04);
+      bRoot.add(belly);
+
+      // Faces +Z (flying straight toward the zipline rider!)
+      const head = new THREE.Mesh(zipBirdHeadGeo, bBodyMat);
+      head.position.set(0, 0.13, 0.32);
+      bRoot.add(head);
+
+      const crest = new THREE.Mesh(zipBirdCrestGeo, bCrestMat);
+      crest.position.set(0, 0.29, 0.29);
+      crest.rotation.x = -0.38;
+      bRoot.add(crest);
+
+      const beak = new THREE.Mesh(zipBirdBeakGeo, zipBirdBeakMat);
+      beak.rotation.x = Math.PI * 0.5;
+      beak.position.set(0, 0.1, 0.52);
+      bRoot.add(beak);
+
+      for (const side of [-1, 1] as const) {
+        const eye = new THREE.Mesh(zipBirdEyeGeo, zipBirdEyeMat);
+        eye.position.set(side * 0.1, 0.165, 0.42);
+        const glint = new THREE.Mesh(zipBirdGlintGeo, zipBirdGlintMat);
+        glint.position.set(side * 0.11, 0.178, 0.445);
+        bRoot.add(eye, glint);
+      }
+
+      const tail = new THREE.Mesh(zipBirdTailGeo, bWingMat);
+      tail.position.set(0, 0.04, -0.42);
+      tail.rotation.x = 0.22;
+      bRoot.add(tail);
+
+      const makeWingPivot = (side: -1 | 1): THREE.Group => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.18, 0.05, 0.02);
+        const blade = new THREE.Mesh(zipBirdWingGeo, bWingMat);
+        blade.position.set(side * 0.28, 0, -0.03);
+        const tip = new THREE.Mesh(zipBirdTipGeo, bCrestMat);
+        tip.rotation.z = side * -Math.PI * 0.5;
+        tip.position.set(side * 0.62, 0, -0.04);
+        pivot.add(blade, tip);
+        bRoot.add(pivot);
+        return pivot;
+      };
+
+      const leftWingPivot = makeWingPivot(-1);
+      const rightWingPivot = makeWingPivot(1);
+
+      ziplineRoot.add(bRoot);
+      return { root: bRoot, leftWingPivot, rightWingPivot, phaseOffset };
+    },
+  );
+
+  const ZIP_BIRD_FORMATION: ReadonlyArray<[number, number, number, number]> = [
+    [0.0, 0.0, 0.0, 1.55],
+    [-0.95, 0.34, -1.75, 1.42],
+    [0.52, -0.26, -3.1, 1.38],
+  ];
+  const _tmpBirdRefPt = new THREE.Vector3();
+
+  const updateZiplineBirds = (
+    visible: boolean,
+    progress01: number,
+    cableU: number,
+    timeSec: number,
+  ) => {
+    if (!visible) {
+      for (let i = 0; i < ziplineBirds.length; i++) {
+        ziplineBirds[i].root.visible = false;
+      }
+      return;
+    }
+
+    const p = THREE.MathUtils.clamp(progress01, 0, 1);
+    getCablePointAt(cableU, _tmpBirdRefPt);
+
+    // Swoop straight up the zipline cable corridor toward the rider's left-center lane!
+    const baseX = _tmpBirdRefPt.x + THREE.MathUtils.lerp(-2.3, -0.45, p);
+    const baseY = _tmpBirdRefPt.y + THREE.MathUtils.lerp(-6.4, -0.95, p);
+    const baseZ = _tmpBirdRefPt.z + THREE.MathUtils.lerp(-35.0, 5.5, p);
+
+    for (let i = 0; i < ziplineBirds.length; i++) {
+      const b = ziplineBirds[i];
+      const [ox, oy, oz, sc] = ZIP_BIRD_FORMATION[i];
+      const curZ = baseZ + oz;
+      const distFromRider = curZ - _tmpBirdRefPt.z;
+      b.root.visible = distFromRider > -38 && distFromRider < 4.5;
+      if (!b.root.visible) continue;
+
+      const flap = Math.sin(timeSec * 16.5 + b.phaseOffset);
+      b.root.position.set(
+        baseX + ox + Math.sin(timeSec * 3.8 + b.phaseOffset) * 0.14,
+        baseY + oy + flap * 0.12,
+        curZ,
+      );
+      b.root.scale.setScalar(sc);
+      // Slight upward climb angle matching the zipline slope while flying straight at camera (+Z)
+      b.root.rotation.set(-0.24, 0.06 * Math.sin(timeSec * 3 + b.phaseOffset), -flap * 0.12);
+      b.leftWingPivot.rotation.z = flap * 0.76;
+      b.rightWingPivot.rotation.z = -flap * 0.76;
+    }
+  };
+
   const _tmpTrolleyNow = new THREE.Vector3();
   const _tmpTrolleyNext = new THREE.Vector3();
-  const updateTrolleyAt = (u: number, timeSec: number) => {
+  const updateTrolleyAt = (u: number, timeSec: number, leanOffsetX = 0) => {
     getCablePointAt(u, _tmpTrolleyNow);
     getCablePointAt(Math.min(1, u + 0.015), _tmpTrolleyNext);
     trolleyGroup.position.copy(_tmpTrolleyNow);
+    trolleyGroup.position.x += leanOffsetX * 0.45;
     trolleyGroup.lookAt(_tmpTrolleyNext);
+    trolleyGroup.rotation.z += -leanOffsetX * 0.16;
     pulleyWheel.rotation.x = timeSec * 28;
     sparkGlow.scale.setScalar(0.75 + Math.sin(timeSec * 42) * 0.35);
   };
@@ -1217,6 +1626,9 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     trolleyGroup.visible = true;
     heroRig.root.visible = false;
     podiumLight.intensity = 0;
+    for (let i = 0; i < ziplineBirds.length; i++) {
+      ziplineBirds[i].root.visible = false;
+    }
     for (let b = 0; b < fireworkPool.length; b++) {
       fireworkPool[b].active = false;
       fireworkPool[b].group.visible = false;
@@ -1235,6 +1647,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     podiumLocalPos,
     getCablePointAt,
     updateTrolleyAt,
+    updateZiplineBirds,
     updateHeroVictory,
     spawnFireworkBurst,
     updateFireworks,
@@ -1257,6 +1670,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     outdoorChunkLength,
     animalCages,
     outdoorObstacles,
+    pieAmbushClown,
     trampoline,
     skyTightrope,
     ziplineFinale,

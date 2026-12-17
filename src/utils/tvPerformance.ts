@@ -139,8 +139,20 @@ export function detectLowEndTvGpu(): boolean {
   return probeWebGlRenderer().isLowEndGpu;
 }
 
+export function isExplicitUltraPbr(): boolean {
+  try {
+    return (
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY) === 'ultra-pbr'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getPerformanceTier(): PerformanceTier {
   if (isToonInkQuality()) return 'tv-low';
+  if (isExplicitUltraPbr()) return 'high';
   const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
   return isSmartTvBrowser() || isSoftwareGl || isLowEndGpu ? 'tv-low' : 'high';
 }
@@ -185,7 +197,10 @@ export function getThreeRenderConfig(): ThreeRenderConfig {
   const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
   const isTv = isSmartTvBrowser();
   const toonInk = isToonInkQuality();
-  const useLightGpuProfile = toonInk || isTv || isSoftwareGl || isLowEndGpu;
+  const forcedUltra = isExplicitUltraPbr();
+  const useLightGpuProfile = forcedUltra
+    ? false
+    : toonInk || isTv || isSoftwareGl || isLowEndGpu;
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
   return {
@@ -194,15 +209,17 @@ export function getThreeRenderConfig(): ThreeRenderConfig {
     isSoftwareGl,
     isTv,
     antialias: !useLightGpuProfile,
-    pixelRatio: useLightGpuProfile ? 1 : Math.min(Math.max(rawDpr, 1.25), 1.5),
+    pixelRatio: useLightGpuProfile ? 1 : Math.min(Math.max(rawDpr, 1.5), 2.0),
     shadows: !useLightGpuProfile,
     useEnvMap: !useLightGpuProfile,
     useACES: !useLightGpuProfile,
     bloom: !useLightGpuProfile,
     msaaSamples: useLightGpuProfile ? 0 : 2,
     anisotropy: useLightGpuProfile ? 2 : 16,
-    maxInternalWidth: isTv || isSoftwareGl || isLowEndGpu ? 1280 : useLightGpuProfile ? 1920 : 3840,
-    maxInternalHeight: isTv || isSoftwareGl || isLowEndGpu ? 720 : useLightGpuProfile ? 1080 : 2160,
+    maxInternalWidth:
+      forcedUltra ? 3840 : isTv || isSoftwareGl || isLowEndGpu ? 1280 : useLightGpuProfile ? 1920 : 3840,
+    maxInternalHeight:
+      forcedUltra ? 2160 : isTv || isSoftwareGl || isLowEndGpu ? 720 : useLightGpuProfile ? 1080 : 2160,
   };
 }
 

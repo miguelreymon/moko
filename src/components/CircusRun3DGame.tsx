@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Circle,
+  Download,
   Eye,
   Flag,
   Flame,
@@ -14,6 +16,7 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Square,
   Target,
   Trees,
   Tv,
@@ -56,9 +59,9 @@ import {
   type KnifeThrowShowRig,
 } from '../three/circusRun/knifeThrowShowLoader';
 import {
-  loadPomniBossModel,
-  type PomniBossRig,
-} from '../three/circusRun/pomniLoader';
+  buildGiantClownBoss3D,
+  type GiantClownBossRig,
+} from '../three/circusRun/giantClownBoss3d';
 import {
   loadRollerCoasterRig,
   type RollerCoasterRig,
@@ -67,7 +70,13 @@ import {
   loadSkyDomeEnvironment,
   type SkyDomeRig,
 } from '../three/circusRun/skyDomeLoader';
+import { createBlueSpiky3D, type Character3DRig } from '../three/speedRun/characters3d';
+import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
+import {
+  CircusVideoCompositor,
+  type CircusHudSnapshot,
+} from '../utils/circusVideoCompositor';
 import { StabilizedHandChannel } from '../utils/handSkeleton';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
@@ -132,8 +141,8 @@ const LANE_X = [-2.5, 0, 2.5] as const;
 
 // Act durations (seconds)
 const ACT_DURATIONS: Record<CircusAct, number> = {
-  TENT_RUN: 45.2, // Punchy Act 1: clown chase -> ball chase -> more obstacles -> Giant Boss!
-  BOSS_PIE_BATTLE: 28.0, // Ends immediately when Pomni HP reaches 0!
+  TENT_RUN: 45.2, // Punchy Act 1: clown chase -> ball chase -> more obstacles -> Giant Clown Boss!
+  BOSS_PIE_BATTLE: 38.0, // Includes 3rd-hit Giant Counter-Pie dodge + ends immediately when Boss HP reaches 0!
   BOSS_EXPLODE: 3.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
@@ -262,17 +271,17 @@ const COASTER_BIRD_SEQUENCE: Array<{
 }> = [
   {
     cmd: 'LEFT',
-    banner: '🐦 ¡PÁJARO DE FRENTE! · ¡IZQUIERDA!',
-    voice: '¡Cuidado, pájaro! ¡Izquierda!',
+    banner: '🐦 ¡BANDADA DE 3 PÁJAROS! · ¡IZQUIERDA!',
+    voice: '¡Cuidado, bandada de pájaros! ¡Izquierda!',
   },
   {
     cmd: 'DUCK',
-    banner: '🐦 ¡PÁJARO BAJO! · ¡AGÁCHATE!',
+    banner: '🐦 ¡3 PÁJAROS BAJOS! · ¡AGÁCHATE!',
     voice: '¡Agáchate!',
   },
   {
     cmd: 'RIGHT',
-    banner: '🐦 ¡OTRO PÁJARO! · ¡DERECHA!',
+    banner: '🐦 ¡OTRA BANDADA DE 3 PÁJAROS! · ¡DERECHA!',
     voice: '¡Derecha!',
   },
 ];
@@ -321,9 +330,10 @@ export function CircusRun3DGame({
   );
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [countdownNum, setCountdownNum] = useState(3);
-  const [pomniReady, setPomniReady] = useState(false);
   const [bizarreReady, setBizarreReady] = useState(false);
   const [fruzerReady, setFruzerReady] = useState(false);
+  const [allAssetsSettled, setAllAssetsSettled] = useState(false);
+  const [isPreparingExport, setIsPreparingExport] = useState(false);
   const isAutoTvDevice = isSmartTvBrowser();
 
   const [currentAct, setCurrentAct] = useState<CircusAct>('TENT_RUN');
@@ -345,6 +355,14 @@ export function CircusRun3DGame({
   const [flashKind, setFlashKind] = useState<'none' | 'good' | 'bonk' | 'boom' | 'cream' | 'light'>('none');
   const [contextLost, setContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false);
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
+  const [exportedVideo, setExportedVideo] = useState<{
+    url: string;
+    filename: string;
+    sizeMb: string;
+  } | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
 
   const phaseRef = useRef<CircusPhase>('READY');
   const playModeRef = useRef<PlayMode>(playMode);
@@ -382,11 +400,43 @@ export function CircusRun3DGame({
   const lastJumpSeqRef = useRef<number | null>(null);
   const triggeredEventsRef = useRef<Set<string>>(new Set());
   const handChannelRef = useRef(new StabilizedHandChannel());
+  const canvasElemRef = useRef<HTMLCanvasElement | null>(null);
+  const compositorRef = useRef<CircusVideoCompositor | null>(null);
+  const hudSnapshotRef = useRef<CircusHudSnapshot>({
+    phase: 'READY',
+    currentAct: 'TENT_RUN',
+    activeCue: 'NONE',
+    progressPct: 0,
+    bossHp: 100,
+    countdownNum: 3,
+    cannonCountdown: null,
+    canBallsUsed: 0,
+    trampolineChargePct: 0,
+    trampolineJumps: 0,
+    balanceMeter: 0,
+    armsCrossOk: false,
+    flashKind: 'none',
+    specialBanner: null,
+    introElapsedSec: 0,
+    timeSec: 0,
+  });
+  const pendingYoutubeRecordRef = useRef(false);
+  const allAssetsSettledRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordVideoStreamRef = useRef<MediaStream | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartMsRef = useRef(0);
+  const autoExportTimeoutRef = useRef<number | null>(null);
+  const autoExportOnFinishRef = useRef(false);
+  const exportedVideoUrlRef = useRef<string | null>(null);
+  const deferMusicForRecordRef = useRef(false);
 
   phaseRef.current = phase;
   playModeRef.current = playMode;
   circusVariantRef.current = circusVariant;
   externalPausedRef.current = externalPaused;
+  allAssetsSettledRef.current = allAssetsSettled;
   if (telemetryP1) telemetryP1Ref.current = telemetryP1;
   onGameStateRef.current = onGameStateChange;
 
@@ -409,8 +459,12 @@ export function CircusRun3DGame({
 
   const triggerFlash = useCallback(
     (kind: 'good' | 'bonk' | 'boom' | 'cream' | 'light', ms = 220) => {
+      hudSnapshotRef.current.flashKind = kind;
       setFlashKind(kind);
       window.setTimeout(() => {
+        if (hudSnapshotRef.current.flashKind === kind) {
+          hudSnapshotRef.current.flashKind = 'none';
+        }
         setFlashKind((cur) => (cur === kind ? 'none' : cur));
       }, ms);
     },
@@ -438,10 +492,11 @@ export function CircusRun3DGame({
     if (externalPaused) {
       audioRef.current?.stopMusic();
     } else if (
-      phase === 'PLAYING' ||
-      phase === 'INTRO_SHOWCASE' ||
-      phase === 'INTRO_READY_Q' ||
-      (phase === 'COUNTDOWN' && playMode === 'youtube-auto')
+      !deferMusicForRecordRef.current &&
+      (phase === 'PLAYING' ||
+        phase === 'INTRO_SHOWCASE' ||
+        phase === 'INTRO_READY_Q' ||
+        (phase === 'COUNTDOWN' && playMode === 'youtube-auto'))
     ) {
       audioRef.current?.startMusic();
     }
@@ -464,6 +519,288 @@ export function CircusRun3DGame({
         lastJumpSeqRef.current = pkt.jumpSeq;
       }
     });
+  }, []);
+
+  const triggerBlobDownload = useCallback((url: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+    }, 250);
+  }, []);
+
+  const stopAndExportRecording = useCallback(() => {
+    if (autoExportTimeoutRef.current !== null) {
+      window.clearTimeout(autoExportTimeoutRef.current);
+      autoExportTimeoutRef.current = null;
+    }
+    autoExportOnFinishRef.current = false;
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        setIsRecordingVideo(false);
+      }
+    } else {
+      setIsRecordingVideo(false);
+    }
+  }, []);
+
+  const startYoutubeVideoRecording = useCallback(
+    async (onPrepareScene?: () => void): Promise<boolean> => {
+      setRecordingError(null);
+      const webglCanvas = canvasElemRef.current;
+      if (!webglCanvas || typeof MediaRecorder === 'undefined') {
+        setRecordingError('Tu navegador no soporta la grabación de vídeo desde WebGL.');
+        return false;
+      }
+
+      // Stop any previous active recording without triggering stale export
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.onstop = null;
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      if (recordVideoStreamRef.current) {
+        recordVideoStreamRef.current.getTracks().forEach((t) => t.stop());
+        recordVideoStreamRef.current = null;
+      }
+      if (compositorRef.current) {
+        compositorRef.current.dispose();
+        compositorRef.current = null;
+      }
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+
+      // Size the 2D HUD + 3D YouTube compositor to Full HD 1080p (matching WebGL aspect ratio)
+      const srcW = Math.max(webglCanvas.width || 1920, 640);
+      const srcH = Math.max(webglCanvas.height || 1080, 360);
+      const aspect = srcW / srcH;
+      let outW = Math.min(1920, Math.max(1280, srcW));
+      let outH = Math.round(outW / aspect);
+      if (outH > 1080) {
+        outH = 1080;
+        outW = Math.round(outH * aspect);
+      }
+
+      let compositor: CircusVideoCompositor;
+      try {
+        compositor = new CircusVideoCompositor(outW, outH);
+      } catch {
+        setRecordingError('No se pudo inicializar el compositor de vídeo HD.');
+        return false;
+      }
+
+      // Stop any stale music & pre-warm Web Audio + decode MP3 into RAM before recording starts!
+      audioRef.current?.stopMusic();
+      const [audioStream] = await Promise.all([
+        audioRef.current ? audioRef.current.prepareForRecording() : Promise.resolve(null),
+        compositor.waitForAssets(),
+      ]);
+
+      if (typeof compositor.canvas.captureStream !== 'function') {
+        compositor.dispose();
+        setRecordingError('Tu navegador no soporta captureStream para exportar vídeo.');
+        return false;
+      }
+
+      // Switch to INTRO_SHOWCASE & commit React layout BEFORE recorder.start() so there is zero frame-0 stutter
+      if (onPrepareScene) {
+        deferMusicForRecordRef.current = true;
+        onPrepareScene();
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      }
+
+      compositorRef.current = compositor;
+      // Prime first frame immediately with the live INTRO_SHOWCASE frame so frame 0 is crystal clear
+      compositor.compositeFrame(webglCanvas, hudSnapshotRef.current);
+
+      const videoStream = compositor.canvas.captureStream(60);
+      recordVideoStreamRef.current = videoStream;
+
+      const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+      if (audioStream) {
+        for (const aTrack of audioStream.getAudioTracks()) {
+          combinedTracks.push(aTrack);
+        }
+      }
+      const mixedStream = new MediaStream(combinedTracks);
+
+      const mimeCandidates = [
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ];
+      const pickedMime =
+        mimeCandidates.find((m) => {
+          try {
+            return MediaRecorder.isTypeSupported(m);
+          } catch {
+            return false;
+          }
+        }) ?? '';
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = pickedMime
+          ? new MediaRecorder(mixedStream, {
+              mimeType: pickedMime,
+              videoBitsPerSecond: 20_000_000,
+              audioBitsPerSecond: 192_000,
+            })
+          : new MediaRecorder(mixedStream, {
+              videoBitsPerSecond: 16_000_000,
+              audioBitsPerSecond: 192_000,
+            });
+      } catch {
+        try {
+          recorder = pickedMime
+            ? new MediaRecorder(mixedStream, {
+                mimeType: pickedMime,
+                videoBitsPerSecond: 12_000_000,
+              })
+            : new MediaRecorder(mixedStream);
+        } catch {
+          deferMusicForRecordRef.current = false;
+          videoStream.getTracks().forEach((t) => t.stop());
+          recordVideoStreamRef.current = null;
+          compositor.dispose();
+          compositorRef.current = null;
+          setRecordingError('No se pudo iniciar MediaRecorder en este navegador.');
+          return false;
+        }
+      }
+
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = () => {
+        if (recordVideoStreamRef.current) {
+          recordVideoStreamRef.current.getTracks().forEach((t) => t.stop());
+          recordVideoStreamRef.current = null;
+        }
+        if (compositorRef.current) {
+          compositorRef.current.dispose();
+          compositorRef.current = null;
+        }
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setIsRecordingVideo(false);
+
+        const chunks = recordedChunksRef.current;
+        recordedChunksRef.current = [];
+        if (chunks.length === 0) return;
+
+        const finalMime = recorder.mimeType || pickedMime || 'video/webm';
+        const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(chunks, { type: finalMime });
+        const nowDate = new Date();
+        const stamp = `${nowDate.getFullYear()}${String(nowDate.getMonth() + 1).padStart(2, '0')}${String(
+          nowDate.getDate(),
+        ).padStart(2, '0')}-${String(nowDate.getHours()).padStart(2, '0')}${String(
+          nowDate.getMinutes(),
+        ).padStart(2, '0')}`;
+        const filename = `moko-gran-circo-youtube-4k-${stamp}.${ext}`;
+        const url = URL.createObjectURL(blob);
+        if (exportedVideoUrlRef.current) {
+          URL.revokeObjectURL(exportedVideoUrlRef.current);
+        }
+        exportedVideoUrlRef.current = url;
+        const sizeMb = (blob.size / (1024 * 1024)).toFixed(1);
+        setExportedVideo({ url, filename, sizeMb });
+        triggerBlobDownload(url, filename);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recordStartMsRef.current = performance.now();
+      introStartRef.current = recordStartMsRef.current;
+      setRecordingElapsedSec(0);
+      setIsRecordingVideo(true);
+      autoExportOnFinishRef.current = true;
+
+      // Start recorder & pre-decoded Web Audio music in lockstep with zero decode delay
+      recorder.start(250);
+      deferMusicForRecordRef.current = false;
+      audioRef.current?.startMusic();
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingElapsedSec(Math.floor((performance.now() - recordStartMsRef.current) / 1000));
+      }, 500);
+
+      return true;
+    },
+    [triggerBlobDownload],
+  );
+
+  // Auto-stop and export the recorded YouTube video shortly after the victory finale finishes
+  useEffect(() => {
+    if (
+      phase === 'FINISHED' &&
+      autoExportOnFinishRef.current &&
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== 'inactive'
+    ) {
+      if (autoExportTimeoutRef.current !== null) {
+        window.clearTimeout(autoExportTimeoutRef.current);
+      }
+      autoExportTimeoutRef.current = window.setTimeout(() => {
+        stopAndExportRecording();
+      }, 2200);
+    }
+  }, [phase, stopAndExportRecording]);
+
+  // Cleanup recorder, compositor and blob URL on unmount
+  useEffect(() => {
+    return () => {
+      if (autoExportTimeoutRef.current !== null) {
+        window.clearTimeout(autoExportTimeoutRef.current);
+      }
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.onstop = null;
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      if (recordVideoStreamRef.current) {
+        recordVideoStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (compositorRef.current) {
+        compositorRef.current.dispose();
+        compositorRef.current = null;
+      }
+      if (exportedVideoUrlRef.current) {
+        URL.revokeObjectURL(exportedVideoUrlRef.current);
+        exportedVideoUrlRef.current = null;
+      }
+    };
   }, []);
 
   const startCircusRun = useCallback((startAct: CircusAct = 'TENT_RUN', startSec = 0) => {
@@ -507,7 +844,9 @@ export function CircusRun3DGame({
       setCountdownNum(3);
       phaseRef.current = 'INTRO_SHOWCASE';
       setPhase('INTRO_SHOWCASE');
-      audioRef.current?.startMusic();
+      if (!deferMusicForRecordRef.current) {
+        audioRef.current?.startMusic();
+      }
     } else {
       countdownStartRef.current = performance.now();
       lastCountdownBeepRef.current = 4;
@@ -520,6 +859,62 @@ export function CircusRun3DGame({
       );
     }
   }, []);
+
+  // Automatically launch Ultra 4K YouTube recording once quality is 'ultra-pbr' and all 3D textures finish loading
+  useEffect(() => {
+    if (!pendingYoutubeRecordRef.current) return;
+    if (graphicsQuality !== 'ultra-pbr' || !allAssetsSettled) return;
+    pendingYoutubeRecordRef.current = false;
+    let cancelled = false;
+    void (async () => {
+      const ok = await startYoutubeVideoRecording(() => {
+        setIsPreparingExport(false);
+        startCircusRun('TENT_RUN', 0);
+      });
+      if (cancelled) return;
+      if (!ok) {
+        setIsPreparingExport(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [graphicsQuality, allAssetsSettled, startYoutubeVideoRecording, startCircusRun]);
+
+  const startYoutubeRecordAndPlay = useCallback(() => {
+    setRecordingError(null);
+    playModeRef.current = 'youtube-auto';
+    setPlayMode('youtube-auto');
+    audioRef.current?.unlock();
+
+    // Always force Ultra 4K PBR quality so exported YouTube video has 100% of textures, lighting, MSAA & Bloom
+    if (graphicsQuality !== 'ultra-pbr') {
+      pendingYoutubeRecordRef.current = true;
+      setIsPreparingExport(true);
+      setAllAssetsSettled(false);
+      setGraphicsQuality('ultra-pbr');
+      setGraphicsQualityState('ultra-pbr');
+      return;
+    }
+
+    // If any 3D world textures are still loading, wait until 100% ready before starting the recording!
+    if (!allAssetsSettledRef.current) {
+      pendingYoutubeRecordRef.current = true;
+      setIsPreparingExport(true);
+      return;
+    }
+
+    setIsPreparingExport(true);
+    void (async () => {
+      const ok = await startYoutubeVideoRecording(() => {
+        setIsPreparingExport(false);
+        startCircusRun('TENT_RUN', 0);
+      });
+      if (!ok) {
+        setIsPreparingExport(false);
+      }
+    })();
+  }, [graphicsQuality, startYoutubeVideoRecording, startCircusRun]);
 
   useRemoteGameCommands({
     onStartGame: () => {
@@ -626,6 +1021,7 @@ export function CircusRun3DGame({
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
+    canvasElemRef.current = renderer.domElement;
 
     const onContextLost = (ev: Event) => {
       ev.preventDefault();
@@ -710,10 +1106,25 @@ export function CircusRun3DGame({
     scene.add(outdoor.pieBattle.root);
     scene.add(outdoor.outdoorRoot);
 
-    // Load public/pomni.glb, public/bizzare_circus_environment.glb & public/chicken-gun-fruzer-circus/source/circus.fbx
+    // Playable Blue Spiky Hero character shown in 3rd-person intro (first 3s) and during giant rolling ball chase
+    const runnerHeroMats = createSpeedRunMaterials();
+    const runnerHeroRig: Character3DRig = createBlueSpiky3D(runnerHeroMats);
+    runnerHeroRig.root.scale.setScalar(1.06);
+    runnerHeroRig.root.visible = false;
+    scene.add(runnerHeroRig.root);
+
+    // Build custom procedural Giant Circus Clown Boss + load 3D world assets
     const assetsAbort = new AbortController();
     const maxAnisotropy = getMaxTextureAnisotropy(renderer);
-    let pomniRig: PomniBossRig | null = null;
+    const giantClownRig: GiantClownBossRig = buildGiantClownBoss3D({
+      lowMemoryMode: lowMemoryTv,
+      anisotropy: maxAnisotropy,
+    });
+    giantClownRig.root.position.set(0, 0, -38);
+    giantClownRig.root.visible = false;
+    world.root.add(giantClownRig.root);
+    world.frontBossClown.root.visible = false;
+
     let bizarreRig: BizarreCircusEnvRig | null = null;
     let fruzerRig: FruzerCircusEnvRig | null = null;
     let skyDomeRig: SkyDomeRig | null = null;
@@ -725,11 +1136,26 @@ export function CircusRun3DGame({
     });
     scene.add(canBoothRig.root);
 
-    setPomniReady(false);
     setBizarreReady(false);
     setFruzerReady(false);
+    setAllAssetsSettled(false);
 
-    void loadRollerCoasterRig(lowMemoryTv)
+    const initObjectTextures = (rootObj: THREE.Object3D) => {
+      rootObj.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            const std = m as THREE.MeshStandardMaterial;
+            if (std.map) renderer.initTexture(std.map);
+            if (std.normalMap) renderer.initTexture(std.normalMap);
+            if (std.roughnessMap) renderer.initTexture(std.roughnessMap);
+            if (std.emissiveMap) renderer.initTexture(std.emissiveMap);
+          }
+        }
+      });
+    };
+
+    const coasterPromise = loadRollerCoasterRig(lowMemoryTv)
       .then((coaster) => {
         if (disposed || assetsAbort.signal.aborted) {
           coaster.dispose();
@@ -737,12 +1163,13 @@ export function CircusRun3DGame({
         }
         rollerCoasterRig = coaster;
         scene.add(rollerCoasterRig.root);
+        initObjectTextures(rollerCoasterRig.root);
       })
       .catch(() => {
         // Skip roller coaster if GLB fails to load
       });
 
-    void loadKnifeThrowShowAssets({
+    const knifePromise = loadKnifeThrowShowAssets({
       lowMemoryMode: lowMemoryTv,
       anisotropy: maxAnisotropy,
       signal: assetsAbort.signal,
@@ -755,34 +1182,14 @@ export function CircusRun3DGame({
         knifeShowRig = rig;
         scene.add(knifeShowRig.throwerStage);
         scene.add(knifeShowRig.wheelStage);
+        initObjectTextures(knifeShowRig.throwerStage);
+        initObjectTextures(knifeShowRig.wheelStage);
       })
       .catch(() => {
         // Graceful fallback if knife-show GLBs fail
       });
 
-    void loadPomniBossModel({
-      lowMemoryMode: lowMemoryTv,
-      targetHeight: 11.8,
-      anisotropy: maxAnisotropy,
-      signal: assetsAbort.signal,
-    })
-      .then((rig) => {
-        if (disposed || assetsAbort.signal.aborted) {
-          rig.dispose();
-          return;
-        }
-        pomniRig = rig;
-        pomniRig.root.position.set(0, 0, -38);
-        pomniRig.root.visible = false;
-        world.root.add(pomniRig.root);
-        world.frontBossClown.root.visible = false;
-        setPomniReady(true);
-      })
-      .catch(() => {
-        // Keep procedural fallback if pomni.glb fails
-      });
-
-    void loadBizarreCircusEnvironment({
+    const bizarrePromise = loadBizarreCircusEnvironment({
       lowMemoryMode: lowMemoryTv,
       targetArenaSpan: 68,
       anisotropy: maxAnisotropy,
@@ -796,13 +1203,15 @@ export function CircusRun3DGame({
         bizarreRig = env;
         scene.add(bizarreRig.root);
         scene.add(bizarreRig.corridor.root);
+        initObjectTextures(bizarreRig.root);
+        initObjectTextures(bizarreRig.corridor.root);
         setBizarreReady(true);
       })
       .catch(() => {
         // Graceful fallback if bizarre GLB fails
       });
 
-    void loadFruzerCircusEnvironment({
+    const fruzerPromise = loadFruzerCircusEnvironment({
       lowMemoryMode: lowMemoryTv,
       anisotropy: maxAnisotropy,
       signal: assetsAbort.signal,
@@ -818,15 +1227,7 @@ export function CircusRun3DGame({
         const prevBg = scene.background;
         const prevFogNear = sceneFog.near;
         const prevFogFar = sceneFog.far;
-        fruzerRig.root.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              const mapTex = (m as THREE.MeshLambertMaterial).map;
-              if (mapTex) renderer.initTexture(mapTex);
-            }
-          }
-        });
+        initObjectTextures(fruzerRig.root);
         fruzerRig.root.visible = true;
         fruzerRig.root.position.set(0, 0, 0);
         try {
@@ -848,7 +1249,7 @@ export function CircusRun3DGame({
         // Graceful procedural fallback if Fruzer FBX fails
       });
 
-    void loadSkyDomeEnvironment({
+    const skyPromise = loadSkyDomeEnvironment({
       lowMemoryMode: lowMemoryTv,
       anisotropy: maxAnisotropy,
       signal: assetsAbort.signal,
@@ -860,15 +1261,7 @@ export function CircusRun3DGame({
         }
         skyDomeRig = sky;
         scene.add(skyDomeRig.root);
-        skyDomeRig.root.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              const mapTex = (m as THREE.MeshBasicMaterial).map;
-              if (mapTex) renderer.initTexture(mapTex);
-            }
-          }
-        });
+        initObjectTextures(skyDomeRig.root);
         skyDomeRig.root.visible =
           currentEnvMode === 'outdoor' ||
           currentEnvMode === 'bizarre-corridor' ||
@@ -877,6 +1270,26 @@ export function CircusRun3DGame({
       .catch(() => {
         // Keep solid sky color fallback if sky GLB fails
       });
+
+    void Promise.allSettled([
+      coasterPromise,
+      knifePromise,
+      bizarrePromise,
+      fruzerPromise,
+      skyPromise,
+    ]).then(() => {
+      if (disposed || assetsAbort.signal.aborted) return;
+      initObjectTextures(giantClownRig.root);
+      initObjectTextures(world.root);
+      initObjectTextures(outdoor.pieBattle.root);
+      initObjectTextures(outdoor.outdoorRoot);
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore
+      }
+      setAllAssetsSettled(true);
+    });
 
     const applyResize = (w: number, h: number) => {
       const sw = Math.max(w, 320);
@@ -933,6 +1346,13 @@ export function CircusRun3DGame({
     let autoPieTimer = 1.1;
     let leftGlovePos = { x: -1.1, y: 1.4 };
     let rightGlovePos = { x: 1.1, y: 1.4 };
+    // Giant Counter-Pie Attack (triggered on the 3rd pie hit on Giant Clown Boss!)
+    let giantPiePhase: 'idle' | 'windup' | 'flying' | 'done' = 'idle';
+    let giantPieTimer = 0;
+    let giantPieZ = -18.5;
+    let giantPieResolved = false;
+    let giantPieWindupVal = 0;
+    let giantPieReleaseVal = 0;
 
     // Cannon countdown state
     let lastCannonBeep = 4;
@@ -942,6 +1362,8 @@ export function CircusRun3DGame({
     let canAutoShotTimer = 1.15;
     let coasterStartSec = -1;
     let coasterDoneAtSec = -1;
+    let pieClownResolved = false;
+    let pieClownFallbackZ = -44;
 
     // Trampoline multi-jump climb (Act 5) runtime state
     let trampPhase: 'approach' | 'jumping' | 'mega_launch' = 'approach';
@@ -963,10 +1385,12 @@ export function CircusRun3DGame({
     let fwSpawnTimer = 0;
     let fwBurstCount = 0;
     let heroVictorySec = 0;
+    let zipDodgeOffset = 0;
 
     // Pre-allocated math helpers (zero GC inside render loop)
     const _lookDir = new THREE.Vector3();
     const _lookTarget = new THREE.Vector3();
+    const _pieClownPos = new THREE.Vector3();
     const _customLookTarget = new THREE.Vector3();
     const _trampLookSmooth = new THREE.Vector3(0, 2.2, -14);
     const _boothScenePos = new THREE.Vector3();
@@ -1029,6 +1453,9 @@ export function CircusRun3DGame({
         o.resolved = false;
         o.root.visible = false;
       }
+      outdoor.pieAmbushClown.root.visible = false;
+      pieClownResolved = false;
+      pieClownFallbackZ = -44;
     };
 
     const clearPieBattleObjects = () => {
@@ -1042,6 +1469,7 @@ export function CircusRun3DGame({
       }
       outdoor.pieBattle.leftGlove.visible = false;
       outdoor.pieBattle.rightGlove.visible = false;
+      outdoor.pieBattle.giantBossPie.visible = false;
       outdoor.pieBattle.explosion.root.visible = false;
       outdoor.pieBattle.root.visible = false;
     };
@@ -1064,6 +1492,10 @@ export function CircusRun3DGame({
         composer.render();
       } else {
         renderer.render(scene, camera);
+      }
+      // Composite live Ultra-4K WebGL frame + exact HUD icons/overlays synchronously for YouTube recording!
+      if (compositorRef.current) {
+        compositorRef.current.compositeFrame(renderer.domElement, hudSnapshotRef.current);
       }
     };
 
@@ -1111,12 +1543,13 @@ export function CircusRun3DGame({
         fillLight.intensity = 0;
       } else {
         hemiLight.color.setHex(0xfffbeb);
-        hemiLight.groundColor.setHex(0xf59e0b);
-        hemiLight.intensity = isUltra4k ? 0.88 : 1.35;
+        hemiLight.groundColor.setHex(0xfde68a);
+        hemiLight.intensity = isUltra4k ? 1.15 : 1.48;
         sunLight.color.setHex(0xffffff);
-        sunLight.intensity = isUltra4k ? 1.12 : 1.65;
+        sunLight.intensity = isUltra4k ? 1.25 : 1.7;
         sunLight.position.set(14, 34, 16);
-        fillLight.intensity = 0;
+        fillLight.color.setHex(0xfff3d6);
+        fillLight.intensity = isUltra4k ? 0.65 : 0.75;
       }
 
       if (useCorridor) {
@@ -1151,13 +1584,14 @@ export function CircusRun3DGame({
       clearTentObstacles();
       clearOutdoorObstacles();
       clearPieBattleObjects();
-      if (pomniRig) pomniRig.root.visible = false;
+      giantClownRig.root.visible = false;
       world.frontBossClown.root.visible = false;
       world.tightropeStage.root.visible = false;
       world.tightropeStage.balancePole.visible = false;
       world.humanCannon.root.visible = false;
       world.humanCannon.blastFlash.visible = false;
       world.rearChaser.root.visible = false;
+      runnerHeroRig.root.visible = false;
       world.finishArch.visible = false;
       outdoor.trampoline.root.visible = false;
       outdoor.skyTightrope.root.visible = false;
@@ -1236,48 +1670,69 @@ export function CircusRun3DGame({
       scaleMult = 1,
       extraSpinY = 0,
     ) => {
-      const bobY = Math.abs(Math.sin(t * 4.2)) * 0.45;
-      const swayX = Math.sin(t * 1.35) * 1.45 + Math.sin(t * 26) * bossHitRecoil * 0.75;
-      const recoilZ = bossHitRecoil * 1.5;
+      const swayX =
+        giantPiePhase === 'windup'
+          ? Math.sin(t * 9) * 0.22
+          : Math.sin(t * 1.35) * 1.35;
+      world.frontBossClown.root.visible = false;
+      giantClownRig.update(t, {
+        visible,
+        x: swayX,
+        y: 0,
+        z: bossZ,
+        scaleMult,
+        extraSpinY,
+        throwAnimL: bossThrowAnimL,
+        throwAnimR: bossThrowAnimR,
+        hitRecoil: bossHitRecoil,
+        windupGiantPie: giantPieWindupVal,
+        giantThrowRelease: giantPieReleaseVal,
+        piesHit: piesHitRef.current,
+      });
+    };
 
-      if (pomniRig) {
-        world.frontBossClown.root.visible = false;
-        pomniRig.root.visible = visible;
-        pomniRig.root.position.set(swayX, bobY, bossZ - recoilZ);
-        pomniRig.root.scale.setScalar(scaleMult);
-        pomniRig.root.rotation.y = Math.sin(t * 1.5) * 0.16 + extraSpinY;
-        pomniRig.root.rotation.x = -bossHitRecoil * 0.25;
+    const animateRunnerHero = (
+      cycle: number,
+      opts: {
+        x: number;
+        y: number;
+        z: number;
+        faceYaw: number;
+        ducking: boolean;
+        laneLean: number;
+        panicSprint?: boolean;
+        scale?: number;
+      },
+    ) => {
+      const s = opts.scale ?? 1.06;
+      runnerHeroRig.root.visible = true;
+      runnerHeroRig.root.position.set(opts.x, opts.y, opts.z);
+      runnerHeroRig.root.rotation.set(0, opts.faceYaw, 0);
+      runnerHeroRig.root.scale.setScalar(s);
 
-        if (pomniRig.spineBone) {
-          const rest = pomniRig.restRotations.get(pomniRig.spineBone)!;
-          pomniRig.spineBone.rotation.z = rest.z + Math.sin(t * 3.1) * 0.08;
-        }
-        if (pomniRig.chestBone) {
-          const rest = pomniRig.restRotations.get(pomniRig.chestBone)!;
-          pomniRig.chestBone.rotation.y = rest.y + Math.sin(t * 2.2) * 0.14;
-          pomniRig.chestBone.rotation.x = rest.x + Math.sin(t * 4.2) * 0.05;
-        }
-        if (pomniRig.leftUpperArm) {
-          const rest = pomniRig.restRotations.get(pomniRig.leftUpperArm)!;
-          pomniRig.leftUpperArm.rotation.z =
-            rest.z - 0.55 + bossThrowAnimL * 1.35 + bossHitRecoil * 0.9 + Math.sin(t * 3.8) * 0.16;
-          pomniRig.leftUpperArm.rotation.x = rest.x - bossThrowAnimL * 0.85;
-        }
-        if (pomniRig.rightUpperArm) {
-          const rest = pomniRig.restRotations.get(pomniRig.rightUpperArm)!;
-          pomniRig.rightUpperArm.rotation.z =
-            rest.z + 0.55 - bossThrowAnimR * 1.35 - bossHitRecoil * 0.9 - Math.sin(t * 3.8) * 0.16;
-          pomniRig.rightUpperArm.rotation.x = rest.x - bossThrowAnimR * 0.85;
-        }
-      } else {
-        world.frontBossClown.root.visible = visible;
-        world.frontBossClown.root.position.set(swayX, bobY, bossZ - recoilZ);
-        world.frontBossClown.root.scale.setScalar(scaleMult);
-        world.frontBossClown.root.rotation.y = extraSpinY;
-        world.frontBossClown.head.rotation.z = Math.sin(t * 3.1) * 0.14;
-        world.frontBossClown.leftArm.rotation.x = -bossThrowAnimL * 1.65 + Math.sin(t * 4) * 0.25;
-        world.frontBossClown.rightArm.rotation.x = -bossThrowAnimR * 1.65 - Math.sin(t * 4) * 0.25;
-      }
+      const stride = Math.sin(cycle);
+      const isAir = opts.y > 0.06;
+      const bounce = isAir ? 0 : Math.abs(stride) * (opts.panicSprint ? 0.22 : 0.14);
+
+      runnerHeroRig.bodyGroup.position.y = (opts.ducking ? 0.62 : 0.96) + bounce;
+      runnerHeroRig.bodyGroup.scale.set(
+        opts.ducking ? 1.18 : 1,
+        opts.ducking ? 0.62 : 1,
+        opts.ducking ? 1.16 : 1,
+      );
+      runnerHeroRig.bodyGroup.rotation.x = opts.ducking ? 0.36 : opts.panicSprint ? 0.24 : 0.14;
+      runnerHeroRig.bodyGroup.rotation.y = opts.panicSprint ? Math.sin(cycle * 0.5) * 0.18 : 0;
+      runnerHeroRig.bodyGroup.rotation.z = THREE.MathUtils.clamp(opts.laneLean, -0.32, 0.32);
+
+      runnerHeroRig.leftLeg.rotation.x = isAir ? -0.58 : stride * (opts.panicSprint ? 1.08 : 0.85);
+      runnerHeroRig.rightLeg.rotation.x = isAir ? 0.48 : -stride * (opts.panicSprint ? 1.08 : 0.85);
+      runnerHeroRig.leftArm.rotation.x = isAir ? -1.1 : -stride * (opts.panicSprint ? 1.18 : 0.8);
+      runnerHeroRig.rightArm.rotation.x = isAir ? -1.1 : stride * (opts.panicSprint ? 1.18 : 0.8);
+      runnerHeroRig.leftArm.rotation.z = opts.panicSprint ? -0.45 + Math.sin(cycle * 2) * 0.24 : 0;
+      runnerHeroRig.rightArm.rotation.z = opts.panicSprint ? 0.45 - Math.sin(cycle * 2) * 0.24 : 0;
+
+      runnerHeroRig.shadow.position.y = Math.max(0.03, 0.03 - opts.y);
+      runnerHeroRig.shadow.scale.setScalar(Math.max(0.45, 1 - opts.y * 0.22));
     };
 
     const tick = () => {
@@ -1339,6 +1794,21 @@ export function CircusRun3DGame({
 
       // Idle preview / YouTube pre-game intro / Podium + Fireworks finale behind FINISHED overlay
       if (phaseRef.current !== 'PLAYING') {
+        const snap = hudSnapshotRef.current;
+        snap.phase = phaseRef.current;
+        snap.currentAct = actRef.current;
+        snap.timeSec = now / 1000;
+        snap.introElapsedSec =
+          phaseRef.current === 'INTRO_SHOWCASE'
+            ? Math.max(0, (now - introStartRef.current) / 1000)
+            : phaseRef.current === 'INTRO_READY_Q'
+              ? Math.max(0, (now - introStartRef.current) / 1000 - 2.0)
+              : 0;
+        snap.countdownNum = Math.max(1, Math.min(3, lastCountdownBeepRef.current));
+        if (phaseRef.current === 'FINISHED') {
+          snap.activeCue = 'NONE';
+          snap.progressPct = 100;
+        }
         if (phaseRef.current === 'FINISHED' && actRef.current === 'ZIPLINE_FIREWORKS') {
           heroVictorySec += dt;
           fruzerRig?.updateAnimations(heroVictorySec + 10, 1);
@@ -1374,6 +1844,7 @@ export function CircusRun3DGame({
           return;
         }
 
+        runnerHeroRig.root.visible = false;
         const isIntroActive =
           phaseRef.current === 'INTRO_SHOWCASE' || phaseRef.current === 'INTRO_READY_Q';
         const previewBizarre = circusVariantRef.current === 'bizarre-corridor';
@@ -1489,8 +1960,11 @@ export function CircusRun3DGame({
         } else if (cmd === 'JUMP' && jumpY <= 0.06 && (act === 'TENT_RUN' || act === 'OUTDOOR_MENAGERIE')) {
           jumpVy = 11.4;
           audioRef.current?.playJumpBoing();
-        } else if (cmd === 'DUCK' && (act === 'TENT_RUN' || act === 'OUTDOOR_MENAGERIE')) {
-          duckTimer = 0.85;
+        } else if (
+          cmd === 'DUCK' &&
+          (act === 'TENT_RUN' || act === 'OUTDOOR_MENAGERIE' || act === 'BOSS_PIE_BATTLE')
+        ) {
+          duckTimer = act === 'BOSS_PIE_BATTLE' ? 1.05 : 0.85;
         } else if (cmd === 'LEFT') {
           laneIdx = Math.max(0, laneIdx - 1) as 0 | 1 | 2;
         } else if (cmd === 'RIGHT') {
@@ -1500,24 +1974,29 @@ export function CircusRun3DGame({
 
       const armsCrossNow = isAuto ? true : detectArmsCrossPose(pkt);
 
-      if (!isAuto && pkt && pkt.activeActions && act !== 'BOSS_PIE_BATTLE') {
-        if (act === 'TRAMPOLINE_LAUNCH' && pkt.activeActions.includes('JUMP') && trampPoseCd <= 0) {
-          trampJumpBuffer = 0.42;
-          trampPoseCd = 0.48;
-        }
-        if (pkt.lane) {
-          laneIdx = pkt.lane === 'MOVE_LEFT' ? 0 : pkt.lane === 'MOVE_RIGHT' ? 2 : 1;
-        } else if (laneCooldown <= 0) {
-          if (pkt.activeActions.includes('MOVE_LEFT')) {
-            laneIdx = Math.max(0, laneIdx - 1) as 0 | 1 | 2;
-            laneCooldown = 0.34;
-          } else if (pkt.activeActions.includes('MOVE_RIGHT')) {
-            laneIdx = Math.min(2, laneIdx + 1) as 0 | 1 | 2;
-            laneCooldown = 0.34;
+      if (!isAuto && pkt && pkt.activeActions) {
+        if (act !== 'BOSS_PIE_BATTLE') {
+          if (act === 'TRAMPOLINE_LAUNCH' && pkt.activeActions.includes('JUMP') && trampPoseCd <= 0) {
+            trampJumpBuffer = 0.42;
+            trampPoseCd = 0.48;
+          }
+          if (pkt.lane) {
+            laneIdx = pkt.lane === 'MOVE_LEFT' ? 0 : pkt.lane === 'MOVE_RIGHT' ? 2 : 1;
+          } else if (laneCooldown <= 0) {
+            if (pkt.activeActions.includes('MOVE_LEFT')) {
+              laneIdx = Math.max(0, laneIdx - 1) as 0 | 1 | 2;
+              laneCooldown = 0.34;
+            } else if (pkt.activeActions.includes('MOVE_RIGHT')) {
+              laneIdx = Math.min(2, laneIdx + 1) as 0 | 1 | 2;
+              laneCooldown = 0.34;
+            }
           }
         }
-        if (pkt.activeActions.includes('DUCK') && (act === 'TENT_RUN' || act === 'OUTDOOR_MENAGERIE')) {
-          duckTimer = Math.max(duckTimer, 0.55);
+        if (
+          pkt.activeActions.includes('DUCK') &&
+          (act === 'TENT_RUN' || act === 'OUTDOOR_MENAGERIE' || act === 'BOSS_PIE_BATTLE')
+        ) {
+          duckTimer = Math.max(duckTimer, act === 'BOSS_PIE_BATTLE' ? 0.75 : 0.55);
         }
       }
 
@@ -1532,6 +2011,7 @@ export function CircusRun3DGame({
       bossThrowAnimL = Math.max(0, bossThrowAnimL - dt * 2.5);
       bossThrowAnimR = Math.max(0, bossThrowAnimR - dt * 2.5);
       bossHitRecoil = Math.max(0, bossHitRecoil - dt * 2.6);
+      giantPieReleaseVal = Math.max(0, giantPieReleaseVal - dt * 1.9);
       laneX = THREE.MathUtils.damp(laneX, LANE_X[laneIdx], 11, dt);
 
       // Default camera targets
@@ -1596,6 +2076,60 @@ export function CircusRun3DGame({
           audioRef.current?.speak('¡Alto! ¡Prepárate!', true);
         }
 
+        // Keep hero hidden by default during TENT_RUN unless in 3rd-person intro or rear-ball chase
+        runnerHeroRig.root.visible = false;
+
+        // Opening 3rd-person intro (3.0s) followed by smooth camera glide into 1st-person (3.0s -> 4.35s)
+        const THIRD_PERSON_HOLD_SEC = 3.0;
+        const THIRD_PERSON_TRANS_END_SEC = 4.35;
+        if (actT < THIRD_PERSON_TRANS_END_SEC) {
+          const fpBlend =
+            actT <= THIRD_PERSON_HOLD_SEC
+              ? 0
+              : THREE.MathUtils.smoothstep(actT, THIRD_PERSON_HOLD_SEC, THIRD_PERSON_TRANS_END_SEC);
+          const fpEyeY =
+            duckTimer > 0 ? 0.72 : 1.72 + jumpY + Math.abs(Math.sin(runCycle)) * 0.1;
+          const tpCamX = laneX * 0.82;
+          const tpCamY = 2.68 + jumpY * 0.42 + Math.abs(Math.sin(runCycle)) * 0.04;
+          const tpCamZ = 4.75;
+
+          camTargetX = THREE.MathUtils.lerp(tpCamX, laneX, fpBlend);
+          camTargetY = THREE.MathUtils.lerp(tpCamY, fpEyeY, fpBlend);
+          camTargetZ = THREE.MathUtils.lerp(tpCamZ, 0, fpBlend);
+
+          _customLookTarget.set(
+            THREE.MathUtils.lerp(laneX * 0.65, laneX * 0.45, fpBlend),
+            THREE.MathUtils.lerp(1.52 + jumpY * 0.35, 2.6, fpBlend),
+            THREE.MathUtils.lerp(-18, -24, fpBlend),
+          );
+          customLookTarget = _customLookTarget;
+          targetFov = THREE.MathUtils.lerp(
+            (camera.aspect < 1 ? 74 : 64),
+            camera.aspect < 1 ? 76 : 66,
+            fpBlend,
+          );
+          camPosDamp = fpBlend > 0 ? 14 : 11;
+          if (justEntered && actT < 0.15) {
+            snapCamToTarget = true;
+          }
+
+          if (fpBlend < 0.82) {
+            const heroScale =
+              fpBlend > 0.68
+                ? THREE.MathUtils.lerp(1.06, 0.25, (fpBlend - 0.68) / 0.14)
+                : 1.06;
+            animateRunnerHero(runCycle, {
+              x: laneX,
+              y: jumpY,
+              z: 0,
+              faceYaw: Math.PI,
+              ducking: duckTimer > 0,
+              laneLean: (laneX - LANE_X[laneIdx]) * 0.14,
+              scale: heroScale,
+            });
+          }
+        }
+
         const activeRearEv = REAR_LOOK_EVENTS.find((ev) => actT >= ev.startSec && actT <= ev.endSec);
         const suppressObs =
           actT >= 40.8 ||
@@ -1611,19 +2145,69 @@ export function CircusRun3DGame({
             audioRef.current?.speak(activeRearEv.voice, true);
             setSpecialBanner(activeRearEv.banner);
           }
-          wantCamYaw = Math.PI;
           world.rearChaser.root.visible = true;
           const localT = (actT - activeRearEv.startSec) / (activeRearEv.endSec - activeRearEv.startSec);
           const isBall = activeRearEv.kind === 'cannonball';
           world.rearChaser.clownGroup.visible = !isBall;
           world.rearChaser.cannonballGroup.visible = isBall;
 
-          const chaserZ = 7.4 - Math.sin(localT * Math.PI) * 3.1;
-          world.rearChaser.root.position.set(Math.sin(actT * 6) * 0.45, 0, chaserZ);
           if (isBall) {
-            world.rearChaser.cannonballGroup.rotation.x -= dt * 9.5;
+            // Giant Circus Ball chase: camera swings in front looking back so we see our Blue Hero sprinting ahead of the giant rolling ball!
+            const chaserZ = 6.6 - Math.sin(localT * Math.PI) * 3.0;
+            world.rearChaser.root.position.set(Math.sin(actT * 5.2) * 0.4, 0, chaserZ);
+            world.rearChaser.cannonballGroup.rotation.x -= dt * 10.5;
             cameraShake = Math.max(cameraShake, 0.08);
+
+            const entryF = THREE.MathUtils.smoothstep(localT, 0.0, 0.18);
+            const exitF = THREE.MathUtils.smoothstep(localT, 0.84, 1.0);
+            const chaseWeight = entryF * (1 - exitF);
+            const heroWeaveX = Math.sin(actT * 5.0) * 0.58;
+
+            const chaseYaw =
+              localT < 0.18
+                ? Math.PI * entryF
+                : localT > 0.84
+                  ? Math.PI * (1 - exitF)
+                  : Math.PI;
+            wantCamYaw = chaseYaw;
+            currentCamYaw = chaseYaw;
+
+            const orbitSideX =
+              localT < 0.18
+                ? Math.sin(entryF * Math.PI) * 2.5
+                : localT > 0.84
+                  ? Math.sin(exitF * Math.PI) * 2.3
+                  : 0;
+            camTargetX = THREE.MathUtils.lerp(laneX, heroWeaveX * 0.35, chaseWeight) + orbitSideX;
+            camTargetY = THREE.MathUtils.lerp(1.72, 1.98, chaseWeight);
+            camTargetZ = THREE.MathUtils.lerp(0, -5.6, chaseWeight);
+            lookPitchY = THREE.MathUtils.lerp(2.6, 1.85, chaseWeight);
+            targetFov = THREE.MathUtils.lerp(camera.aspect < 1 ? 76 : 66, 72, chaseWeight);
+            camPosDamp = 16;
+            camRoll = Math.sin(actT * 4.5) * 0.025 * chaseWeight;
+
+            if (localT >= 0.05 && localT <= 0.93) {
+              const popScale =
+                localT < 0.12
+                  ? THREE.MathUtils.lerp(0.35, 1.08, (localT - 0.05) / 0.07)
+                  : localT > 0.86
+                    ? THREE.MathUtils.lerp(1.08, 0.35, (localT - 0.86) / 0.07)
+                    : 1.08;
+              animateRunnerHero(runCycle * 1.25, {
+                x: heroWeaveX,
+                y: 0,
+                z: -1.55,
+                faceYaw: Math.PI,
+                ducking: false,
+                laneLean: Math.cos(actT * 5.0) * 0.18,
+                panicSprint: true,
+                scale: popScale,
+              });
+            }
           } else {
+            wantCamYaw = Math.PI;
+            const chaserZ = 7.4 - Math.sin(localT * Math.PI) * 3.1;
+            world.rearChaser.root.position.set(Math.sin(actT * 6) * 0.45, 0, chaserZ);
             world.rearChaser.unicycleWheel.rotation.x -= dt * 13;
             world.rearChaser.clownGroup.position.y = Math.abs(Math.sin(actT * 10)) * 0.22;
           }
@@ -1739,17 +2323,19 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 2: BOSS PIE BATTLE (SUPER PORTERO DUAL-GLOVE CATCH & THROW!)
+      // ACT 2: GIANT CLOWN BOSS PIE BATTLE (+ 3RD-HIT GIANT COUNTER-PIE DODGE!)
       // =========================================================================
       else if (act === 'BOSS_PIE_BATTLE') {
         const useBizarreCorridor = circusVariantRef.current === 'bizarre-corridor';
         if (justEntered) {
           clearTentObstacles();
           world.rearChaser.root.visible = false;
+          runnerHeroRig.root.visible = false;
           setEnvironmentMode(useBizarreCorridor ? 'bizarre-corridor' : 'tent');
           outdoor.pieBattle.root.visible = true;
           outdoor.pieBattle.leftGlove.visible = true;
           outdoor.pieBattle.rightGlove.visible = true;
+          outdoor.pieBattle.giantBossPie.visible = false;
           outdoor.pieBattle.explosion.root.visible = false;
           bossHpRef.current = 100;
           piesHitRef.current = 0;
@@ -1757,69 +2343,158 @@ export function CircusRun3DGame({
           setPiesHit(0);
           pieSpawnTimer = 0.25;
           autoPieTimer = 1.0;
+          giantPiePhase = 'idle';
+          giantPieTimer = 0;
+          giantPieZ = -18.5;
+          giantPieResolved = false;
+          giantPieWindupVal = 0;
+          giantPieReleaseVal = 0;
+          duckTimer = 0;
           laneIdx = 1;
           cameraShake = 0.28;
           audioRef.current?.playClownHonk();
           world.spawnConfetti(0, 5.5, -18, 38);
-          setSpecialBanner('🤡 ¡APARECE POMNI GIGANTE! · ¡ATRAPALAS Y LÁNZALE TARTAS!');
+          setSpecialBanner('🤡 ¡APARECE EL PAYASO GIGANTE! · ¡LÁNZALE TARTAS!');
           audioRef.current?.speak(
-            '¡Cuidado! ¡Ha aparecido Pomni gigante! ¡Toca las tartas con tus manos para lanzárselas!',
+            '¡Cuidado! ¡Ha aparecido el payaso gigante! ¡Toca las tartas con tus manos para lanzárselas!',
             true,
           );
         }
         if (useBizarreCorridor) bizarreRig?.updateBulbs(actT);
 
-        // Pomni Gigante pops onto stage right as the pie battle begins at z = -20!
+        // Giant Clown pops onto stage right as the pie battle begins at z = -20!
         const popT = Math.min(1, actT / 0.65);
         const bossEntranceScale =
           popT < 0.72
             ? THREE.MathUtils.lerp(0.06, 1.12, popT / 0.72)
             : THREE.MathUtils.lerp(1.12, 1.0, (popT - 0.72) / 0.28);
 
+        const isGiantPieActive = giantPiePhase === 'windup' || giantPiePhase === 'flying';
+
+        // Camera smoothly ducks low when dodging the Clown's Giant Counter-Pie!
         camTargetX = 0;
-        camTargetY = 1.85;
+        camTargetY = duckTimer > 0 ? 0.68 : 1.85;
         camTargetZ = 0;
-        lookPitchY = 4.6;
+        lookPitchY = duckTimer > 0 ? 3.35 : 4.6;
         camRoll = 0;
         nextCue = 'PIE_BATTLE';
+
+        // Update Giant Counter-Pie Attack (triggered after the 3rd pie hits the Giant Clown!)
+        if (giantPiePhase === 'windup') {
+          giantPieTimer += dt;
+          giantPieWindupVal = Math.min(1, giantPieTimer / 1.15);
+          nextCue = 'DUCK';
+          const gp = outdoor.pieBattle.giantBossPie;
+          gp.visible = true;
+          const grow = THREE.MathUtils.lerp(0.18, 1.18, Math.min(1, giantPieTimer / 0.88));
+          gp.scale.setScalar(grow);
+          gp.position.set(
+            Math.sin(actT * 9) * 0.22,
+            11.4 + Math.sin(actT * 18) * 0.16,
+            -18.1,
+          );
+          gp.rotation.set(0.22, Math.sin(actT * 8) * 0.18, actT * 4.5);
+
+          if (giantPieTimer >= 1.15) {
+            giantPiePhase = 'flying';
+            giantPieTimer = 0;
+            giantPieZ = -18.0;
+            giantPieWindupVal = 0;
+            giantPieReleaseVal = 1.0;
+            audioRef.current?.playThrowWhoosh();
+          }
+        } else if (giantPiePhase === 'flying') {
+          giantPieTimer += dt;
+          giantPieZ += 16.5 * dt;
+          const flightFrac = THREE.MathUtils.clamp((giantPieZ - -18.0) / 18.0, 0, 1);
+          // Sweeps from the Clown's raised hands down to player head height (y = 2.02) so ducking clears right underneath!
+          const pieY = THREE.MathUtils.lerp(11.4, 2.02, Math.pow(flightFrac, 0.58));
+          const gp = outdoor.pieBattle.giantBossPie;
+          gp.visible = true;
+          gp.scale.setScalar(1.18 + flightFrac * 0.18);
+          gp.position.set(0, pieY, giantPieZ);
+          gp.rotation.z += dt * 7.5;
+          gp.rotation.x = Math.sin(giantPieTimer * 10) * 0.14;
+
+          if (giantPieZ < 0.25) {
+            nextCue = 'DUCK';
+          }
+
+          // Auto-pilot smoothly ducks underneath the oncoming giant pie!
+          if (isAuto && giantPieZ > -8.6 && giantPieZ < 1.0) {
+            duckTimer = Math.max(duckTimer, 0.95);
+          }
+
+          if (!giantPieResolved && giantPieZ >= -0.6) {
+            giantPieResolved = true;
+            if (duckTimer > 0 || isAuto) {
+              registerResult(true, 0, 1.4, -1.2);
+              setSpecialBanner('✨ ¡ESQUIVADA! · ¡SIGUE LANZÁNDOLE TARTAS!');
+              audioRef.current?.speak(
+                '¡Bien esquivada! ¡Sigue lanzándole tartas hasta derrotarlo!',
+                true,
+              );
+            } else {
+              registerResult(false, 0, 1.6, -0.5);
+              triggerFlash('cream', 420);
+              cameraShake = 0.48;
+              setSpecialBanner('🥧 ¡TARTAZO GIGANTE! · ¡SIGUE LANZÁNDOLE TARTAS!');
+            }
+          }
+
+          if (giantPieZ > 4.6) {
+            gp.visible = false;
+            giantPiePhase = 'done';
+            pieSpawnTimer = 0.22;
+            autoPieTimer = 0.75;
+          }
+        } else {
+          giantPieWindupVal = 0;
+        }
+
         animateFrontBoss(actT, true, -20, bossEntranceScale);
 
-        // Spawn catchable floating cream pies on the SuperPortero glove plane (z = -2.8)
-        pieSpawnTimer -= dt;
-        const activeCatchCount = outdoor.pieBattle.catchPies.filter((p) => p.active).length;
-        if (pieSpawnTimer <= 0 && activeCatchCount < 2) {
-          pieSpawnTimer = 1.15;
-          const slot = outdoor.pieBattle.catchPies.find((p) => !p.active);
-          if (slot) {
-            const presetSpots: Array<[number, number]> = [
-              [-1.45, 2.05],
-              [1.45, 1.95],
-              [-1.15, 1.35],
-              [1.2, 2.25],
-              [0.0, 2.15],
-              [-1.55, 1.75],
-              [1.55, 1.45],
-            ];
-            const [px, py] = presetSpots[pieWaveIdx % presetSpots.length];
-            pieWaveIdx += 1;
-            slot.active = true;
-            slot.age = 0;
-            slot.x = px;
-            slot.y = py;
-            slot.z = -2.8;
-            slot.root.position.set(px, py, slot.z);
-            slot.root.scale.setScalar(0.1);
-            slot.root.visible = true;
+        // Spawn catchable floating cream pies on the SuperPortero glove plane (paused during Giant Counter-Pie!)
+        if (!isGiantPieActive) {
+          pieSpawnTimer -= dt;
+          const activeCatchCount = outdoor.pieBattle.catchPies.filter((p) => p.active).length;
+          if (pieSpawnTimer <= 0 && activeCatchCount < 2) {
+            pieSpawnTimer = 1.15;
+            const slot = outdoor.pieBattle.catchPies.find((p) => !p.active);
+            if (slot) {
+              const presetSpots: Array<[number, number]> = [
+                [-1.45, 2.05],
+                [1.45, 1.95],
+                [-1.15, 1.35],
+                [1.2, 2.25],
+                [0.0, 2.15],
+                [-1.55, 1.75],
+                [1.55, 1.45],
+              ];
+              const [px, py] = presetSpots[pieWaveIdx % presetSpots.length];
+              pieWaveIdx += 1;
+              slot.active = true;
+              slot.age = 0;
+              slot.x = px;
+              slot.y = py;
+              slot.z = -2.8;
+              slot.root.position.set(px, py, slot.z);
+              slot.root.scale.setScalar(0.1);
+              slot.root.visible = true;
+            }
           }
         }
 
         // Compute Left & Right Goalkeeper Glove coordinates (SuperPortero skeleton + mouse + auto-pilot!)
+        const duckGloveDrop = duckTimer > 0 ? 0.72 : 0;
         let targetLX = -1.15;
-        let targetLY = 1.35 + Math.sin(actT * 3) * 0.1;
+        let targetLY = 1.35 + Math.sin(actT * 3) * 0.1 - duckGloveDrop;
         let targetRX = 1.15;
-        let targetRY = 1.35 + Math.cos(actT * 3) * 0.1;
+        let targetRY = 1.35 + Math.cos(actT * 3) * 0.1 - duckGloveDrop;
 
-        const firstActivePie = outdoor.pieBattle.catchPies.find((p) => p.active);
+        const firstActivePie = !isGiantPieActive
+          ? outdoor.pieBattle.catchPies.find((p) => p.active)
+          : undefined;
 
         if (isAuto && firstActivePie) {
           autoPieTimer -= dt;
@@ -1836,14 +2511,18 @@ export function CircusRun3DGame({
           if (frame.left) {
             const relX = (frame.left.x - frame.shCenterX) * 1.38 + (frame.shCenterX - 0.5) * 0.85;
             targetLX = THREE.MathUtils.clamp(relX * 5.2, -2.0, 2.0);
-            targetLY = THREE.MathUtils.clamp(1.65 + (frame.shCenterY - frame.left.y) * 3.4, 0.9, 2.75);
+            targetLY =
+              THREE.MathUtils.clamp(1.65 + (frame.shCenterY - frame.left.y) * 3.4, 0.9, 2.75) -
+              duckGloveDrop;
           }
           if (frame.right) {
             const relX = (frame.right.x - frame.shCenterX) * 1.38 + (frame.shCenterX - 0.5) * 0.85;
             targetRX = THREE.MathUtils.clamp(relX * 5.2, -2.0, 2.0);
-            targetRY = THREE.MathUtils.clamp(1.65 + (frame.shCenterY - frame.right.y) * 3.4, 0.9, 2.75);
+            targetRY =
+              THREE.MathUtils.clamp(1.65 + (frame.shCenterY - frame.right.y) * 3.4, 0.9, 2.75) -
+              duckGloveDrop;
           }
-        } else if (pointerPosRef.current.active) {
+        } else if (pointerPosRef.current.active && !isGiantPieActive) {
           // Responsive mouse/touch aiming on PC!
           const px = pointerPosRef.current.x;
           const py = pointerPosRef.current.y;
@@ -1890,7 +2569,7 @@ export function CircusRun3DGame({
           }
         }
 
-        // Update flying pies arcing straight into Giant Pomni!
+        // Update flying pies arcing straight into the Giant Clown Boss!
         for (const tp of outdoor.pieBattle.thrownPies) {
           if (!tp.active) continue;
           tp.t += dt;
@@ -1907,7 +2586,7 @@ export function CircusRun3DGame({
           if (u >= 1) {
             tp.active = false;
             tp.root.visible = false;
-            // SPLAT! Direct hit on Pomni Gigante!
+            // SPLAT! Direct hit on the Giant Clown Boss!
             bossHitRecoil = 1.0;
             cameraShake = 0.25;
             piesHitRef.current += 1;
@@ -1925,6 +2604,23 @@ export function CircusRun3DGame({
               transitionToAct('BOSS_EXPLODE', 0);
               break;
             }
+
+            // ON THE 3RD PIE HIT: Giant Clown winds up & hurls a GIANT COUNTER-PIE at us!
+            if (piesHitRef.current === 3 && giantPiePhase === 'idle') {
+              giantPiePhase = 'windup';
+              giantPieTimer = 0;
+              giantPieResolved = false;
+              for (const cp of outdoor.pieBattle.catchPies) {
+                cp.active = false;
+                cp.root.visible = false;
+              }
+              audioRef.current?.playClownHonk();
+              setSpecialBanner('🥧 ¡TARTA GIGANTE DEL PAYASO! · ¡AGÁCHATE!');
+              audioRef.current?.speak(
+                '¡Cuidado! ¡El payaso gigante te lanza una tarta enorme! ¡Agáchate!',
+                true,
+              );
+            }
           }
         }
 
@@ -1937,7 +2633,7 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 2B: POMNI BOSS DEFEAT -> FAST LIGHT FLASH + CONFETTI SHOWER!
+      // ACT 2B: GIANT CLOWN BOSS DEFEAT -> FAST LIGHT FLASH + CONFETTI SHOWER!
       // =========================================================================
       else if (act === 'BOSS_EXPLODE') {
         const useBizarreCorridor = circusVariantRef.current === 'bizarre-corridor';
@@ -1952,11 +2648,12 @@ export function CircusRun3DGame({
             tp.active = false;
             tp.root.visible = false;
           }
+          outdoor.pieBattle.giantBossPie.visible = false;
           outdoor.pieBattle.leftGlove.visible = false;
           outdoor.pieBattle.rightGlove.visible = false;
           outdoor.pieBattle.explosion.root.visible = false;
-          setSpecialBanner('🎉 ¡POMNI DERROTADA! · ¡LLUVIA DE CONFETI!');
-          audioRef.current?.speak('¡Toma ya! ¡Has derrotado a Pomni gigante!', true);
+          setSpecialBanner('🎉 ¡PAYASO GIGANTE DERROTADO! · ¡LLUVIA DE CONFETI!');
+          audioRef.current?.speak('¡Toma ya! ¡Has derrotado al payaso gigante!', true);
         }
 
         camTargetX = 0;
@@ -2148,7 +2845,7 @@ export function CircusRun3DGame({
           r.root.position.set(LANE_X[r.lane + 1], r.y, r.z);
           r.root.rotation.z += dt * 2.8;
 
-          if (!r.collected && r.z > -32 && r.z < 1.0) {
+          if (!r.collected && r.z > -22 && r.z < -4.5) {
             if (!nextRing || r.z > nextRing.z) nextRing = r;
           }
           if (isAuto && !r.collected && r.z > -16 && r.z < -2) {
@@ -2450,6 +3147,8 @@ export function CircusRun3DGame({
             triggeredEventsRef.current.add('fruzer-final-march');
             laneIdx = 1;
             duckTimer = 0;
+            pieClownResolved = false;
+            pieClownFallbackZ = -46;
             currentCamYaw = 0;
             wantCamYaw = 0;
             audioRef.current?.playCameraWhip();
@@ -2458,15 +3157,15 @@ export function CircusRun3DGame({
           }
 
           if (fruzerRig) {
-            const scaledLaneX = laneX * 0.44;
+            const scaledLaneX = laneX * (isRunningToTrampoline ? 0.65 : 0.44);
             camTargetX =
-              fruzerDistRemaining <= 40 || isRunningToCoaster
+              fruzerDistRemaining <= 24 || isRunningToCoaster
                 ? THREE.MathUtils.lerp(
                     scaledLaneX,
                     0,
                     isRunningToCoaster
                       ? 1
-                      : THREE.MathUtils.smoothstep(40 - fruzerDistRemaining, 0, 12),
+                      : THREE.MathUtils.smoothstep(24 - fruzerDistRemaining, 0, 10),
                   )
                 : scaledLaneX;
 
@@ -3050,7 +3749,7 @@ export function CircusRun3DGame({
               }
             }
 
-            birdCue = slotFrac < 0.84 ? step.cmd : 'NONE';
+            birdCue = slotFrac >= 0.04 && slotFrac < 0.46 ? step.cmd : 'NONE';
             cockpitLeanX = THREE.MathUtils.clamp(laneX / 2.5, -1, 1) * 0.32;
             cockpitDuckY = duckTimer > 0 ? 0.3 : 0;
             cockpitRoll = -cockpitLeanX * 0.26;
@@ -3179,13 +3878,13 @@ export function CircusRun3DGame({
                 slot.root.position.set(_outdoorObsPos.x, 0, relZ);
                 slot.root.rotation.set(0, sceneYaw, 0);
 
-                if (canEvaluateJump && !slot.resolved && absX < 3.5 && relZ > -18 && relZ < 0.8) {
+                if (canEvaluateJump && !slot.resolved && absX < 3.5 && relZ > -15.5 && relZ < -3.0) {
                   if (activeJumpBarrelZ === null || relZ > activeJumpBarrelZ) {
                     activeJumpBarrelZ = relZ;
                     nextCue = 'JUMP';
                   }
                   if (
-                    relZ > -16 &&
+                    relZ > -15 &&
                     relZ < -6 &&
                     !triggeredEventsRef.current.has(`${spec.id}-voice`)
                   ) {
@@ -3231,13 +3930,13 @@ export function CircusRun3DGame({
               if (slot.active) {
                 slot.z += slot.speed * dt;
                 slot.root.position.z = slot.z;
-                if (!slot.resolved && slot.z > -18 && slot.z < 0.8) {
+                if (!slot.resolved && slot.z > -15.5 && slot.z < -3.0) {
                   if (activeJumpBarrelZ === null || slot.z > activeJumpBarrelZ) {
                     activeJumpBarrelZ = slot.z;
                     nextCue = 'JUMP';
                   }
                   if (
-                    slot.z > -16 &&
+                    slot.z > -15 &&
                     slot.z < -7 &&
                     !triggeredEventsRef.current.has(`${spec.id}-voice`)
                   ) {
@@ -3264,6 +3963,74 @@ export function CircusRun3DGame({
           for (const slot of barrelSlots) {
             slot.root.visible = false;
           }
+        }
+
+        // Post-Coaster Pie-Holding Clown Ambush -> Dodge LEFT on the way to the Giant Trampoline!
+        if (isRunningToTrampoline) {
+          const PIE_CLOWN_TOUR_FRAC = 0.822;
+          let clownRelZ = -999;
+          let clownX = 0.72;
+          let clownVisible = false;
+
+          if (fruzerRig) {
+            const cPose = fruzerRig.getTourPoseAt(PIE_CLOWN_TOUR_FRAC);
+            fruzerRig.worldToCameraSpace(cPose.x, cPose.z, -cPose.headingYaw, _pieClownPos);
+            clownRelZ = _pieClownPos.z;
+            clownX = _pieClownPos.x + 0.68;
+            if (clownRelZ > -44 && clownRelZ < 7.5) {
+              clownVisible = true;
+            }
+          } else {
+            const runT = actT - coasterDoneAtSec;
+            if (runT >= 0.4 && pieClownFallbackZ < 7.5) {
+              pieClownFallbackZ += 16.5 * dt;
+              clownRelZ = pieClownFallbackZ;
+              clownX = 0.78;
+              clownVisible = true;
+            }
+          }
+
+          if (clownVisible) {
+            outdoor.pieAmbushClown.root.visible = true;
+            outdoor.pieAmbushClown.root.position.set(clownX, 0, clownRelZ);
+            // Face the oncoming player directly with the cream pie aimed forward!
+            outdoor.pieAmbushClown.root.rotation.set(0, Math.atan2(-clownX, -clownRelZ), 0);
+            const lunge01 = THREE.MathUtils.smoothstep(clownRelZ, -16, -2.5);
+            outdoor.pieAmbushClown.update(actT, lunge01);
+
+            if (!pieClownResolved && clownRelZ > -22 && clownRelZ < -4.8) {
+              nextCue = 'LEFT';
+              if (clownRelZ > -21.5 && !triggeredEventsRef.current.has('post-coaster-pie-clown-warn')) {
+                triggeredEventsRef.current.add('post-coaster-pie-clown-warn');
+                audioRef.current?.playClownHonk();
+                setSpecialBanner('🤡 ¡PAYASO CON TARTA! · ¡ESQUIVA A LA IZQUIERDA!');
+                audioRef.current?.speak('¡Cuidado, un payaso con tarta! ¡Esquiva a la izquierda!', true);
+              }
+            }
+
+            // Auto-Demo dodges smoothly LEFT around the Pie Clown!
+            if (isAuto && !pieClownResolved && clownRelZ > -15.5 && clownRelZ < -1.2) {
+              laneIdx = 0;
+            }
+
+            if (!pieClownResolved && clownRelZ >= -0.85) {
+              pieClownResolved = true;
+              const dodgedLeft = laneIdx === 0 || isAuto;
+              registerResult(dodgedLeft, laneX, 1.35);
+              if (dodgedLeft) {
+                setSpecialBanner('🎪 ¡ESQUIVADO! · ¡DIRECTOS A LA COLCHONETA!');
+              }
+            }
+
+            // Glide back to center lane once safely past the clown so we hit the trampoline dead-center
+            if (isAuto && pieClownResolved && clownRelZ > 3.2) {
+              laneIdx = 1;
+            }
+          } else {
+            outdoor.pieAmbushClown.root.visible = false;
+          }
+        } else {
+          outdoor.pieAmbushClown.root.visible = false;
         }
 
         if (
@@ -3617,6 +4384,8 @@ export function CircusRun3DGame({
           fwSpawnTimer = 0.25;
           fwBurstCount = 0;
           heroVictorySec = 0;
+          laneIdx = 1;
+          zipDodgeOffset = 0;
           setSpecialBanner('⚡ ¡TIROLINA GIGANTE SOBRE LA FERIA ILUMINADA!');
           audioRef.current?.playZiplineRide();
           audioRef.current?.speak(
@@ -3681,7 +4450,8 @@ export function CircusRun3DGame({
           zf.trolleyGroup.visible = true;
           zf.heroRig.root.visible = false;
           zf.podiumLight.intensity = 2;
-          zf.updateTrolleyAt(0, actT);
+          zf.updateZiplineBirds(false, 0, 0, actT);
+          zf.updateTrolleyAt(0, actT, 0);
           zf.getCablePointAt(0, _zipCamLocal);
           _zipCamLocal.y -= THREE.MathUtils.lerp(1.4, 1.05, grabF);
           _zipCamLocal.z += THREE.MathUtils.lerp(4.2, 0.62, grabF);
@@ -3691,25 +4461,85 @@ export function CircusRun3DGame({
           camRoll = 0;
           curAltitudeM = outdoor.skyTightrope.heightY;
         } else if (actT < T_RIDE_END) {
-          // Phase 7B: Thrilling Steep Dive over the ENTIRE Illuminated Fairground!
+          // Phase 7B: Thrilling Steep Dive over the Illuminated Fairground + Incoming Flock of Birds (Dodge RIGHT!)
+          const T_ZIP_BIRD_START = 2.15;
+          const T_ZIP_CUE_START = 2.85;
+          const T_ZIP_CUE_END = 4.05;
+          const T_ZIP_BIRD_PASS = 4.25;
+          const T_ZIP_BIRD_END = 5.05;
+
           const rideU = THREE.MathUtils.clamp((actT - T_GRAB_END) / (T_RIDE_END - T_GRAB_END), 0, 1);
           const easedU = rideU * rideU * 0.25 + rideU * 0.75;
           zf.trolleyGroup.visible = true;
           zf.heroRig.root.visible = false;
           zf.podiumLight.intensity = THREE.MathUtils.lerp(2, 12, rideU);
-          zf.updateTrolleyAt(easedU, actT);
+
+          const isBirdFlockActive = actT >= T_ZIP_BIRD_START && actT <= T_ZIP_BIRD_END;
+          if (isBirdFlockActive) {
+            const birdP = THREE.MathUtils.clamp(
+              (actT - T_ZIP_BIRD_START) / (T_ZIP_BIRD_END - T_ZIP_BIRD_START),
+              0,
+              1,
+            );
+            zf.updateZiplineBirds(true, birdP, easedU, actT);
+
+            if (actT >= T_ZIP_CUE_START && !triggeredEventsRef.current.has('zipline-birds-warn')) {
+              triggeredEventsRef.current.add('zipline-birds-warn');
+              audioRef.current?.playClownHonk();
+              setSpecialBanner('🐦 ¡PÁJAROS DE FRENTE! · ¡MUÉVETE A LA DERECHA!');
+              audioRef.current?.speak('¡Cuidado, vienen pájaros! ¡Muévete a la derecha!', true);
+            }
+
+            if (isAuto) {
+              if (actT >= 3.05 && actT <= 4.5) {
+                laneIdx = 2;
+              } else if (actT > 4.5) {
+                laneIdx = 1;
+              }
+            }
+
+            if (actT >= T_ZIP_BIRD_PASS && !triggeredEventsRef.current.has('zipline-birds-resolved')) {
+              triggeredEventsRef.current.add('zipline-birds-resolved');
+              const dodgedRight = laneIdx === 2 || isAuto;
+              zf.getCablePointAt(easedU, _zipConfettiWorld);
+              _zipConfettiWorld.x += zipDodgeOffset;
+              _zipConfettiWorld.y -= 0.7;
+              _zipConfettiWorld.z -= 2.6;
+              zf.root.localToWorld(_zipConfettiWorld);
+              registerResult(dodgedRight, _zipConfettiWorld.x, _zipConfettiWorld.y, _zipConfettiWorld.z);
+              if (dodgedRight) {
+                setSpecialBanner('⚡ ¡PÁJAROS ESQUIVADOS! · ¡DIRECTOS AL PODIO!');
+              }
+            }
+          } else {
+            zf.updateZiplineBirds(false, 0, easedU, actT);
+            if (isAuto && actT > T_ZIP_BIRD_END) {
+              laneIdx = 1;
+            }
+          }
+
+          // Smooth pendulum swing right/left on the zipline handlebars, centering cleanly before podium touchdown
+          const rawZipTarget = laneIdx === 2 ? 1.85 : laneIdx === 0 ? -1.4 : 0;
+          const endCenterBlend = rideU > 0.84 ? 1 - THREE.MathUtils.smoothstep(rideU, 0.84, 0.96) : 1;
+          zipDodgeOffset = THREE.MathUtils.damp(zipDodgeOffset, rawZipTarget * endCenterBlend, 7.5, dt);
+
+          zf.updateTrolleyAt(easedU, actT, zipDodgeOffset);
           zf.getCablePointAt(easedU, _zipCamLocal);
+          _zipCamLocal.x += zipDodgeOffset;
           _zipCamLocal.y -= 1.06;
           _zipCamLocal.z += 0.62;
 
           zf.getCablePointAt(Math.min(1, easedU + 0.22), _zipLookLocal);
+          _zipLookLocal.x += zipDodgeOffset * 0.55;
           _zipLookLocal.y -= 1.6;
-          nextCue = 'ZIPLINE';
+          nextCue =
+            actT >= T_ZIP_CUE_START && actT <= T_ZIP_CUE_END ? 'RIGHT' : 'ZIPLINE';
           targetFov = 78 + Math.sin(rideU * Math.PI) * 9;
-          camRoll = Math.sin(rideU * Math.PI * 3) * 0.045;
+          camRoll = Math.sin(rideU * Math.PI * 3) * 0.045 - zipDodgeOffset * 0.13;
           cameraShake = Math.max(cameraShake, 0.045);
           curAltitudeM = Math.max(0, Math.round(_zipCamLocal.y));
         } else if (actT < T_ORBIT_END) {
+          zf.updateZiplineBirds(false, 0, 1, actT);
           // Phase 7C: Touch down onto Winner's Podium & Swing around to Hero View!
           const orbF = THREE.MathUtils.smoothstep(actT, T_RIDE_END, T_ORBIT_END);
           if (!triggeredEventsRef.current.has('zipline-podium-land')) {
@@ -3873,20 +4703,36 @@ export function CircusRun3DGame({
         c.mesh.rotation.y += c.ry * dt;
       }
 
+      // Sync exact 60 FPS HUD snapshot for YouTube video compositor (zero React lag!)
+      const [liveBandStart, liveBandEnd] = ACT_PROGRESS_BANDS[actRef.current];
+      const liveActFrac =
+        actRef.current === 'BOSS_PIE_BATTLE'
+          ? (100 - bossHpRef.current) / 100
+          : actRef.current === 'TRAMPOLINE_LAUNCH'
+            ? Math.min(1, trampCharge * 0.85 + Math.min(1, trampMegaT / 2.25) * 0.15)
+            : Math.min(1, actTimeRef.current / ACT_DURATIONS[actRef.current]);
+      const liveMeters = Math.min(
+        CIRCUS_TOTAL_METERS,
+        THREE.MathUtils.lerp(liveBandStart, liveBandEnd, liveActFrac),
+      );
+      const snap = hudSnapshotRef.current;
+      snap.phase = phaseRef.current;
+      snap.currentAct = actRef.current;
+      snap.activeCue = nextCue;
+      snap.progressPct = Math.min(100, (liveMeters / CIRCUS_TOTAL_METERS) * 100);
+      snap.bossHp = bossHpRef.current;
+      snap.cannonCountdown = actRef.current === 'CANNON_LOAD' && lastCannonBeep <= 3 ? lastCannonBeep : null;
+      snap.canBallsUsed = canBoothRig.ballsFired;
+      snap.trampolineChargePct = Math.round(trampCharge * 100);
+      snap.trampolineJumps = trampJumps;
+      snap.balanceMeter = balanceVal;
+      snap.armsCrossOk = armsCrossNow;
+      snap.timeSec = now / 1000;
+
       // Push React HUD updates at ~12Hz
       if (now - lastHudPushPerf > 85) {
         lastHudPushPerf = now;
-        const [bandStart, bandEnd] = ACT_PROGRESS_BANDS[actRef.current];
-        const actFrac =
-          actRef.current === 'BOSS_PIE_BATTLE'
-            ? (100 - bossHpRef.current) / 100
-            : actRef.current === 'TRAMPOLINE_LAUNCH'
-              ? Math.min(1, trampCharge * 0.85 + Math.min(1, trampMegaT / 2.25) * 0.15)
-              : Math.min(1, actTimeRef.current / ACT_DURATIONS[actRef.current]);
-        const mNow = Math.min(
-          CIRCUS_TOTAL_METERS,
-          Math.round(THREE.MathUtils.lerp(bandStart, bandEnd, actFrac)),
-        );
+        const mNow = Math.round(liveMeters);
         setMeters((p) => (p === mNow ? p : mNow));
         setDodges((p) => (p === dodgesRef.current ? p : dodgesRef.current));
         setTotalObstacles((p) => (p === totalObsRef.current ? p : totalObsRef.current));
@@ -3916,16 +4762,21 @@ export function CircusRun3DGame({
       composer?.dispose();
       composerTarget?.dispose();
       envTexture?.dispose();
-      pomniRig?.dispose();
+      giantClownRig.dispose();
       bizarreRig?.dispose();
       fruzerRig?.dispose();
       rollerCoasterRig?.dispose();
       skyDomeRig?.dispose();
       knifeShowRig?.dispose();
       canBoothRig.dispose();
+      runnerHeroRig.dispose();
+      runnerHeroMats.dispose();
       outdoor.dispose();
       world.dispose();
       renderer.dispose();
+      if (canvasElemRef.current === renderer.domElement) {
+        canvasElemRef.current = null;
+      }
       try {
         renderer.forceContextLoss();
       } catch {
@@ -4052,6 +4903,28 @@ export function CircusRun3DGame({
         </div>
       )}
 
+      {/* LIVE YOUTUBE VIDEO RECORDING BAR (static badge + early export button) */}
+      {isRecordingVideo && phase !== 'READY' && (
+        <div className="absolute top-3 right-3 z-40 flex items-center gap-2 rounded-xl bg-slate-950/90 border border-rose-500/80 px-3 py-1.5 shadow-xl">
+          <Circle className="w-3 h-3 text-rose-500 fill-rose-500 shrink-0" />
+          <span className="font-mono tabular-nums text-xs font-bold text-white whitespace-nowrap">
+            REC {String(Math.floor(recordingElapsedSec / 60)).padStart(2, '0')}:
+            {String(recordingElapsedSec % 60).padStart(2, '0')}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              stopAndExportRecording();
+            }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-[11px] font-bold text-white cursor-pointer whitespace-nowrap"
+          >
+            <Square className="w-2.5 h-2.5 fill-current" />
+            <span>Exportar ya</span>
+          </button>
+        </div>
+      )}
+
       {/* ACT 2: GIANT POMNI BOSS HP BAR (GLOSSY HEART + GOLDEN BEZEL + GREEN FILL) */}
       {phase === 'PLAYING' && currentAct === 'BOSS_PIE_BATTLE' && (
         <>
@@ -4061,7 +4934,7 @@ export function CircusRun3DGame({
               aria-valuenow={bossHp}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label={`Energía de Pomni Gigante: ${bossHp}%`}
+              aria-label={`Energía del Payaso Gigante: ${bossHp}%`}
               className="relative flex items-center w-full max-w-xl"
             >
               {/* Overlapping glossy 3D red heart */}
@@ -4687,7 +5560,7 @@ export function CircusRun3DGame({
               <div className="text-xs font-semibold text-yellow-300 flex flex-wrap items-center gap-2">
                 <span>7 Actos · 1.000 Metros</span>
                 <span aria-hidden="true">·</span>
-                <span>{pomniReady ? 'Pomni 3D listo' : 'Cargando Pomni...'}</span>
+                <span>Payaso Gigante 3D listo</span>
                 <span aria-hidden="true">·</span>
                 <span>{bizarreReady ? 'Carpa 3D lista' : 'Cargando Carpa 3D...'}</span>
                 <span aria-hidden="true">·</span>
@@ -4700,8 +5573,8 @@ export function CircusRun3DGame({
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {circusVariant === 'bizarre-corridor'
-                  ? 'Corre por dentro de la gran carpa con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón hacia la gran feria del circo, rebota en la colchoneta, cruza la cuerda floja a 36m y lánzate en tirolina gigante entre fuegos artificiales hasta el podio con trofeo.'
-                  : 'Corre por la carpa con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón a la gran feria del circo, rebota en la colchoneta gigante, cruza la cuerda floja a 36 metros y baja en tirolina entre fuegos artificiales hasta aterrizar en el podio con trofeo.'}
+                  ? 'Corre por dentro de la gran carpa con giros 180°, derrota al Payaso Gigante a tartazos (¡agáchate cuando te lance su tarta gigante!), sal disparado del cañón hacia la gran feria del circo, rebota en la colchoneta, cruza la cuerda floja a 36m y lánzate en tirolina gigante entre fuegos artificiales hasta el podio con trofeo.'
+                  : 'Corre por la carpa con giros 180°, derrota al Payaso Gigante a tartazos (¡agáchate cuando te lance su tarta gigante!), sal disparado del cañón a la gran feria del circo, rebota en la colchoneta gigante, cruza la cuerda floja a 36 metros y baja en tirolina entre fuegos artificiales hasta aterrizar en el podio con trofeo.'}
               </p>
             </div>
 
@@ -4877,14 +5750,52 @@ export function CircusRun3DGame({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => startCircusRun('TENT_RUN', 0)}
-              className="w-full py-4 px-6 rounded-2xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-display text-lg font-black flex items-center justify-center gap-2.5 transition-colors cursor-pointer shadow-lg"
-            >
-              <Play className="w-5 h-5 fill-current" />
-              <span>¡Empezar Aventura Completa (1.000M)!</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => startCircusRun('TENT_RUN', 0)}
+                className="w-full py-3.5 px-5 rounded-2xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-display text-base sm:text-lg font-black flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg"
+              >
+                <Play className="w-5 h-5 fill-current shrink-0" />
+                <span>¡Empezar Aventura (1.000M)!</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={startYoutubeRecordAndPlay}
+                disabled={isPreparingExport}
+                className="w-full py-3.5 px-5 rounded-2xl bg-rose-600 hover:bg-rose-500 disabled:opacity-75 text-white font-display text-base sm:text-lg font-black flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg border border-rose-300/40"
+              >
+                <Video className="w-5 h-5 shrink-0" />
+                <span>
+                  {isPreparingExport
+                    ? 'Cargando 4K y texturas...'
+                    : 'Grabar y Exportar YouTube (Máx. Calidad)'}
+                </span>
+              </button>
+            </div>
+
+            {recordingError && (
+              <div className="rounded-xl bg-rose-950/80 border border-rose-400/50 px-3.5 py-2 text-xs text-rose-200">
+                {recordingError}
+              </div>
+            )}
+
+            {exportedVideo && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-950/75 border border-emerald-400/50 px-3.5 py-2.5 text-xs">
+                <span className="font-semibold text-emerald-200 truncate">
+                  Vídeo listo: {exportedVideo.filename} ({exportedVideo.sizeMb} MB)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => triggerBlobDownload(exportedVideo.url, exportedVideo.filename)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descargar vídeo</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -4921,6 +5832,23 @@ export function CircusRun3DGame({
               </div>
             </div>
 
+            {isRecordingVideo && (
+              <div className="rounded-xl bg-rose-950/75 border border-rose-400/50 px-3.5 py-2 text-xs font-semibold text-rose-200">
+                Finalizando y exportando vídeo YouTube automáticamente...
+              </div>
+            )}
+
+            {!isRecordingVideo && exportedVideo && (
+              <button
+                type="button"
+                onClick={() => triggerBlobDownload(exportedVideo.url, exportedVideo.filename)}
+                className="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-black flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Descargar Vídeo Exportado ({exportedVideo.sizeMb} MB)</span>
+              </button>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
@@ -4933,6 +5861,7 @@ export function CircusRun3DGame({
               <button
                 type="button"
                 onClick={() => {
+                  if (isRecordingVideo) stopAndExportRecording();
                   phaseRef.current = 'READY';
                   setPhase('READY');
                 }}

@@ -289,21 +289,57 @@ export async function loadRollerCoasterRig(
   const pivotNode = model.getObjectByName('Pivot_4') || model;
   const seatNode = model.getObjectByName('Vehiculo_5') || pivotNode;
 
-  // 3 colorful circus birds diving down the track rails toward Vehiculo_5 during the climb
-  const birds: CoasterBirdInstance[] = [
-    createCircusBird(0xef4444, 0xfacc15, 0x38bdf8, 0.0),
-    createCircusBird(0x0284c7, 0xfde047, 0xf97316, 1.9),
-    createCircusBird(0x9333ea, 0x22d3ee, 0xfacc15, 3.7),
+  // 3 flocks x 3 colorful circus birds (9 total) diving down the track rails toward Vehiculo_5 during the climb
+  const flockPalettes: Array<Array<[number, number, number, number]>> = [
+    [
+      [0xef4444, 0xfacc15, 0x38bdf8, 0.0],
+      [0xf97316, 0x84cc16, 0xec4899, 1.4],
+      [0xf43f5e, 0xfde047, 0x0ea5e9, 2.8],
+    ],
+    [
+      [0x0284c7, 0xfde047, 0xf97316, 0.6],
+      [0x10b981, 0xfacc15, 0xf43f5e, 2.1],
+      [0x2563eb, 0x22d3ee, 0xfbbf24, 3.5],
+    ],
+    [
+      [0x9333ea, 0x22d3ee, 0xfacc15, 1.1],
+      [0xd946ef, 0xfde047, 0x4ade80, 2.5],
+      [0x7c3aed, 0xf97316, 0x38bdf8, 4.0],
+    ],
   ];
-  for (const b of birds) {
-    seatNode.add(b.root);
-  }
+
+  const birdFlocks: CoasterBirdInstance[][] = flockPalettes.map((palette) =>
+    palette.map(([bodyHex, wingHex, crestHex, phaseOffset]) => {
+      const bird = createCircusBird(bodyHex, wingHex, crestHex, phaseOffset);
+      seatNode.add(bird.root);
+      return bird;
+    }),
+  );
 
   const hideClimbBirds = () => {
-    for (const b of birds) {
-      b.root.visible = false;
+    for (const flock of birdFlocks) {
+      for (const b of flock) {
+        b.root.visible = false;
+      }
     }
   };
+
+  // Pre-allocated formation offsets for 3-bird flocks (leader + 2 wingmen)
+  const LEFT_OFFSETS: ReadonlyArray<[number, number, number, number]> = [
+    [0.0, 0.0, 0.0, 1.0],
+    [0.52, 0.28, -1.35, 0.88],
+    [0.92, -0.14, -2.5, 0.84],
+  ];
+  const RIGHT_OFFSETS: ReadonlyArray<[number, number, number, number]> = [
+    [0.0, 0.0, 0.0, 1.0],
+    [-0.52, 0.28, -1.35, 0.88],
+    [-0.92, -0.14, -2.5, 0.84],
+  ];
+  const DUCK_OFFSETS: ReadonlyArray<[number, number, number, number]> = [
+    [0.0, 0.0, 0.0, 1.02],
+    [-0.64, 0.16, -1.15, 0.9],
+    [0.64, 0.16, -1.15, 0.9],
+  ];
 
   const updateClimbBird = (
     index: number,
@@ -312,33 +348,47 @@ export async function loadRollerCoasterRig(
     cmd: 'LEFT' | 'DUCK' | 'RIGHT',
     flapTimeSec: number,
   ) => {
-    const b = birds[index];
-    if (!b) return;
-    b.root.visible = visible;
-    if (!visible) return;
+    const flock = birdFlocks[index];
+    if (!flock) return;
+    if (!visible) {
+      for (const b of flock) b.root.visible = false;
+      return;
+    }
 
     const p = THREE.MathUtils.clamp(progress01, 0, 1);
     const startX = cmd === 'LEFT' ? 1.5 : cmd === 'RIGHT' ? -1.5 : 0.0;
-    const passX = cmd === 'LEFT' ? 0.25 : cmd === 'RIGHT' ? -0.25 : 0.0;
+    const passX = cmd === 'LEFT' ? 0.24 : cmd === 'RIGHT' ? -0.24 : 0.0;
     const startY = cmd === 'DUCK' ? 3.2 : 2.6;
     const passY = cmd === 'DUCK' ? 0.72 : 0.64;
 
     const swoop = smoothstepRange(0, 0.78, p);
-    const curX = THREE.MathUtils.lerp(startX, passX, swoop);
-    const curY = THREE.MathUtils.lerp(startY, passY, swoop) + Math.sin(flapTimeSec * 12 + b.phaseOffset) * 0.045;
-    const curZ = THREE.MathUtils.lerp(-23.0, 2.2, p);
+    const baseX = THREE.MathUtils.lerp(startX, passX, swoop);
+    const baseY = THREE.MathUtils.lerp(startY, passY, swoop);
+    const baseZ = THREE.MathUtils.lerp(-23.0, 4.6, p);
 
-    b.root.position.set(curX, curY, curZ);
-    b.root.scale.setScalar(0.92 + swoop * 0.14);
-    b.root.rotation.set(
-      THREE.MathUtils.lerp(0.28, 0.04, swoop),
-      0,
-      (startX - passX) * 0.22 * (1 - swoop),
-    );
+    const offsets = cmd === 'LEFT' ? LEFT_OFFSETS : cmd === 'RIGHT' ? RIGHT_OFFSETS : DUCK_OFFSETS;
 
-    const flap = Math.sin(flapTimeSec * 22 + b.phaseOffset) * 0.74;
-    b.leftWingPivot.rotation.z = flap;
-    b.rightWingPivot.rotation.z = -flap;
+    for (let m = 0; m < flock.length; m++) {
+      const b = flock[m];
+      const [ox, oy, oz, scaleMult] = offsets[m];
+      const curZ = baseZ + oz;
+      b.root.visible = curZ > -25.5 && curZ < 3.4;
+      if (!b.root.visible) continue;
+
+      const bob = Math.sin(flapTimeSec * (11.5 + m * 1.4) + b.phaseOffset) * 0.055;
+      const lateralSway = Math.cos(flapTimeSec * 4.5 + b.phaseOffset) * 0.05;
+      b.root.position.set(baseX + ox + lateralSway, baseY + oy + bob, curZ);
+      b.root.scale.setScalar((0.92 + swoop * 0.14) * scaleMult);
+      b.root.rotation.set(
+        THREE.MathUtils.lerp(0.28, 0.04, swoop),
+        0,
+        (startX - passX) * 0.22 * (1 - swoop) + (m === 1 ? 0.08 : m === 2 ? -0.08 : 0),
+      );
+
+      const flap = Math.sin(flapTimeSec * (21.5 + m * 2.1) + b.phaseOffset) * 0.76;
+      b.leftWingPivot.rotation.z = flap;
+      b.rightWingPivot.rotation.z = -flap;
+    }
   };
 
   const setRideAnimTime = (animSec: number) => {

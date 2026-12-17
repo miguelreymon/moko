@@ -40,18 +40,20 @@ function configureEnvMaterial(
   const basic = m as THREE.MeshBasicMaterial;
   if (basic.map) {
     basic.map.colorSpace = THREE.SRGBColorSpace;
-    basic.map.generateMipmaps = true;
-    basic.map.minFilter = THREE.LinearMipmapLinearFilter;
+    basic.map.wrapS = THREE.RepeatWrapping;
+    basic.map.wrapT = THREE.RepeatWrapping;
+    // The Bizarre Circus GLB packs tiny 16px color swatches next to #000000 black regions
+    // with negative V UVs; disabling mipmaps & high anisotropy stops black edge-bleeding on walls/props.
+    basic.map.generateMipmaps = false;
+    basic.map.minFilter = THREE.LinearFilter;
     basic.map.magFilter = THREE.LinearFilter;
-    basic.map.anisotropy = lowMemoryMode ? Math.min(2, anisotropy) : anisotropy;
+    basic.map.anisotropy = 1;
     basic.map.needsUpdate = true;
   }
 
-  // Ensure double-sided visibility where thin tent drapes/planes might be viewed from inside
+  // Ensure every interior wall, drape, banner & prop face stays visible from inside the corridor
+  m.side = THREE.DoubleSide;
   const lowerName = (m.name || '').toLowerCase();
-  if (lowerName.includes('plane') || lowerName.includes('diffuse')) {
-    m.side = THREE.DoubleSide;
-  }
 
   // Register flashing bulb & lit materials for cinematic Bloom glow & blinking animation
   if (
@@ -115,12 +117,12 @@ function openCorridorMeshGeometry(
     const cy = (v0.y + v1.y + v2.y) / 3;
     const cz = (v0.z + v1.z + v2.z) / 3;
 
-    // 1. Trim ends outside [-halfLen, +halfLen] unless it's a huge ground base quad centered inside
+    // 1. Trim ends strictly outside [-halfLen, +halfLen] without punching holes in spanning side quads
     const allOutPosZ = v0.z > halfLen + 0.5 && v1.z > halfLen + 0.5 && v2.z > halfLen + 0.5;
     const allOutNegZ = v0.z < -halfLen - 0.5 && v1.z < -halfLen - 0.5 && v2.z < -halfLen - 0.5;
     const isGroundPlane = cy <= 0.35 && Math.max(v0.y, v1.y, v2.y) <= 0.55;
 
-    if (!isGroundPlane && (allOutPosZ || allOutNegZ || Math.abs(cz) > halfLen + 0.8)) {
+    if (allOutPosZ || allOutNegZ) {
       droppedAny = true;
       continue;
     }
@@ -207,6 +209,118 @@ function createColorfulTentCanopyTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function createCircusWoodFloorTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Warm golden circus ring wood planks + subtle sawdust texture (eliminates black outer ground)
+  ctx.fillStyle = '#b97336';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const plankTones = ['#c67f3e', '#b86f30', '#cf8946', '#ad652a', '#c17939', '#b56d2f'];
+  const plankCount = 8;
+  const plankW = 512 / plankCount;
+  for (let i = 0; i < plankCount; i++) {
+    const x = i * plankW;
+    ctx.fillStyle = plankTones[i % plankTones.length];
+    ctx.fillRect(x, 0, plankW, 512);
+
+    // Subtle wood grain streaks
+    ctx.fillStyle = 'rgba(255, 224, 178, 0.14)';
+    ctx.fillRect(x + 8, 0, 10, 512);
+    ctx.fillStyle = 'rgba(92, 42, 14, 0.14)';
+    ctx.fillRect(x + plankW * 0.56, 0, 6, 512);
+
+    // Plank seam
+    ctx.fillStyle = 'rgba(72, 32, 10, 0.42)';
+    ctx.fillRect(x, 0, 3, 512);
+
+    // Cross-board staggered joints
+    const jointY = ((i * 173) % 420) + 40;
+    ctx.fillStyle = 'rgba(72, 32, 10, 0.36)';
+    ctx.fillRect(x, jointY, plankW, 3);
+  }
+
+  // Soft warm sawdust highlight bands
+  for (let s = 0; s < 140; s++) {
+    const sx = (s * 83) % 512;
+    const sy = (s * 137) % 512;
+    const sr = 2 + (s % 4);
+    ctx.fillStyle = s % 2 === 0 ? 'rgba(254, 240, 185, 0.16)' : 'rgba(138, 72, 24, 0.12)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 6);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createSideWallDraperyTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const stripes = ['#dc2626', '#fef3c7', '#e11d48', '#fef3c7', '#9333ea', '#fef3c7'];
+  const stripeW = canvas.width / stripes.length;
+  for (let i = 0; i < stripes.length; i++) {
+    const x = i * stripeW;
+    ctx.fillStyle = stripes[i];
+    ctx.fillRect(x, 0, stripeW + 1, canvas.height);
+
+    // Soft vertical drapery fold gradient
+    const fold = ctx.createLinearGradient(x, 0, x + stripeW, 0);
+    fold.addColorStop(0, 'rgba(30, 10, 40, 0.18)');
+    fold.addColorStop(0.45, 'rgba(255, 255, 255, 0.12)');
+    fold.addColorStop(1, 'rgba(30, 10, 40, 0.2)');
+    ctx.fillStyle = fold;
+    ctx.fillRect(x, 0, stripeW, canvas.height);
+
+    // Gold piping
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.72)';
+    ctx.fillRect(x, 0, 3, canvas.height);
+  }
+
+  // Festive lower burgundy wainscot border + golden rail
+  ctx.fillStyle = '#7f1d1d';
+  ctx.fillRect(0, 416, 512, 96);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 408, 512, 12);
+
+  // Top golden scalloped trim
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 512, 20);
+  for (let sx = 0; sx < 512; sx += 64) {
+    ctx.fillStyle = '#b91c1c';
+    ctx.beginPath();
+    ctx.arc(sx + 32, 20, 28, 0, Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(5, 1);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function buildTentVaultGeometry(chunkLength: number, radialSegs: number): THREE.BufferGeometry {
   // Perimeter walls & pillars of bizzare_circus_environment sit within |x| <= 29.7m, y <= 15.0m;
   // place tent vault outside |x| = 31.2m so sides always stay cleanly behind the circus walls.
@@ -267,6 +381,27 @@ function buildCorridorRunnerDecor(
     ownedMats.push(m);
     return m;
   };
+
+  // 0. Full-width textured circus arena floor outside the 3-lane carpet (eliminates black outer ground & Z-fighting)
+  const woodFloorTex = createCircusWoodFloorTexture();
+  if (woodFloorTex) {
+    ownedTexs.push(woodFloorTex);
+  }
+  const outerFloorMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: woodFloorTex ?? undefined,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const outerFloorMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(68, chunkLength)),
+    outerFloorMat,
+  );
+  outerFloorMesh.rotation.x = -Math.PI * 0.5;
+  outerFloorMesh.position.set(0, -0.02, 0);
+  outerFloorMesh.userData.__noOutline = true;
+  decorRoot.add(outerFloorMesh);
 
   // 1. Alfombra de 3 carriles (velvet crimson + gold edges + matte lane lines)
   const carpetMat = trackMat(
@@ -434,18 +569,22 @@ function buildCorridorRunnerDecor(
   canopyMesh.userData.__noOutline = true;
   decorRoot.add(canopyMesh);
 
-  // Outer tent walls positioned behind all interior circus walls/pillars (|x| = 31.0m)
-  const sideCurtainGeo = trackGeo(new THREE.PlaneGeometry(chunkLength, 5.6));
+  // Full-height striped circus tent side curtains sealing from below floor up behind the canopy base
+  const sideWallTex = createSideWallDraperyTexture();
+  if (sideWallTex) {
+    ownedTexs.push(sideWallTex);
+  }
+  const sideCurtainGeo = trackGeo(new THREE.PlaneGeometry(chunkLength, 9.2));
   const sideCurtainMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
-      map: canopyTex ?? undefined,
+      map: sideWallTex ?? canopyTex ?? undefined,
       side: THREE.DoubleSide,
     }),
   );
   for (const sx of [-31.0, 31.0]) {
     const curtain = new THREE.Mesh(sideCurtainGeo, sideCurtainMat);
-    curtain.position.set(sx, 2.5, 0);
+    curtain.position.set(sx, 3.6, 0);
     curtain.rotation.y = sx < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     curtain.userData.__noOutline = true;
     decorRoot.add(curtain);
@@ -609,6 +748,17 @@ export async function loadBizarreCircusEnvironment(options: {
 
     if (obj instanceof THREE.Mesh) {
       obj.userData.__noOutline = true;
+      const lowerMeshName = (obj.name || '').toLowerCase();
+      const objMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const hasDarkMat = objMats.some((m) => (m?.name || '').toLowerCase() === 'dark');
+
+      // Remove oversized dark/black GLB ground meshes & pure-black 'dark' ribbons;
+      // our seamless full-width wooden circus floor + velvet carpet replaces the ground cleanly!
+      if (lowerMeshName.includes('ground_001') || hasDarkMat) {
+        toRemove.push(obj);
+        return;
+      }
+
       const sliced = openCorridorMeshGeometry(
         obj.geometry,
         obj.matrixWorld,
@@ -636,12 +786,13 @@ export async function loadBizarreCircusEnvironment(options: {
     corridorOwnedTexs,
   );
 
-  const numChunks = options.lowMemoryMode ? 3 : 4;
+  const numChunks = options.lowMemoryMode ? 4 : 5;
   const corridorChunks: THREE.Group[] = [];
 
   for (let i = 0; i < numChunks; i++) {
     const chunk = new THREE.Group();
-    chunk.position.set(0, 0, -i * corridorChunkLength);
+    // Start chunk 0 at +0.5*chunkLength so 46m behind the camera is always seamlessly floored & walled
+    chunk.position.set(0, 0, (0.5 - i) * corridorChunkLength);
 
     const envClone = i === 0 ? corridorTemplate : SkeletonUtils.clone(corridorTemplate);
     chunk.add(envClone);

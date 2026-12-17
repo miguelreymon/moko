@@ -24,7 +24,32 @@ export class CircusAudioEngine {
   private playing = false;
   private lastVoiceMs = 0;
 
+  private rawTrackPromises: [Promise<ArrayBuffer | null> | null, Promise<ArrayBuffer | null> | null] = [
+    null,
+    null,
+  ];
+  private trackBuffers: [AudioBuffer | null, AudioBuffer | null] = [null, null];
+  private trackDecodePromises: [Promise<AudioBuffer | null> | null, Promise<AudioBuffer | null> | null] = [
+    null,
+    null,
+  ];
+  private activeBufSources: [AudioBufferSourceNode | null, AudioBufferSourceNode | null] = [null, null];
+  private activeBufGains: [GainNode | null, GainNode | null] = [null, null];
+  private trackStartCtxTime: [number, number] = [0, 0];
+  private musicGain: GainNode | null = null;
+  private keepAliveNode: ConstantSourceNode | null = null;
+  private keepAliveGain: GainNode | null = null;
+  private musicSessionId = 0;
+
   private trackAudios: [HTMLAudioElement | null, HTMLAudioElement | null] = [null, null];
+  private trackSources: [MediaElementAudioSourceNode | null, MediaElementAudioSourceNode | null] = [
+    null,
+    null,
+  ];
+  private usingHtmlFallback = false;
+
+  private masterGain: GainNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
   private activeTrackIdx: 0 | 1 = 0;
   private crossfading = false;
   private crossfadeStartMs = 0;
@@ -32,20 +57,56 @@ export class CircusAudioEngine {
   private useSynthFallback = false;
 
   constructor() {
-    if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
-      this.initTrackAudios();
+    if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+      // Prefetch raw MP3 bytes immediately so decodeAudioData is near-instant on user gesture
+      void this.prefetchTrackBytes(0);
+      void this.prefetchTrackBytes(1);
     }
   }
 
+  private prefetchTrackBytes(idx: 0 | 1): Promise<ArrayBuffer | null> {
+    if (this.rawTrackPromises[idx]) return this.rawTrackPromises[idx]!;
+    if (typeof fetch === 'undefined') return Promise.resolve(null);
+    const p = fetch(CIRCUS_MUSIC_TRACKS[idx])
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    this.rawTrackPromises[idx] = p;
+    return p;
+  }
+
+  private async ensureTrackBuffer(idx: 0 | 1): Promise<AudioBuffer | null> {
+    if (this.trackBuffers[idx]) return this.trackBuffers[idx];
+    if (this.trackDecodePromises[idx]) return this.trackDecodePromises[idx];
+    const ctx = this.getCtx(true);
+    if (!ctx) return null;
+
+    const p = (async () => {
+      try {
+        const raw = await this.prefetchTrackBytes(idx);
+        if (!raw || !this.ctx) return null;
+        // Clone buffer slice so decodeAudioData never detaches cached bytes
+        const decoded = await this.ctx.decodeAudioData(raw.slice(0));
+        this.trackBuffers[idx] = decoded;
+        return decoded;
+      } catch {
+        return null;
+      }
+    })();
+    this.trackDecodePromises[idx] = p;
+    return p;
+  }
+
   private initTrackAudios(): void {
+    if (typeof Audio === 'undefined') return;
     for (let i = 0; i < 2; i++) {
       if (this.trackAudios[i]) continue;
       const audio = new Audio(CIRCUS_MUSIC_TRACKS[i]);
+      audio.crossOrigin = 'anonymous';
       audio.preload = 'auto';
       audio.loop = false;
       audio.volume = 0;
       audio.addEventListener('error', () => {
-        if (!this.useSynthFallback && this.playing && this.activeTrackIdx === i) {
+        if (!this.useSynthFallback && this.usingHtmlFallback && this.playing && this.activeTrackIdx === i) {
           this.startSynthFallback();
         }
       });
@@ -57,9 +118,22 @@ export class CircusAudioEngine {
     this.muted = muted;
     if (muted) {
       this.cancelSpeech();
-      this.pauseTrackAudios();
+      if (this.musicGain && this.ctx) {
+        this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+      }
+      if (this.usingHtmlFallback) {
+        this.pauseTrackAudios();
+      }
     } else if (this.playing && !this.useSynthFallback) {
-      this.resumeActiveTracks();
+      if (this.musicGain && this.ctx) {
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        this.musicGain.gain.setTargetAtTime(this.getTargetVolume(), this.ctx.currentTime, 0.03);
+      }
+      if (this.usingHtmlFallback) {
+        this.resumeActiveTracks();
+      }
     }
   }
 
@@ -72,12 +146,15 @@ export class CircusAudioEngine {
   }
 
   public unlock(): void {
-    this.getCtx();
-    this.initTrackAudios();
+    const ctx = this.getCtx(true);
+    if (ctx) {
+      void this.ensureTrackBuffer(0);
+      void this.ensureTrackBuffer(1);
+    }
   }
 
-  private getCtx(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+  private getCtx(allowWhenMuted = false): AudioContext | null {
+    if ((!allowWhenMuted && this.muted) || typeof window === 'undefined') return null;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -88,7 +165,117 @@ export class CircusAudioEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    if (!this.masterGain) {
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 1;
+      this.masterGain.connect(this.ctx.destination);
+      if (this.recordDest) {
+        this.masterGain.connect(this.recordDest);
+      }
+    }
+    if (!this.musicGain) {
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = this.muted ? 0 : MUSIC_BASE_VOLUME;
+      this.musicGain.connect(this.masterGain);
+    }
     return this.ctx;
+  }
+
+  private getOutputNode(ctx: AudioContext): AudioNode {
+    if (!this.masterGain) {
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.value = 1;
+      this.masterGain.connect(ctx.destination);
+      if (this.recordDest) {
+        this.masterGain.connect(this.recordDest);
+      }
+    }
+    return this.masterGain;
+  }
+
+  private ensureRecordDestination(ctx: AudioContext): MediaStreamAudioDestinationNode {
+    const out = this.getOutputNode(ctx);
+    if (!this.recordDest) {
+      this.recordDest = ctx.createMediaStreamDestination();
+      out.connect(this.recordDest);
+    }
+    // Keep a zero-amplitude continuous signal flowing into recordDest so Chromium's
+    // MediaRecorder audio track clock is already locked and warm before sample 0 of music.
+    if (!this.keepAliveNode && typeof ctx.createConstantSource === 'function') {
+      try {
+        const keepOsc = ctx.createConstantSource();
+        keepOsc.offset.value = 0;
+        const keepGain = ctx.createGain();
+        keepGain.gain.value = 0;
+        keepOsc.connect(keepGain);
+        keepGain.connect(this.recordDest);
+        keepOsc.start();
+        this.keepAliveNode = keepOsc;
+        this.keepAliveGain = keepGain;
+      } catch {
+        // Ignore if ConstantSourceNode is unavailable
+      }
+    }
+    return this.recordDest;
+  }
+
+  public getRecordingAudioStream(): MediaStream | null {
+    const ctx = this.getCtx(true);
+    if (!ctx) return null;
+    try {
+      const dest = this.ensureRecordDestination(ctx);
+      if (this.usingHtmlFallback) {
+        this.connectHtmlFallbackToGraph(ctx);
+      }
+      return dest.stream;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Pre-warms the Web Audio context, decodes the soundtrack into RAM (AudioBuffer),
+   * and primes the recording MediaStreamAudioDestinationNode so MediaRecorder starts
+   * with zero music stutter, drop, or cut on frame 0.
+   */
+  public async prepareForRecording(): Promise<MediaStream | null> {
+    const ctx = this.getCtx(true);
+    if (!ctx) return null;
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Ignore
+      }
+    }
+    const dest = this.ensureRecordDestination(ctx);
+    // Decode track 1 in background and wait for track 0 to be 100% resident in RAM
+    void this.ensureTrackBuffer(1);
+    const buf0 = await this.ensureTrackBuffer(0);
+    if (!buf0) {
+      // Only initialize HTML fallback if fetch/decodeAudioData failed
+      this.usingHtmlFallback = true;
+      this.initTrackAudios();
+      this.connectHtmlFallbackToGraph(ctx);
+    }
+    return dest.stream;
+  }
+
+  private connectHtmlFallbackToGraph(ctx: AudioContext): void {
+    const out = this.getOutputNode(ctx);
+    this.initTrackAudios();
+    for (let i = 0; i < 2; i++) {
+      const audio = this.trackAudios[i];
+      if (audio && !this.trackSources[i]) {
+        try {
+          const src = ctx.createMediaElementSource(audio);
+          src.connect(out);
+          this.trackSources[i] = src;
+        } catch {
+          // Element may already be connected or unsupported
+        }
+      }
+    }
   }
 
   private pauseTrackAudios(): void {
@@ -113,9 +300,91 @@ export class CircusAudioEngine {
     return performance.now() < this.duckUntilMs ? MUSIC_DUCK_VOLUME : MUSIC_BASE_VOLUME;
   }
 
+  private stopBufferSlot(idx: 0 | 1, fadeSec = 0): void {
+    const src = this.activeBufSources[idx];
+    const gain = this.activeBufGains[idx];
+    this.activeBufSources[idx] = null;
+    this.activeBufGains[idx] = null;
+
+    if (src) {
+      if (gain && this.ctx && fadeSec > 0) {
+        const now = this.ctx.currentTime;
+        try {
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setValueAtTime(gain.gain.value, now);
+          gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+          src.stop(now + fadeSec + 0.01);
+        } catch {
+          try {
+            src.stop();
+          } catch {
+            // Ignore
+          }
+        }
+      } else {
+        try {
+          src.stop();
+        } catch {
+          // Ignore
+        }
+        try {
+          src.disconnect();
+        } catch {
+          // Ignore
+        }
+        try {
+          gain?.disconnect();
+        } catch {
+          // Ignore
+        }
+      }
+    } else if (gain) {
+      try {
+        gain.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private startBufferSlot(
+    idx: 0 | 1,
+    buffer: AudioBuffer,
+    initialGain: number,
+    fadeInSec = 0.02,
+  ): void {
+    const ctx = this.getCtx(true);
+    if (!ctx || !this.musicGain) return;
+    this.stopBufferSlot(idx, 0);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = false;
+
+    const slotGain = ctx.createGain();
+    // Schedule 15ms ahead on the audio render thread so sample 0 starts cleanly without underrun
+    const startAt = ctx.currentTime + 0.015;
+    if (initialGain > 0 && fadeInSec > 0) {
+      slotGain.gain.setValueAtTime(0.0001, startAt);
+      slotGain.gain.linearRampToValueAtTime(initialGain, startAt + fadeInSec);
+    } else {
+      slotGain.gain.setValueAtTime(Math.max(0, initialGain), startAt);
+    }
+
+    src.connect(slotGain);
+    slotGain.connect(this.musicGain);
+    src.start(startAt, 0);
+
+    this.activeBufSources[idx] = src;
+    this.activeBufGains[idx] = slotGain;
+    this.trackStartCtxTime[idx] = startAt;
+  }
+
   private startSynthFallback(): void {
     if (this.useSynthFallback) return;
     this.useSynthFallback = true;
+    this.stopBufferSlot(0, 0);
+    this.stopBufferSlot(1, 0);
     this.pauseTrackAudios();
     if (this.musicTimer === null && typeof window !== 'undefined') {
       this.stepIdx = 0;
@@ -126,12 +395,13 @@ export class CircusAudioEngine {
     }
   }
 
-  public startMusic(): void {
-    if (this.playing || typeof window === 'undefined') return;
-    this.playing = true;
-    this.useSynthFallback = false;
+  private startHtmlFallbackPlayback(): void {
+    this.usingHtmlFallback = true;
     this.initTrackAudios();
-
+    const ctx = this.getCtx(true);
+    if (ctx && this.recordDest) {
+      this.connectHtmlFallbackToGraph(ctx);
+    }
     const first = this.trackAudios[0];
     const second = this.trackAudios[1];
     if (!first || !second) {
@@ -153,11 +423,49 @@ export class CircusAudioEngine {
 
     if (!this.muted) {
       first.play().catch(() => {
-        // Autoplay or decode issue -> fallback only if play actually rejected due to unsupported source
         if (first.error) {
           this.startSynthFallback();
         }
       });
+    }
+  }
+
+  public startMusic(): void {
+    if (this.playing || typeof window === 'undefined') return;
+    this.playing = true;
+    this.useSynthFallback = false;
+    this.activeTrackIdx = 0;
+    this.crossfading = false;
+    const sessionId = ++this.musicSessionId;
+
+    const ctx = this.getCtx(true);
+    if (!ctx) {
+      this.startHtmlFallbackPlayback();
+    } else {
+      if (this.musicGain) {
+        const now = ctx.currentTime;
+        this.musicGain.gain.cancelScheduledValues(now);
+        this.musicGain.gain.setValueAtTime(this.muted ? 0 : this.getTargetVolume(), now);
+      }
+      const cached0 = this.trackBuffers[0];
+      if (cached0) {
+        // Zero-latency sample-accurate start from RAM!
+        this.usingHtmlFallback = false;
+        this.startBufferSlot(0, cached0, 1, 0.025);
+        void this.ensureTrackBuffer(1);
+      } else {
+        // Kick off decode for both tracks; start sample-accurately as soon as track 0 resolves
+        void this.ensureTrackBuffer(1);
+        void this.ensureTrackBuffer(0).then((buf0) => {
+          if (!this.playing || this.musicSessionId !== sessionId || this.useSynthFallback) return;
+          if (buf0) {
+            this.usingHtmlFallback = false;
+            this.startBufferSlot(0, buf0, 1, 0.025);
+          } else {
+            this.startHtmlFallbackPlayback();
+          }
+        });
+      }
     }
 
     if (this.mixTickTimer !== null) {
@@ -169,13 +477,65 @@ export class CircusAudioEngine {
   private updateMusicMix(): void {
     if (!this.playing || this.useSynthFallback) return;
 
+    const masterVol = this.getTargetVolume();
+
+    if (!this.usingHtmlFallback) {
+      const ctx = this.ctx;
+      if (!ctx || !this.musicGain) return;
+
+      this.musicGain.gain.setTargetAtTime(this.muted ? 0 : masterVol, ctx.currentTime, 0.04);
+
+      const curIdx = this.activeTrackIdx;
+      const nextIdx: 0 | 1 = curIdx === 0 ? 1 : 0;
+      const curBuf = this.trackBuffers[curIdx];
+      const curSrc = this.activeBufSources[curIdx];
+      const curGain = this.activeBufGains[curIdx];
+      if (!curBuf || !curSrc || !curGain) return;
+
+      const elapsed = Math.max(0, ctx.currentTime - this.trackStartCtxTime[curIdx]);
+      const dur = curBuf.duration;
+      const leadSec = CROSSFADE_LEAD_SEC[curIdx];
+
+      if (!this.crossfading && Number.isFinite(dur) && dur > leadSec + 1) {
+        const remaining = dur - elapsed;
+        if (remaining <= leadSec) {
+          const nextBuf = this.trackBuffers[nextIdx] ?? curBuf;
+          this.crossfading = true;
+          this.crossfadeStartMs = performance.now();
+          this.startBufferSlot(nextIdx, nextBuf, 0, 0);
+        }
+      }
+
+      if (this.crossfading) {
+        const elapsedFadeSec = (performance.now() - this.crossfadeStartMs) / 1000;
+        const t = Math.min(1, Math.max(0, elapsedFadeSec / CROSSFADE_SEC));
+        const fadeOut = Math.cos(t * Math.PI * 0.5);
+        const fadeIn = Math.sin(t * Math.PI * 0.5);
+        const nextGain = this.activeBufGains[nextIdx];
+
+        curGain.gain.setTargetAtTime(Math.max(0, fadeOut), ctx.currentTime, 0.025);
+        if (nextGain) {
+          nextGain.gain.setTargetAtTime(Math.max(0, fadeIn), ctx.currentTime, 0.025);
+        }
+
+        if (t >= 1 || elapsed >= dur - 0.05) {
+          this.stopBufferSlot(curIdx, 0.02);
+          if (nextGain) {
+            nextGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
+          }
+          this.activeTrackIdx = nextIdx;
+          this.crossfading = false;
+        }
+      }
+      return;
+    }
+
+    // HTMLAudioElement fallback path
     const curIdx = this.activeTrackIdx;
     const nextIdx: 0 | 1 = curIdx === 0 ? 1 : 0;
     const cur = this.trackAudios[curIdx];
     const next = this.trackAudios[nextIdx];
     if (!cur || !next) return;
-
-    const masterVol = this.getTargetVolume();
 
     if (this.muted) {
       cur.volume = 0;
@@ -190,7 +550,6 @@ export class CircusAudioEngine {
     const dur = cur.duration;
     const leadSec = CROSSFADE_LEAD_SEC[curIdx];
 
-    // Begin crossfading into the next track slightly before the current track finishes
     if (!this.crossfading && Number.isFinite(dur) && dur > leadSec + 1) {
       const remaining = dur - cur.currentTime;
       if (remaining <= leadSec || cur.ended) {
@@ -209,7 +568,6 @@ export class CircusAudioEngine {
     if (this.crossfading) {
       const elapsedSec = (performance.now() - this.crossfadeStartMs) / 1000;
       const t = Math.min(1, Math.max(0, elapsedSec / CROSSFADE_SEC));
-      // Equal-power crossfade curve for seamless blend without volume dip
       const fadeOut = Math.cos(t * Math.PI * 0.5);
       const fadeIn = Math.sin(t * Math.PI * 0.5);
 
@@ -237,6 +595,7 @@ export class CircusAudioEngine {
   public stopMusic(): void {
     this.playing = false;
     this.crossfading = false;
+    this.musicSessionId += 1;
     if (this.mixTickTimer !== null) {
       window.clearInterval(this.mixTickTimer);
       this.mixTickTimer = null;
@@ -245,6 +604,8 @@ export class CircusAudioEngine {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+    this.stopBufferSlot(0, 0.02);
+    this.stopBufferSlot(1, 0.02);
     for (const a of this.trackAudios) {
       if (!a) continue;
       a.pause();
@@ -274,7 +635,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.11, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now);
       osc.stop(now + 0.17);
     }
@@ -295,7 +656,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.065, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now);
       osc.stop(now + 0.16);
     }
@@ -316,7 +677,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.13, now + offset);
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.13);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now + offset);
       osc.stop(now + offset + 0.14);
     });
@@ -334,7 +695,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.16, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.2);
   }
@@ -351,7 +712,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.1, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.19);
   }
@@ -369,7 +730,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.11, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.15);
     });
@@ -387,7 +748,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.15, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.23);
   }
@@ -404,7 +765,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.12, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.23);
   }
@@ -421,7 +782,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.05, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.1);
   }
@@ -439,7 +800,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.32, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.5);
 
@@ -452,7 +813,7 @@ export class CircusAudioEngine {
     wGain.gain.setValueAtTime(0.09, now + 0.08);
     wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
     whistle.connect(wGain);
-    wGain.connect(ctx.destination);
+    wGain.connect(this.getOutputNode(ctx));
     whistle.start(now + 0.08);
     whistle.stop(now + 0.62);
   }
@@ -470,7 +831,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.13, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.24);
     });
@@ -488,7 +849,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.17);
   }
@@ -506,7 +867,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.21);
 
@@ -518,7 +879,7 @@ export class CircusAudioEngine {
     dGain.gain.setValueAtTime(0.11, now + 0.04);
     dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
     ding.connect(dGain);
-    dGain.connect(ctx.destination);
+    dGain.connect(this.getOutputNode(ctx));
     ding.start(now + 0.04);
     ding.stop(now + 0.2);
   }
@@ -536,7 +897,7 @@ export class CircusAudioEngine {
     subGain.gain.setValueAtTime(0.36, now);
     subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
     sub.connect(subGain);
-    subGain.connect(ctx.destination);
+    subGain.connect(this.getOutputNode(ctx));
     sub.start(now);
     sub.stop(now + 0.92);
 
@@ -550,7 +911,7 @@ export class CircusAudioEngine {
       g.gain.setValueAtTime(0.13, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.3);
     });
@@ -569,7 +930,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.18, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now);
       osc.stop(now + 0.48);
     } else if (kind === 'elephant') {
@@ -582,7 +943,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.14, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now);
       osc.stop(now + 0.5);
     } else {
@@ -596,7 +957,7 @@ export class CircusAudioEngine {
         gain.gain.setValueAtTime(0.12, now + offset);
         gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.getOutputNode(ctx));
         osc.start(now + offset);
         osc.stop(now + offset + 0.11);
       });
@@ -615,7 +976,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.24, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.57);
   }
@@ -633,7 +994,7 @@ export class CircusAudioEngine {
     bGain.gain.setValueAtTime(0.14, now);
     bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     blade.connect(bGain);
-    bGain.connect(ctx.destination);
+    bGain.connect(this.getOutputNode(ctx));
     blade.start(now);
     blade.stop(now + 0.19);
 
@@ -646,7 +1007,7 @@ export class CircusAudioEngine {
     wGain.gain.setValueAtTime(0.11, now + 0.04);
     wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
     whoosh.connect(wGain);
-    wGain.connect(ctx.destination);
+    wGain.connect(this.getOutputNode(ctx));
     whoosh.start(now + 0.04);
     whoosh.stop(now + 0.36);
   }
@@ -665,7 +1026,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.12, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.5);
     });
@@ -684,7 +1045,7 @@ export class CircusAudioEngine {
     tGain.gain.setValueAtTime(0.24, now);
     tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     thump.connect(tGain);
-    tGain.connect(ctx.destination);
+    tGain.connect(this.getOutputNode(ctx));
     thump.start(now);
     thump.stop(now + 0.19);
 
@@ -696,7 +1057,7 @@ export class CircusAudioEngine {
     sGain.gain.setValueAtTime(0.11, now);
     sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
     spring.connect(sGain);
-    sGain.connect(ctx.destination);
+    sGain.connect(this.getOutputNode(ctx));
     spring.start(now);
     spring.stop(now + 0.21);
   }
@@ -717,7 +1078,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.085, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.13);
     });
@@ -735,7 +1096,7 @@ export class CircusAudioEngine {
     gain.gain.setValueAtTime(0.16, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 1.65);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 1.7);
   }
@@ -753,7 +1114,7 @@ export class CircusAudioEngine {
     subGain.gain.setValueAtTime(0.28, now);
     subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
     sub.connect(subGain);
-    subGain.connect(ctx.destination);
+    subGain.connect(this.getOutputNode(ctx));
     sub.start(now);
     sub.stop(now + 0.48);
 
@@ -766,7 +1127,7 @@ export class CircusAudioEngine {
       g.gain.setValueAtTime(0.09, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.68);
     });
@@ -785,7 +1146,7 @@ export class CircusAudioEngine {
       gain.gain.setValueAtTime(0.16, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.34);
     });
@@ -805,7 +1166,7 @@ export class CircusAudioEngine {
     lGain.gain.setValueAtTime(0.18, now);
     lGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     latch.connect(lGain);
-    lGain.connect(ctx.destination);
+    lGain.connect(this.getOutputNode(ctx));
     latch.start(now);
     latch.stop(now + 0.11);
 
@@ -820,7 +1181,7 @@ export class CircusAudioEngine {
     pGain.gain.linearRampToValueAtTime(0.085, now + 0.7);
     pGain.gain.exponentialRampToValueAtTime(0.001, now + 5.1);
     pulley.connect(pGain);
-    pGain.connect(ctx.destination);
+    pGain.connect(this.getOutputNode(ctx));
     pulley.start(now + 0.12);
     pulley.stop(now + 5.2);
   }
@@ -840,7 +1201,7 @@ export class CircusAudioEngine {
     wGain.gain.setValueAtTime(0.075, now);
     wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
     whistle.connect(wGain);
-    wGain.connect(ctx.destination);
+    wGain.connect(this.getOutputNode(ctx));
     whistle.start(now);
     whistle.stop(now + 0.27);
 
@@ -853,7 +1214,7 @@ export class CircusAudioEngine {
     pGain.gain.setValueAtTime(0.22, now + 0.25);
     pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
     pop.connect(pGain);
-    pGain.connect(ctx.destination);
+    pGain.connect(this.getOutputNode(ctx));
     pop.start(now + 0.25);
     pop.stop(now + 0.54);
 
@@ -866,7 +1227,7 @@ export class CircusAudioEngine {
       sGain.gain.setValueAtTime(0.06, t);
       sGain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       sp.connect(sGain);
-      sGain.connect(ctx.destination);
+      sGain.connect(this.getOutputNode(ctx));
       sp.start(t);
       sp.stop(t + 0.23);
     });
@@ -890,6 +1251,19 @@ export class CircusAudioEngine {
   public dispose(): void {
     this.stopMusic();
     this.cancelSpeech();
+    try {
+      this.keepAliveNode?.stop();
+    } catch {
+      // Ignore
+    }
+    try {
+      this.keepAliveNode?.disconnect();
+      this.keepAliveGain?.disconnect();
+    } catch {
+      // Ignore
+    }
+    this.keepAliveNode = null;
+    this.keepAliveGain = null;
     for (let i = 0; i < this.trackAudios.length; i++) {
       const a = this.trackAudios[i];
       if (a) {
@@ -897,6 +1271,23 @@ export class CircusAudioEngine {
         this.trackAudios[i] = null;
       }
     }
+    for (let i = 0; i < this.trackSources.length; i++) {
+      try {
+        this.trackSources[i]?.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.trackSources[i] = null;
+    }
+    try {
+      this.musicGain?.disconnect();
+      this.masterGain?.disconnect();
+    } catch {
+      // Ignore
+    }
+    this.musicGain = null;
+    this.masterGain = null;
+    this.recordDest = null;
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;
