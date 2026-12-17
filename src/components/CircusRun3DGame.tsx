@@ -133,7 +133,7 @@ const ACT_DURATIONS: Record<CircusAct, number> = {
   BOSS_EXPLODE: 4.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
-  OUTDOOR_MENAGERIE: 82.9,
+  OUTDOOR_MENAGERIE: 81.2,
   TRAMPOLINE_LAUNCH: 35.0, // Completes early as soon as multi-jump bar hits 100% + mega-leap!
   SKY_TIGHTROPE: 16.5,
   ZIPLINE_FIREWORKS: 13.2,
@@ -179,36 +179,36 @@ const FRUZER_TOUR_HIGHLIGHTS: Array<{
 }> = [
   {
     id: 'fruzer-central-entry',
-    startSec: 1.6,
-    endSec: 5.0,
+    startSec: 1.0,
+    endSec: 3.6,
     banner: '🎪 ¡GRAN AVENIDA DE LA FERIA DEL CIRCO!',
     voice: '¡Recorremos la gran avenida entre el tren y el castillo inflable!',
   },
   {
     id: 'fruzer-east-plaza',
-    startSec: 7.2,
-    endSec: 10.4,
+    startSec: 5.2,
+    endSec: 8.4,
     banner: '☕ ¡PLAZA DEL ESTE!',
     voice: '¡Giramos por la plaza del este!',
   },
   {
     id: 'fruzer-stalls-ferris',
-    startSec: 32.4,
-    endSec: 36.1,
+    startSec: 30.7,
+    endSec: 34.4,
     banner: '🎡 ¡PUESTOS DE FERIA Y GRAN NORIA!',
     voice: '¡Mira qué ambiente entre los puestos de feria y la gran noria!',
   },
   {
     id: 'fruzer-approach-booth',
-    startSec: 36.5,
-    endSec: 40.1,
+    startSec: 34.8,
+    endSec: 38.4,
     banner: '🎯 ¡HACIA EL PUESTO DE MOKO CIRCUS!',
     voice: '¡Allí delante está la caseta de Moko Circus para lanzar pelotas a las tazas!',
   },
   {
     id: 'fruzer-ferris-street',
-    startSec: 52.9,
-    endSec: 59.9,
+    startSec: 51.2,
+    endSec: 58.2,
     banner: '🎡 ¡AVENIDA DE LA GRAN NORIA ILUMINADA!',
     voice: '¡Giramos por la calle de la gran noria antes de entrar a por la colchoneta!',
   },
@@ -482,9 +482,7 @@ export function CircusRun3DGame({
     phaseRef.current = 'COUNTDOWN';
     setPhase('COUNTDOWN');
     audioRef.current?.speak(
-      circusVariantRef.current === 'bizarre-corridor'
-        ? '¡Bienvenidos al Circo Bizarro! Tres, dos, uno.'
-        : '¡Bienvenidos al Gran Circo Loco! Tres, dos, uno.',
+      '¡Bienvenidos al Gran Circo Loco! Tres, dos, uno.',
       true,
     );
   }, []);
@@ -1370,11 +1368,14 @@ export function CircusRun3DGame({
       let lookPitchY = 2.6;
       let camRoll = -(laneX - LANE_X[laneIdx]) * 0.055;
       let wantCamYaw = 0;
+      let camPosDamp = 10;
+      let camFovDamp = 7;
+      let camYawDamp = 8.5;
       let curAltitudeM = Math.round(jumpY);
       let customLookTarget: THREE.Vector3 | null = null;
 
       // =========================================================================
-      // ACT 1: BIG TOP TENT / BIZARRE CORRIDOR RUN (~90s) + 3 REAR 180° SURPRISES
+      // ACT 1: BIG TOP TENT / CORRIDOR RUN + REAR 180° SURPRISES
       // =========================================================================
       if (act === 'TENT_RUN') {
         const useBizarreCorridor = circusVariantRef.current === 'bizarre-corridor';
@@ -1383,9 +1384,7 @@ export function CircusRun3DGame({
           setEnvironmentMode(useBizarreCorridor ? 'bizarre-corridor' : 'tent');
           setSpecialBanner(null);
           audioRef.current?.speak(
-            useBizarreCorridor
-              ? '¡Corre por el Circo Bizarro y esquiva todos los obstáculos!'
-              : '¡Corre por la carpa y esquiva todos los obstáculos!',
+            '¡Corre por la carpa del circo y esquiva todos los obstáculos!',
             true,
           );
         } else if (useBizarreCorridor && bizarreRig && !bizarreRig.corridor.root.visible) {
@@ -2035,18 +2034,19 @@ export function CircusRun3DGame({
       //        + FAIRGROUND RUN + FIXED CHAMBOULE TOUT BOOTH -> TRAMPOLINE
       // =========================================================================
       else if (act === 'OUTDOOR_MENAGERIE') {
-        const T_SPIN1_START = 12.4;
-        const T_KNIVES_START = 13.6;
+        const T_SPIN1_START = 9.9;
+        const T_CLOSEUP_START = 10.65;
+        const T_KNIVES_START = 11.9;
         const KNIFE_SLOT_SEC = 2.2;
-        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 24.6s
-        const T_WHEEL_REVEAL = 25.75;
-        const T_WHEEL_EXIT = 29.55;
-        const T_CAM_RESUME = 30.85;
-        const T_BOOTH_START = 41.35; // Approach South-Central Plaza BEFORE East Ferris Wheel street loop!
+        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 22.9s
+        const T_WHEEL_REVEAL = 24.05;
+        const T_WHEEL_EXIT = 27.85;
+        const T_CAM_RESUME = 29.15;
+        const T_BOOTH_START = 39.65; // Approach South-Central Plaza BEFORE East Ferris Wheel street loop!
         const RUN3_DURATION_SEC = 18.8; // Bypass booth -> East Ferris Wheel street -> straight through Clown Face to trampoline!
         const STOP_KNIFE_FRAC = 0.2487; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
         const EXIT_ADVANCE_FRAC = 0.015;
-        const STOP_BOOTH_FRAC = 0.5339; // Spacious South-Central plaza right at Chamboule Tout Booth (-2, -145)!
+        const STOP_BOOTH_FRAC = 0.5339; // Spacious South-Central plaza right at Moko Circus Booth (-2, -145)!
         const BOOTH_WORLD_X = -2.0;
         const BOOTH_WORLD_Z = -149.5;
         const BOOTH_WORLD_YAW = 0;
@@ -2083,7 +2083,8 @@ export function CircusRun3DGame({
         }
 
         const isRunningPart1 = actT < T_SPIN1_START;
-        const isSpin1 = actT >= T_SPIN1_START && actT < T_KNIVES_START;
+        const isSpin1 = actT >= T_SPIN1_START && actT < T_CLOSEUP_START;
+        const isKnifeCloseup = actT >= T_CLOSEUP_START && actT < T_KNIVES_START;
         const isKnifeDuel = actT >= T_KNIVES_START && actT < T_SPIN2_START;
         const isSpin2 = actT >= T_SPIN2_START && actT < T_WHEEL_REVEAL;
         const isWheelReveal = actT >= T_WHEEL_REVEAL && actT < T_WHEEL_EXIT;
@@ -2134,7 +2135,7 @@ export function CircusRun3DGame({
 
         const isAnyRunning = isRunningPart1 || isRunningPart2 || isRunningPart3;
         if (isAnyRunning || isWheelExit) {
-          runCycle += dt * (isWheelExit ? 6.5 : isRunningPart1 ? 13.7 : 11.4);
+          runCycle += dt * (isWheelExit ? 6.5 : isRunningPart1 ? 17.1 : 11.4);
         }
 
         let fruzerCurvature = 0;
@@ -2303,7 +2304,7 @@ export function CircusRun3DGame({
             setSpecialBanner((c) => (c ? null : c));
           }
         }
-        // Phase 2A: Camera Spin 1 (180° whip turn onto the First-Person Knife Thrower in East Plaza!)
+        // Phase 2A: Camera Spin 1 (180° whip turn + zoom in onto the Knife Thrower!)
         else if (isSpin1) {
           if (!triggeredEventsRef.current.has('fruzer-spin1')) {
             triggeredEventsRef.current.add('fruzer-spin1');
@@ -2319,18 +2320,86 @@ export function CircusRun3DGame({
             knifeShowRig.throwerStage.position.set(0, 0, 10.8);
             knifeShowRig.throwerStage.rotation.y = Math.PI;
             for (const k of knifeShowRig.flyingKnives) k.visible = false;
-            knifeShowRig.animateThrower(actT, -1, false);
+            knifeShowRig.animateThrower(actT, 0.08, false);
             knifeShowRig.wheelStage.visible = false;
           }
 
-          const spinFrac = THREE.MathUtils.smoothstep(actT, T_SPIN1_START, T_KNIVES_START);
+          const spinFrac = THREE.MathUtils.smoothstep(actT, T_SPIN1_START, T_CLOSEUP_START);
+          const zoomInFrac = THREE.MathUtils.smoothstep(spinFrac, 0.32, 1.0);
           wantCamYaw = Math.PI * spinFrac;
-          camTargetX = 0;
-          camTargetY = 1.68;
-          camTargetZ = 0;
-          lookPitchY = 1.65;
+          camTargetX = THREE.MathUtils.lerp(0, 0.24, zoomInFrac);
+          camTargetY = THREE.MathUtils.lerp(1.68, 1.62, zoomInFrac);
+          camTargetZ = THREE.MathUtils.lerp(0, 7.65, zoomInFrac);
+          lookPitchY = 1.58;
           camRoll = Math.sin(spinFrac * Math.PI) * 0.08;
-          targetFov = 64;
+          targetFov = THREE.MathUtils.lerp(64, 39, zoomInFrac);
+          camYawDamp = 14;
+          camPosDamp = 18;
+          camFovDamp = 18;
+        }
+        // Phase 2A-2: Dramatic Close-up on the Knife Thrower's Throw + Super-Fast Zoom Back to Player!
+        else if (isKnifeCloseup) {
+          const cFrac = THREE.MathUtils.clamp(
+            (actT - T_CLOSEUP_START) / (T_KNIVES_START - T_CLOSEUP_START),
+            0,
+            1,
+          );
+          const throwAnimPhase = THREE.MathUtils.clamp(cFrac * 0.88, 0, 0.72);
+          const introThrown = cFrac >= 0.38;
+
+          if (introThrown && !triggeredEventsRef.current.has('fruzer-intro-knife')) {
+            triggeredEventsRef.current.add('fruzer-intro-knife');
+            audioRef.current?.playKnifeThrow();
+            cameraShake = 0.16;
+          }
+
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = true;
+            knifeShowRig.throwerStage.position.set(0, 0, 10.8);
+            knifeShowRig.throwerStage.rotation.y = Math.PI;
+            knifeShowRig.animateThrower(actT, throwAnimPhase, introThrown);
+
+            for (let i = 0; i < knifeShowRig.flyingKnives.length; i++) {
+              const kMesh = knifeShowRig.flyingKnives[i];
+              if (i === 4 && introThrown && cFrac < 0.94) {
+                const flight = THREE.MathUtils.clamp((cFrac - 0.38) / 0.56, 0, 1);
+                kMesh.visible = true;
+                kMesh.position.set(
+                  THREE.MathUtils.lerp(-0.35, 0.95, flight),
+                  THREE.MathUtils.lerp(1.62, 1.54, flight),
+                  THREE.MathUtils.lerp(0.6, 12.2, flight),
+                );
+                kMesh.rotation.set(actT * 24, 0, 0);
+              } else {
+                kMesh.visible = false;
+              }
+            }
+          }
+
+          // Hold tight portrait close-up during wind-up & release, then whip super-fast back to player at z=0!
+          const pullRaw = THREE.MathUtils.clamp((cFrac - 0.66) / 0.34, 0, 1);
+          const fastZoom = 1 - Math.pow(1 - pullRaw, 2.5);
+          if (pullRaw > 0 && !triggeredEventsRef.current.has('fruzer-knife-zoomback')) {
+            triggeredEventsRef.current.add('fruzer-knife-zoomback');
+            audioRef.current?.playCameraWhip();
+          }
+
+          wantCamYaw = Math.PI;
+          currentCamYaw = Math.PI;
+          camTargetX = THREE.MathUtils.lerp(0.24, 0, fastZoom);
+          camTargetY = THREE.MathUtils.lerp(1.62, 1.66, fastZoom);
+          camTargetZ = THREE.MathUtils.lerp(7.65, 0, fastZoom);
+          targetFov = THREE.MathUtils.lerp(39, 62, fastZoom);
+          lookPitchY = 1.6;
+          camRoll = Math.sin(pullRaw * Math.PI) * -0.03;
+          _customLookTarget.set(
+            THREE.MathUtils.lerp(-0.12, 0, fastZoom),
+            THREE.MathUtils.lerp(1.56, 1.62, fastZoom),
+            10.8,
+          );
+          customLookTarget = _customLookTarget;
+          camPosDamp = pullRaw > 0 ? 36 : 22;
+          camFovDamp = pullRaw > 0 ? 32 : 20;
         }
         // Phase 2B: First-Person 5-Knife Dodge Sequence (IZQUIERDA, DERECHA, IZQUIERDA, AGÁCHATE, DERECHA)
         else if (isKnifeDuel) {
@@ -3166,10 +3235,10 @@ export function CircusRun3DGame({
       }
 
       // Smoothly apply camera position, yaw, pitch, roll & FOV
-      currentCamYaw = THREE.MathUtils.damp(currentCamYaw, wantCamYaw, 8.5, dt);
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, camTargetX, 10, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, camTargetY, 10, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, camTargetZ, 10, dt);
+      currentCamYaw = THREE.MathUtils.damp(currentCamYaw, wantCamYaw, camYawDamp, dt);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, camTargetX, camPosDamp, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, camTargetY, camPosDamp, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, camTargetZ, camPosDamp, dt);
 
       if (cameraShake > 0.005) {
         camera.position.x += (Math.random() - 0.5) * cameraShake * 0.35;
@@ -3194,7 +3263,7 @@ export function CircusRun3DGame({
       }
 
       if (Math.abs(camera.fov - targetFov) > 0.15) {
-        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, camFovDamp, dt);
         camera.updateProjectionMatrix();
       }
 
@@ -3521,50 +3590,48 @@ export function CircusRun3DGame({
         </div>
       )}
 
-      {/* ACT 5: REPEATING COOL "SALTA" TEXT + SEGMENTED SEMI-CIRCULAR SPEEDOMETER WITH SMOKE PARTICLES */}
-      {phase === 'PLAYING' && currentAct === 'TRAMPOLINE_LAUNCH' && (
+      {/* ACT 5: REPEATING COOL "SALTA" TEXT + SEGMENTED SEMI-CIRCULAR SPEEDOMETER WITH SMOKE PARTICLES (HIDES AT 100% ON CLIMB) */}
+      {phase === 'PLAYING' && currentAct === 'TRAMPOLINE_LAUNCH' && trampolineChargePct < 100 && (
         <>
-          {trampolineChargePct < 100 && (
-            <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-4">
-              <div
-                key={`salta-beat-${trampolineJumps}`}
-                className="circus-salta-pop flex items-center gap-3 sm:gap-5 select-none"
+          <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-4">
+            <div
+              key={`salta-beat-${trampolineJumps}`}
+              className="circus-salta-pop flex items-center gap-3 sm:gap-5 select-none"
+            >
+              <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
+              <svg
+                viewBox="0 0 360 96"
+                aria-label="¡SALTA!"
+                className="w-56 sm:w-80 h-16 sm:h-22 overflow-visible drop-shadow-[0_7px_0_#7c2d12]"
               >
-                <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
-                <svg
-                  viewBox="0 0 360 96"
-                  aria-label="¡SALTA!"
-                  className="w-56 sm:w-80 h-16 sm:h-22 overflow-visible drop-shadow-[0_7px_0_#7c2d12]"
+                <defs>
+                  <linearGradient id="saltaTextGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="#fffef0" />
+                    <stop offset="38%" stopColor="#fde047" />
+                    <stop offset="100%" stopColor="#f97316" />
+                  </linearGradient>
+                </defs>
+                <text
+                  x="180"
+                  y="72"
+                  textAnchor="middle"
+                  fill="url(#saltaTextGrad)"
+                  stroke="#1e1b4b"
+                  strokeWidth="12"
+                  strokeLinejoin="round"
+                  paintOrder="stroke fill"
+                  fontFamily="Fredoka, Outfit, sans-serif"
+                  fontWeight="900"
+                  fontSize="70"
+                  letterSpacing="4"
+                  transform="skewX(-8) translate(12, 0)"
                 >
-                  <defs>
-                    <linearGradient id="saltaTextGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stopColor="#fffef0" />
-                      <stop offset="38%" stopColor="#fde047" />
-                      <stop offset="100%" stopColor="#f97316" />
-                    </linearGradient>
-                  </defs>
-                  <text
-                    x="180"
-                    y="72"
-                    textAnchor="middle"
-                    fill="url(#saltaTextGrad)"
-                    stroke="#1e1b4b"
-                    strokeWidth="12"
-                    strokeLinejoin="round"
-                    paintOrder="stroke fill"
-                    fontFamily="Fredoka, Outfit, sans-serif"
-                    fontWeight="900"
-                    fontSize="70"
-                    letterSpacing="4"
-                    transform="skewX(-8) translate(12, 0)"
-                  >
-                    ¡SALTA!
-                  </text>
-                </svg>
-                <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
-              </div>
+                  ¡SALTA!
+                </text>
+              </svg>
+              <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
             </div>
-          )}
+          </div>
 
           <div className="pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 z-20 flex justify-center px-4">
             <div className="relative w-64 sm:w-80 h-36 sm:h-44 flex items-end justify-center">
@@ -3848,23 +3915,23 @@ export function CircusRun3DGame({
                 <span aria-hidden="true">·</span>
                 <span>{pomniReady ? 'Pomni 3D listo' : 'Cargando Pomni...'}</span>
                 <span aria-hidden="true">·</span>
-                <span>{bizarreReady ? 'Circo Bizarro 3D listo' : 'Cargando Circo Bizarro...'}</span>
+                <span>{bizarreReady ? 'Carpa 3D lista' : 'Cargando Carpa 3D...'}</span>
                 <span aria-hidden="true">·</span>
                 <span>{fruzerReady ? 'Feria 3D lista' : 'Cargando Feria 3D...'}</span>
               </div>
               <h1 className="font-display text-2xl sm:text-4xl font-black text-white [text-wrap:balance]">
                 {circusVariant === 'bizarre-corridor'
-                  ? 'Circo Bizarro 3D · Recorrido'
+                  ? 'El Gran Circo Loco 3D · Recorrido'
                   : 'El Gran Circo Loco 3D'}
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {circusVariant === 'bizarre-corridor'
-                  ? 'Corre por dentro del Circo Bizarro con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón hacia la gran feria del circo, rebota en la colchoneta, cruza la cuerda floja a 36m y lánzate en tirolina gigante entre fuegos artificiales hasta el podio con trofeo.'
+                  ? 'Corre por dentro de la gran carpa con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón hacia la gran feria del circo, rebota en la colchoneta, cruza la cuerda floja a 36m y lánzate en tirolina gigante entre fuegos artificiales hasta el podio con trofeo.'
                   : 'Corre por la carpa con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón a la gran feria del circo, rebota en la colchoneta gigante, cruza la cuerda floja a 36 metros y baja en tirolina entre fuegos artificiales hasta aterrizar en el podio con trofeo.'}
               </p>
             </div>
 
-            {/* Scenario Variant Selector: Carpa Clásica vs Circo Bizarro Recorrido */}
+            {/* Scenario Variant Selector: Carpa Clásica vs Gran Carpa Recorrido */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
@@ -3893,7 +3960,7 @@ export function CircusRun3DGame({
               >
                 <Eye className="w-5 h-5 text-fuchsia-400 shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-sm font-bold whitespace-nowrap">🌀 Circo Bizarro · Recorrido</div>
+                  <div className="text-sm font-bold whitespace-nowrap">🎪 Gran Carpa · Recorrido</div>
                   <div className="text-[11px] text-slate-400 truncate">Pasillo clonado con bombillas y arcos</div>
                 </div>
               </button>
