@@ -49,9 +49,9 @@ const RAW_GROUND_Y = -5205;
 const RAW_START_Z = 6750;
 const WORLD_SCALE = 0.024;
 
-// Smooth, 100%-interior carnival streets tour (~392m) — avoids z=-28 perimeter cutoff,
+// Smooth, 100%-interior carnival streets tour (~286m) — avoids z=-28 perimeter cutoff,
 // cruises Grand Central -> East Plaza -> Teacup Ave -> South-Central (Knife Duel) ->
-// Booth Plaza (Chamboule Tout) -> East Ferris Wheel & Attractions Street Loop -> Clown Mouth -> Tent_Large_02.
+// Booth Plaza (Chamboule Tout) -> direct through Clown Mouth -> Tent_Large_02.
 const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: 0.9, z: -2.0 },
   { x: 0.0, z: -54.0 },
@@ -75,15 +75,8 @@ const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: -2.0, z: -146.2 },
   { x: 2.2, z: -150.2 },
   { x: 2.2, z: -158.0 },
-  { x: 1.2, z: -166.8 },
-  { x: 2.2, z: -168.9 },
-  { x: 14.8, z: -169.1 },
-  { x: 36.8, z: -170.2 },
-  { x: 37.2, z: -193.5 },
-  { x: 15.5, z: -194.2 },
-  { x: 14.5, z: -169.2 },
-  { x: 2.2, z: -168.8 },
-  { x: -0.6, z: -172.0 },
+  { x: 0.8, z: -168.0 },
+  { x: -0.6, z: -173.0 },
   { x: -0.9, z: -186.0 },
   { x: -0.9, z: -220.0 },
 ];

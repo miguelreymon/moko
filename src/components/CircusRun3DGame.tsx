@@ -130,10 +130,10 @@ const LANE_X = [-2.5, 0, 2.5] as const;
 const ACT_DURATIONS: Record<CircusAct, number> = {
   TENT_RUN: 45.2, // Punchy Act 1: clown chase -> ball chase -> more obstacles -> Giant Boss!
   BOSS_PIE_BATTLE: 28.0, // Ends immediately when Pomni HP reaches 0!
-  BOSS_EXPLODE: 4.2,
+  BOSS_EXPLODE: 3.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
-  OUTDOOR_MENAGERIE: 81.2,
+  OUTDOOR_MENAGERIE: 55.5,
   TRAMPOLINE_LAUNCH: 35.0, // Completes early as soon as multi-jump bar hits 100% + mega-leap!
   SKY_TIGHTROPE: 16.5,
   ZIPLINE_FIREWORKS: 13.2,
@@ -204,13 +204,6 @@ const FRUZER_TOUR_HIGHLIGHTS: Array<{
     endSec: 38.4,
     banner: '🎯 ¡HACIA EL PUESTO DE MOKO CIRCUS!',
     voice: '¡Allí delante está la caseta de Moko Circus para lanzar pelotas a las tazas!',
-  },
-  {
-    id: 'fruzer-ferris-street',
-    startSec: 51.2,
-    endSec: 58.2,
-    banner: '🎡 ¡AVENIDA DE LA GRAN NORIA ILUMINADA!',
-    voice: '¡Giramos por la calle de la gran noria antes de entrar a por la colchoneta!',
   },
 ];
 
@@ -323,7 +316,7 @@ export function CircusRun3DGame({
   const [balanceMeter, setBalanceMeter] = useState(0);
   const [armsCrossOk, setArmsCrossOk] = useState(false);
   const [cannonCountdown, setCannonCountdown] = useState<number | null>(null);
-  const [flashKind, setFlashKind] = useState<'none' | 'good' | 'bonk' | 'boom' | 'cream'>('none');
+  const [flashKind, setFlashKind] = useState<'none' | 'good' | 'bonk' | 'boom' | 'cream' | 'light'>('none');
   const [contextLost, setContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -389,7 +382,7 @@ export function CircusRun3DGame({
   }, [specialBanner]);
 
   const triggerFlash = useCallback(
-    (kind: 'good' | 'bonk' | 'boom' | 'cream', ms = 220) => {
+    (kind: 'good' | 'bonk' | 'boom' | 'cream' | 'light', ms = 220) => {
       setFlashKind(kind);
       window.setTimeout(() => {
         setFlashKind((cur) => (cur === kind ? 'none' : cur));
@@ -943,6 +936,7 @@ export function CircusRun3DGame({
     const _zipCamWorld = new THREE.Vector3();
     const _zipLookWorld = new THREE.Vector3();
     const _zipConfettiWorld = new THREE.Vector3();
+    const _outdoorObsPos = new THREE.Vector3();
 
     let introObstaclesActive = false;
 
@@ -979,6 +973,7 @@ export function CircusRun3DGame({
     const clearOutdoorObstacles = () => {
       for (const o of outdoor.outdoorObstacles) {
         o.active = false;
+        o.resolved = false;
         o.root.visible = false;
       }
     };
@@ -1883,7 +1878,7 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 2B: POMNI BOSS MEGA-EXPLOSION!
+      // ACT 2B: POMNI BOSS DEFEAT -> FAST LIGHT FLASH + CONFETTI SHOWER!
       // =========================================================================
       else if (act === 'BOSS_EXPLODE') {
         const useBizarreCorridor = circusVariantRef.current === 'bizarre-corridor';
@@ -1900,7 +1895,8 @@ export function CircusRun3DGame({
           }
           outdoor.pieBattle.leftGlove.visible = false;
           outdoor.pieBattle.rightGlove.visible = false;
-          setSpecialBanner('💥 ¡POMNI DERROTADA! · ¡MEGA EXPLOSIÓN DE CONFETI!');
+          outdoor.pieBattle.explosion.root.visible = false;
+          setSpecialBanner('🎉 ¡POMNI DERROTADA! · ¡LLUVIA DE CONFETI!');
           audioRef.current?.speak('¡Toma ya! ¡Has derrotado a Pomni gigante!', true);
         }
 
@@ -1910,46 +1906,29 @@ export function CircusRun3DGame({
         lookPitchY = 5.2;
         camRoll = 0;
 
-        if (actT < 1.25) {
-          // Pre-explosion spin & comical wobble/swell!
-          const swell = 1 + (actT / 1.25) * 0.35;
+        if (actT < 0.95) {
+          // Brief spin before vanishing in a quick flash of light & confetti
+          const swell = 1 + (actT / 0.95) * 0.25;
           animateFrontBoss(actT, true, -20, swell, actT * actT * 14);
-          cameraShake = 0.16 + (actT / 1.25) * 0.25;
+          cameraShake = 0.14 + (actT / 0.95) * 0.18;
         } else {
-          // DETONATE!
+          // Fast flash of light + heavy confetti shower (no explosion ball or shock ring!)
           if (!triggeredEventsRef.current.has('boss-boom-detonated')) {
             triggeredEventsRef.current.add('boss-boom-detonated');
             audioRef.current?.playBossExplosion();
-            triggerFlash('boom', 420);
-            cameraShake = 0.72;
-            outdoor.pieBattle.explosion.root.visible = true;
-            outdoor.pieBattle.explosion.root.position.set(0, 5.8, -20);
-            world.spawnConfetti(0, 6.5, -17, 55);
-            world.spawnConfetti(-3, 5.5, -14, 30);
-            world.spawnConfetti(3, 5.5, -14, 30);
+            triggerFlash('light', 150);
+            cameraShake = 0.32;
+            outdoor.pieBattle.explosion.root.visible = false;
+            world.spawnConfetti(0, 6.2, -16, 70);
+            world.spawnConfetti(-3.4, 5.6, -13, 45);
+            world.spawnConfetti(3.4, 5.6, -13, 45);
+          } else if (actT >= 1.35 && !triggeredEventsRef.current.has('boss-confetti-wave-2')) {
+            triggeredEventsRef.current.add('boss-confetti-wave-2');
+            world.spawnConfetti(0, 6.8, -14, 65);
           }
 
-          // Hide defeated Pomni & expand dramatic 3D cartoon explosion shockwave + flying stars!
           animateFrontBoss(actT, false, -20, 1);
-          const boomT = actT - 1.25;
-          const boomFrac = Math.min(1, boomT / 2.6);
-          const exp = outdoor.pieBattle.explosion;
-          exp.shockRing.scale.setScalar(0.8 + boomFrac * 8.5);
-          exp.shockRing.rotation.z += dt * 4;
-          exp.creamCore.scale.setScalar(Math.max(0.01, (1 - boomFrac) * 4.5));
-          exp.creamCore.visible = boomFrac < 0.85;
-          exp.stars.forEach((st, idx) => {
-            const ang = (idx / exp.stars.length) * Math.PI * 2;
-            const r = 1.5 + boomFrac * 18;
-            st.position.set(
-              Math.cos(ang) * r,
-              Math.sin(ang) * r * 0.85 + Math.sin(boomFrac * Math.PI) * 3,
-              Math.sin(idx * 2.1) * boomFrac * 8,
-            );
-            st.rotation.x += dt * 9;
-            st.rotation.y += dt * 11;
-            st.scale.setScalar(Math.max(0.05, 1.3 - boomFrac * 1.1));
-          });
+          outdoor.pieBattle.explosion.root.visible = false;
         }
 
         if (actT >= ACT_DURATIONS.BOSS_EXPLODE) {
@@ -2165,11 +2144,11 @@ export function CircusRun3DGame({
         const T_WHEEL_REVEAL = 24.05;
         const T_WHEEL_EXIT = 27.85;
         const T_CAM_RESUME = 29.15;
-        const T_BOOTH_START = 39.65; // Approach South-Central Plaza BEFORE East Ferris Wheel street loop!
-        const RUN3_DURATION_SEC = 18.8; // Bypass booth -> East Ferris Wheel street -> straight through Clown Face to trampoline!
-        const STOP_KNIFE_FRAC = 0.2487; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
-        const EXIT_ADVANCE_FRAC = 0.015;
-        const STOP_BOOTH_FRAC = 0.5339; // Spacious South-Central plaza right at Moko Circus Booth (-2, -145)!
+        const T_BOOTH_START = 39.65; // Approach South-Central Plaza!
+        const RUN3_DURATION_SEC = 7.4; // Direct route from Shooting Booth through Clown Face to trampoline!
+        const STOP_KNIFE_FRAC = 0.3418; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
+        const EXIT_ADVANCE_FRAC = 0.0206;
+        const STOP_BOOTH_FRAC = 0.7338; // Spacious South-Central plaza right at Moko Circus Booth (-2, -145)!
         const BOOTH_WORLD_X = -2.0;
         const BOOTH_WORLD_Z = -149.5;
         const BOOTH_WORLD_YAW = 0;
@@ -2345,8 +2324,8 @@ export function CircusRun3DGame({
             laneIdx = 1;
             duckTimer = 0;
             audioRef.current?.playCameraWhip();
-            setSpecialBanner('🎡 ¡POR LA CALLE DE LA GRAN NORIA HACIA LA COLCHONETA!');
-            audioRef.current?.speak('¡Genial! ¡Recorremos la calle de la gran noria y vamos directos a la colchoneta gigante!', true);
+            setSpecialBanner('🎪 ¡DIRECTOS HACIA LA COLCHONETA GIGANTE!');
+            audioRef.current?.speak('¡Genial! ¡Vamos directos a la colchoneta gigante!', true);
           }
 
           if (fruzerRig) {
@@ -2411,6 +2390,8 @@ export function CircusRun3DGame({
                 : 66;
           lookPitchY = 3.0;
 
+          // Barrel obstacles are updated after the camera-phase branch so Stretch 2 renders early before T_CAM_RESUME.
+
           const activeFruzerHighlight = fruzerRig
             ? FRUZER_TOUR_HIGHLIGHTS.find((h) => actT >= h.startSec && actT <= h.endSec)
             : undefined;
@@ -2429,6 +2410,7 @@ export function CircusRun3DGame({
         }
         // Phase 2A: Camera Spin 1 (180° whip turn + zoom in onto the Knife Thrower!)
         else if (isSpin1) {
+          clearOutdoorObstacles();
           if (!triggeredEventsRef.current.has('fruzer-spin1')) {
             triggeredEventsRef.current.add('fruzer-spin1');
             laneIdx = 1;
@@ -2702,6 +2684,7 @@ export function CircusRun3DGame({
         }
         // Phase 4: Chamboule Tout Ball-Launcher Booth FIXED in Open Pre-Clown Fairground Plaza!
         else if (isBoothActive) {
+          clearOutdoorObstacles();
           const boothT = actT - T_BOOTH_START;
           if (!triggeredEventsRef.current.has('fruzer-booth-enter')) {
             triggeredEventsRef.current.add('fruzer-booth-enter');
@@ -2811,6 +2794,138 @@ export function CircusRun3DGame({
           camRoll = 0;
           targetFov = 58;
           nextCue = 'CAN_TOSS';
+        }
+
+        // 2 Jumpable Circus Barrel Obstacles per stretch:
+        // Stretch 1 (Entrance -> Knife Thrower) & Stretch 2 (After Knife Thrower -> Shooting Booth)
+        // Stretch 2 barrels are already placed in street space during isWheelReveal/isWheelExit so they never pop in at T_CAM_RESUME!
+        const barrelSpecs = [
+          { id: 'outdoor-barrel-1', tourFrac: 0.095, fallbackTriggerSec: 2.5 },
+          { id: 'outdoor-barrel-2', tourFrac: 0.242, fallbackTriggerSec: 6.4 },
+          { id: 'outdoor-barrel-3', tourFrac: 0.454, fallbackTriggerSec: 32.0 },
+          { id: 'outdoor-barrel-4', tourFrac: 0.630, fallbackTriggerSec: 36.8 },
+        ] as const;
+        const barrelSlots = outdoor.outdoorObstacles.filter((o) => o.kind === 'hay-barrel');
+        let activeJumpBarrelZ: number | null = null;
+        const showStretch1Barrels = isRunningPart1;
+        const showStretch2Barrels = isWheelReveal || isWheelExit || isRunningPart2;
+
+        if (showStretch1Barrels || showStretch2Barrels) {
+          for (let bIdx = 0; bIdx < barrelSpecs.length; bIdx++) {
+            const spec = barrelSpecs[bIdx];
+            const slot = barrelSlots[bIdx];
+            if (!slot) continue;
+            const belongsToStretch =
+              (showStretch1Barrels && bIdx < 2) || (showStretch2Barrels && bIdx >= 2);
+            if (!belongsToStretch) {
+              slot.root.visible = false;
+              continue;
+            }
+
+            const canEvaluateJump =
+              (isRunningPart1 && bIdx < 2) || (isRunningPart2 && bIdx >= 2);
+
+            if (fruzerRig) {
+              const pose = fruzerRig.getTourPoseAt(spec.tourFrac);
+              const sceneYaw = fruzerRig.worldToCameraSpace(
+                pose.x,
+                pose.z,
+                -pose.headingYaw,
+                _outdoorObsPos,
+              );
+              const relZ = _outdoorObsPos.z;
+              const absX = Math.abs(_outdoorObsPos.x);
+              if (relZ > -70 && relZ < 8) {
+                slot.active = true;
+                slot.root.visible = true;
+                slot.root.position.set(_outdoorObsPos.x, 0, relZ);
+                slot.root.rotation.set(0, sceneYaw, 0);
+
+                if (canEvaluateJump && !slot.resolved && absX < 3.2 && relZ > -28 && relZ < 0.8) {
+                  if (activeJumpBarrelZ === null || relZ > activeJumpBarrelZ) {
+                    activeJumpBarrelZ = relZ;
+                    nextCue = 'JUMP';
+                  }
+                  if (
+                    relZ > -18 &&
+                    relZ < -8 &&
+                    !triggeredEventsRef.current.has(`${spec.id}-voice`)
+                  ) {
+                    triggeredEventsRef.current.add(`${spec.id}-voice`);
+                    audioRef.current?.speak('¡Salta!', false);
+                  }
+                }
+
+                if (
+                  canEvaluateJump &&
+                  isAuto &&
+                  !slot.resolved &&
+                  absX < 2.2 &&
+                  relZ > -5.2 &&
+                  relZ < -1.8 &&
+                  jumpY <= 0.05
+                ) {
+                  jumpVy = 11.4;
+                  audioRef.current?.playJumpBoing();
+                }
+
+                if (canEvaluateJump && !slot.resolved && absX < 2.2 && relZ >= -0.6) {
+                  slot.resolved = true;
+                  registerResult(jumpY > 0.28 || isAuto, laneX, 1.0);
+                }
+              } else {
+                slot.root.visible = false;
+              }
+            } else if (canEvaluateJump) {
+              if (
+                actT >= spec.fallbackTriggerSec &&
+                !triggeredEventsRef.current.has(`${spec.id}-spawned`)
+              ) {
+                triggeredEventsRef.current.add(`${spec.id}-spawned`);
+                slot.active = true;
+                slot.resolved = false;
+                slot.z = -38;
+                slot.speed = 22;
+                slot.root.position.set(0, 0, slot.z);
+                slot.root.rotation.set(0, 0, 0);
+                slot.root.visible = true;
+              }
+              if (slot.active) {
+                slot.z += slot.speed * dt;
+                slot.root.position.z = slot.z;
+                if (!slot.resolved && slot.z > -28 && slot.z < 0.8) {
+                  if (activeJumpBarrelZ === null || slot.z > activeJumpBarrelZ) {
+                    activeJumpBarrelZ = slot.z;
+                    nextCue = 'JUMP';
+                  }
+                  if (
+                    slot.z > -18 &&
+                    slot.z < -9 &&
+                    !triggeredEventsRef.current.has(`${spec.id}-voice`)
+                  ) {
+                    triggeredEventsRef.current.add(`${spec.id}-voice`);
+                    audioRef.current?.speak('¡Salta!', false);
+                  }
+                }
+                if (isAuto && !slot.resolved && slot.z > -6.5 && slot.z < -2.0 && jumpY <= 0.05) {
+                  jumpVy = 11.4;
+                  audioRef.current?.playJumpBoing();
+                }
+                if (!slot.resolved && slot.z >= -0.6) {
+                  slot.resolved = true;
+                  registerResult(jumpY > 0.28 || isAuto, laneX, 1.0);
+                }
+                if (slot.z > 8) {
+                  slot.active = false;
+                  slot.root.visible = false;
+                }
+              }
+            }
+          }
+        } else {
+          for (const slot of barrelSlots) {
+            slot.root.visible = false;
+          }
         }
 
         if (
@@ -3532,18 +3647,20 @@ export function CircusRun3DGame({
         />
       )}
 
-      {/* Subtle feedback vignette / cream splat / explosion flash */}
+      {/* Subtle feedback vignette / cream splat / light flash */}
       {flashKind !== 'none' && (
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 z-20 ${
-            flashKind === 'boom'
-              ? 'bg-amber-300/45 shadow-[inset_0_0_160px_rgba(249,115,22,0.95)]'
-              : flashKind === 'cream'
-                ? 'bg-white/25 shadow-[inset_0_0_120px_rgba(255,255,255,0.85)]'
-                : flashKind === 'bonk'
-                  ? 'shadow-[inset_0_0_120px_rgba(239,68,68,0.8)]'
-                  : 'shadow-[inset_0_0_90px_rgba(250,204,21,0.55)]'
+            flashKind === 'light'
+              ? 'bg-white/80 shadow-[inset_0_0_120px_rgba(255,255,255,0.98)]'
+              : flashKind === 'boom'
+                ? 'bg-amber-300/45 shadow-[inset_0_0_160px_rgba(249,115,22,0.95)]'
+                : flashKind === 'cream'
+                  ? 'bg-white/25 shadow-[inset_0_0_120px_rgba(255,255,255,0.85)]'
+                  : flashKind === 'bonk'
+                    ? 'shadow-[inset_0_0_120px_rgba(239,68,68,0.8)]'
+                    : 'shadow-[inset_0_0_90px_rgba(250,204,21,0.55)]'
           }`}
         />
       )}
@@ -3641,32 +3758,174 @@ export function CircusRun3DGame({
             </div>
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex justify-center px-4">
-            <div className="flex items-center gap-3 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-yellow-300 shadow-2xl">
-              <Hand className="w-7 h-7 text-yellow-300 shrink-0" />
-              <div>
-                <div className="font-display text-lg sm:text-2xl font-black text-yellow-300 leading-none">
-                  ¡ATRÁPALAS CON TUS MANOS Y LANZA TARTAZOS!
-                </div>
-                <div className="text-xs sm:text-sm text-slate-200 mt-1">
-                  Mueve tus manos (o ratón / Espacio) hacia cada tarta brillante · Tartazos: {piesHit}
-                </div>
-              </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 flex justify-center px-4">
+            <div className="flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-slate-950/90 border-2 border-yellow-300 shadow-2xl">
+              <Hand className="w-6 h-6 text-yellow-300 shrink-0" />
+              <span className="font-display text-base sm:text-xl font-black text-yellow-300 leading-none whitespace-nowrap">
+                ¡LANZA TARTAS!
+              </span>
             </div>
           </div>
         </>
       )}
 
-      {/* ACT 6: SKY-HIGH TIGHTROPE COMPACT BALANCE METER */}
+      {/* ACT 6: SKY-HIGH TIGHTROPE COMPACT BALANCE METER + LARGE TRANSPARENT ARMS-IN-CROSS HANDS CUE */}
       {phase === 'PLAYING' && activeCue === 'SKY_TIGHTROPE' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex justify-center px-4">
-          <div className="w-72 sm:w-96 h-4 rounded-full bg-slate-900/90 border-2 border-white/25 relative overflow-hidden shadow-xl">
-            <div className="absolute inset-y-0 left-[30%] right-[30%] bg-emerald-500/55" />
-            <div
-              className="absolute top-0 bottom-0 w-4 -ml-2 rounded-full bg-yellow-300 border-2 border-slate-950 shadow transition-[left] duration-75"
-              style={{ left: `${50 + balanceMeter * 46}%` }}
-            />
+        <>
+          <div className="pointer-events-none absolute inset-x-0 top-14 sm:top-16 z-20 flex flex-col items-center gap-1.5 px-4">
+            <svg
+              viewBox="0 0 260 96"
+              aria-label="Pon los brazos en cruz"
+              className={`w-72 sm:w-96 h-28 sm:h-36 drop-shadow-[0_3px_10px_rgba(15,23,42,0.65)] transition-opacity ${
+                armsCrossOk ? 'opacity-90' : 'opacity-75'
+              }`}
+            >
+              {/* Outstretched arms + head silhouette */}
+              <circle
+                cx="130"
+                cy="20"
+                r="10"
+                fill="rgba(255,255,255,0.22)"
+                stroke="rgba(255,255,255,0.88)"
+                strokeWidth="3.2"
+              />
+              <path
+                d="M 130 32 L 130 68 M 56 44 L 204 44"
+                fill="none"
+                stroke="rgba(255,255,255,0.88)"
+                strokeWidth="5.4"
+                strokeLinecap="round"
+              />
+              {/* Left open transparent hand */}
+              <g transform="translate(34, 44)">
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="14"
+                  fill="rgba(255,255,255,0.22)"
+                  stroke="rgba(255,255,255,0.92)"
+                  strokeWidth="3"
+                />
+                <path
+                  d="M -4 -8 L -4 -16 M 0 -9 L 0 -18 M 4 -8 L 4 -16 M -8 -4 L -15 -7"
+                  stroke="rgba(255,255,255,0.92)"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                />
+              </g>
+              {/* Right open transparent hand */}
+              <g transform="translate(226, 44)">
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="14"
+                  fill="rgba(255,255,255,0.22)"
+                  stroke="rgba(255,255,255,0.92)"
+                  strokeWidth="3"
+                />
+                <path
+                  d="M -4 -8 L -4 -16 M 0 -9 L 0 -18 M 4 -8 L 4 -16 M 8 -4 L 15 -7"
+                  stroke="rgba(255,255,255,0.92)"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                />
+              </g>
+              {/* Subtle outward arrows */}
+              <path
+                d="M 78 34 L 68 44 L 78 54 M 182 34 L 192 44 L 182 54"
+                fill="none"
+                stroke="rgba(253,224,71,0.9)"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="font-display text-xl sm:text-3xl font-black tracking-wider uppercase text-white/90 drop-shadow-[0_3px_10px_rgba(0,0,0,0.75)]">
+              BRAZOS EN CRUZ
+            </span>
           </div>
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex justify-center px-4">
+            <div className="w-72 sm:w-96 h-4 rounded-full bg-slate-900/90 border-2 border-white/25 relative overflow-hidden shadow-xl">
+              <div className="absolute inset-y-0 left-[30%] right-[30%] bg-emerald-500/55" />
+              <div
+                className="absolute top-0 bottom-0 w-4 -ml-2 rounded-full bg-yellow-300 border-2 border-slate-950 shadow transition-[left] duration-75"
+                style={{ left: `${50 + balanceMeter * 46}%` }}
+              />
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ACT 7: GIANT ZIPLINE LARGE TRANSPARENT GRAB-UP HANDS CUE */}
+      {phase === 'PLAYING' && activeCue === 'ZIPLINE' && (
+        <div className="pointer-events-none absolute inset-x-0 top-14 sm:top-16 z-20 flex flex-col items-center gap-1.5 px-4">
+          <svg
+            viewBox="0 0 200 100"
+            aria-label="Cógete de arriba"
+            className="w-64 sm:w-88 h-28 sm:h-36 opacity-80 drop-shadow-[0_3px_10px_rgba(15,23,42,0.65)]"
+          >
+            {/* Zipline bar above */}
+            <line
+              x1="28"
+              y1="20"
+              x2="172"
+              y2="20"
+              stroke="rgba(255,255,255,0.9)"
+              strokeWidth="6.5"
+              strokeLinecap="round"
+            />
+            {/* Left transparent raised hand gripping bar */}
+            <g transform="translate(64, 46)">
+              <rect
+                x="-11"
+                y="-12"
+                width="22"
+                height="24"
+                rx="8"
+                fill="rgba(255,255,255,0.24)"
+                stroke="rgba(255,255,255,0.92)"
+                strokeWidth="3"
+              />
+              <path
+                d="M -7 -12 L -7 -24 M -2 -12 L -2 -26 M 3 -12 L 3 -26 M 8 -12 L 8 -23 M 0 12 L 0 36"
+                stroke="rgba(255,255,255,0.92)"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
+            </g>
+            {/* Right transparent raised hand gripping bar */}
+            <g transform="translate(136, 46)">
+              <rect
+                x="-11"
+                y="-12"
+                width="22"
+                height="24"
+                rx="8"
+                fill="rgba(255,255,255,0.24)"
+                stroke="rgba(255,255,255,0.92)"
+                strokeWidth="3"
+              />
+              <path
+                d="M -8 -12 L -8 -23 M -3 -12 L -3 -26 M 2 -12 L 2 -26 M 7 -12 L 7 -24 M 0 12 L 0 36"
+                stroke="rgba(255,255,255,0.92)"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
+            </g>
+            {/* Subtle upward arrows */}
+            <path
+              d="M 92 52 L 100 40 L 108 52 M 100 42 L 100 72"
+              fill="none"
+              stroke="rgba(253,224,71,0.92)"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="font-display text-xl sm:text-3xl font-black tracking-wider uppercase text-white/90 drop-shadow-[0_3px_10px_rgba(0,0,0,0.75)]">
+            CÓGETE ARRIBA
+          </span>
         </div>
       )}
 
@@ -3696,279 +3955,275 @@ export function CircusRun3DGame({
         </div>
       )}
 
-      {/* ACT 5: REPEATING COOL "SALTA" TEXT + SEGMENTED SEMI-CIRCULAR SPEEDOMETER WITH SMOKE PARTICLES (HIDES AT 100% ON CLIMB) */}
+      {/* ACT 5: REPEATING COOL "SALTA" TEXT DIRECTLY ABOVE SEGMENTED SEMI-CIRCULAR SPEEDOMETER WITH SMOKE PARTICLES (HIDES AT 100% ON CLIMB) */}
       {phase === 'PLAYING' && currentAct === 'TRAMPOLINE_LAUNCH' && trampolineChargePct < 100 && (
-        <>
-          <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-4">
-            <div
-              key={`salta-beat-${trampolineJumps}`}
-              className="circus-salta-pop flex items-center gap-3 sm:gap-5 select-none"
+        <div className="pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 z-20 flex flex-col items-center gap-0.5 px-4">
+          <div
+            key={`salta-beat-${trampolineJumps}`}
+            className="circus-salta-pop flex items-center gap-3 sm:gap-5 select-none mb-1"
+          >
+            <ArrowUp className="circus-salta-arrow w-8 h-8 sm:w-11 sm:h-11 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
+            <svg
+              viewBox="0 0 360 96"
+              aria-label="¡SALTA!"
+              className="w-52 sm:w-72 h-14 sm:h-20 overflow-visible drop-shadow-[0_7px_0_#7c2d12]"
             >
-              <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
-              <svg
-                viewBox="0 0 360 96"
-                aria-label="¡SALTA!"
-                className="w-56 sm:w-80 h-16 sm:h-22 overflow-visible drop-shadow-[0_7px_0_#7c2d12]"
+              <defs>
+                <linearGradient id="saltaTextGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="#fffef0" />
+                  <stop offset="38%" stopColor="#fde047" />
+                  <stop offset="100%" stopColor="#f97316" />
+                </linearGradient>
+              </defs>
+              <text
+                x="180"
+                y="72"
+                textAnchor="middle"
+                fill="url(#saltaTextGrad)"
+                stroke="#1e1b4b"
+                strokeWidth="12"
+                strokeLinejoin="round"
+                paintOrder="stroke fill"
+                fontFamily="Fredoka, Outfit, sans-serif"
+                fontWeight="900"
+                fontSize="70"
+                letterSpacing="4"
+                transform="skewX(-8) translate(12, 0)"
               >
-                <defs>
-                  <linearGradient id="saltaTextGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#fffef0" />
-                    <stop offset="38%" stopColor="#fde047" />
-                    <stop offset="100%" stopColor="#f97316" />
-                  </linearGradient>
-                </defs>
-                <text
-                  x="180"
-                  y="72"
-                  textAnchor="middle"
-                  fill="url(#saltaTextGrad)"
-                  stroke="#1e1b4b"
-                  strokeWidth="12"
-                  strokeLinejoin="round"
-                  paintOrder="stroke fill"
-                  fontFamily="Fredoka, Outfit, sans-serif"
-                  fontWeight="900"
-                  fontSize="70"
-                  letterSpacing="4"
-                  transform="skewX(-8) translate(12, 0)"
-                >
-                  ¡SALTA!
-                </text>
-              </svg>
-              <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
-            </div>
+                ¡SALTA!
+              </text>
+            </svg>
+            <ArrowUp className="circus-salta-arrow w-8 h-8 sm:w-11 sm:h-11 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 z-20 flex justify-center px-4">
-            <div className="relative w-64 sm:w-80 h-36 sm:h-44 flex items-end justify-center">
-              {/* Continuous swirling turbo smoke puffs around left, right & top of speedometer */}
-              {[
-                {
-                  cls: 'circus-smoke-left',
-                  pos: 'left-4 bottom-2',
-                  size: 'w-12 h-12 sm:w-14 sm:h-14',
-                  delay: '0s',
-                  warm: false,
-                },
-                {
-                  cls: 'circus-smoke-left',
-                  pos: 'left-8 bottom-4',
-                  size: 'w-10 h-10 sm:w-12 sm:h-12',
-                  delay: '0.45s',
-                  warm: trampolineChargePct >= 65,
-                },
-                {
-                  cls: 'circus-smoke-left',
-                  pos: 'left-2 bottom-6',
-                  size: 'w-14 h-14 sm:w-16 sm:h-16',
-                  delay: '0.92s',
-                  warm: false,
-                },
-                {
-                  cls: 'circus-smoke-right',
-                  pos: 'right-4 bottom-2',
-                  size: 'w-12 h-12 sm:w-14 sm:h-14',
-                  delay: '0.18s',
-                  warm: false,
-                },
-                {
-                  cls: 'circus-smoke-right',
-                  pos: 'right-8 bottom-4',
-                  size: 'w-10 h-10 sm:w-12 sm:h-12',
-                  delay: '0.68s',
-                  warm: trampolineChargePct >= 65,
-                },
-                {
-                  cls: 'circus-smoke-right',
-                  pos: 'right-2 bottom-6',
-                  size: 'w-14 h-14 sm:w-16 sm:h-16',
-                  delay: '1.12s',
-                  warm: false,
-                },
-                {
-                  cls: 'circus-smoke-up',
-                  pos: 'left-1/3 bottom-10',
-                  size: 'w-11 h-11 sm:w-14 sm:h-14',
-                  delay: '0.32s',
-                  warm: trampolineChargePct >= 80,
-                },
-                {
-                  cls: 'circus-smoke-up',
-                  pos: 'right-1/3 bottom-10',
-                  size: 'w-11 h-11 sm:w-14 sm:h-14',
-                  delay: '0.88s',
-                  warm: trampolineChargePct >= 80,
-                },
-              ].map((puff, idx) => (
-                <span
-                  key={`smoke-loop-${idx}`}
-                  aria-hidden="true"
-                  className={`circus-smoke-puff ${puff.cls} absolute ${puff.pos} ${puff.size}`}
-                  style={{
-                    animationDelay: puff.delay,
-                    background: puff.warm
-                      ? 'radial-gradient(circle, rgba(254,240,138,0.88) 0%, rgba(251,146,60,0.42) 48%, rgba(255,255,255,0) 74%)'
-                      : 'radial-gradient(circle, rgba(255,255,255,0.92) 0%, rgba(226,232,240,0.52) 48%, rgba(255,255,255,0) 74%)',
-                  }}
-                />
-              ))}
+          <div className="relative w-64 sm:w-80 h-36 sm:h-44 flex items-end justify-center">
+            {/* Continuous swirling turbo smoke puffs around left, right & top of speedometer */}
+            {[
+              {
+                cls: 'circus-smoke-left',
+                pos: 'left-4 bottom-2',
+                size: 'w-12 h-12 sm:w-14 sm:h-14',
+                delay: '0s',
+                warm: false,
+              },
+              {
+                cls: 'circus-smoke-left',
+                pos: 'left-8 bottom-4',
+                size: 'w-10 h-10 sm:w-12 sm:h-12',
+                delay: '0.45s',
+                warm: trampolineChargePct >= 65,
+              },
+              {
+                cls: 'circus-smoke-left',
+                pos: 'left-2 bottom-6',
+                size: 'w-14 h-14 sm:w-16 sm:h-16',
+                delay: '0.92s',
+                warm: false,
+              },
+              {
+                cls: 'circus-smoke-right',
+                pos: 'right-4 bottom-2',
+                size: 'w-12 h-12 sm:w-14 sm:h-14',
+                delay: '0.18s',
+                warm: false,
+              },
+              {
+                cls: 'circus-smoke-right',
+                pos: 'right-8 bottom-4',
+                size: 'w-10 h-10 sm:w-12 sm:h-12',
+                delay: '0.68s',
+                warm: trampolineChargePct >= 65,
+              },
+              {
+                cls: 'circus-smoke-right',
+                pos: 'right-2 bottom-6',
+                size: 'w-14 h-14 sm:w-16 sm:h-16',
+                delay: '1.12s',
+                warm: false,
+              },
+              {
+                cls: 'circus-smoke-up',
+                pos: 'left-1/3 bottom-10',
+                size: 'w-11 h-11 sm:w-14 sm:h-14',
+                delay: '0.32s',
+                warm: trampolineChargePct >= 80,
+              },
+              {
+                cls: 'circus-smoke-up',
+                pos: 'right-1/3 bottom-10',
+                size: 'w-11 h-11 sm:w-14 sm:h-14',
+                delay: '0.88s',
+                warm: trampolineChargePct >= 80,
+              },
+            ].map((puff, idx) => (
+              <span
+                key={`smoke-loop-${idx}`}
+                aria-hidden="true"
+                className={`circus-smoke-puff ${puff.cls} absolute ${puff.pos} ${puff.size}`}
+                style={{
+                  animationDelay: puff.delay,
+                  background: puff.warm
+                    ? 'radial-gradient(circle, rgba(254,240,138,0.88) 0%, rgba(251,146,60,0.42) 48%, rgba(255,255,255,0) 74%)'
+                    : 'radial-gradient(circle, rgba(255,255,255,0.92) 0%, rgba(226,232,240,0.52) 48%, rgba(255,255,255,0) 74%)',
+                }}
+              />
+            ))}
 
-              {/* Extra reactive smoke explosion puffs triggered on every trampoline bounce */}
-              {trampolineJumps > 0 && (
-                <div
-                  key={`smoke-burst-${trampolineJumps}`}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0"
-                >
-                  {[
-                    { pos: 'left-6 bottom-3', x: '-96px', y: '-54px', size: 'w-14 h-14' },
-                    { pos: 'left-12 bottom-6', x: '-62px', y: '-88px', size: 'w-12 h-12' },
-                    { pos: 'right-6 bottom-3', x: '96px', y: '-54px', size: 'w-14 h-14' },
-                    { pos: 'right-12 bottom-6', x: '62px', y: '-88px', size: 'w-12 h-12' },
-                    { pos: 'left-1/2 -ml-6 bottom-8', x: '-22px', y: '-96px', size: 'w-12 h-12' },
-                    { pos: 'left-1/2 -ml-6 bottom-8', x: '24px', y: '-96px', size: 'w-12 h-12' },
-                  ].map((bp, bi) => (
-                    <span
-                      key={bi}
-                      className={`circus-smoke-burst absolute ${bp.pos} ${bp.size}`}
-                      style={
-                        {
-                          '--puff-x': bp.x,
-                          '--puff-y': bp.y,
-                          background:
-                            trampolineChargePct >= 75
-                              ? 'radial-gradient(circle, rgba(255,251,235,0.96) 0%, rgba(253,186,116,0.56) 46%, rgba(255,255,255,0) 74%)'
-                              : 'radial-gradient(circle, rgba(255,255,255,0.96) 0%, rgba(203,213,225,0.58) 46%, rgba(255,255,255,0) 74%)',
-                        } as CSSProperties
-                      }
+            {/* Extra reactive smoke explosion puffs triggered on every trampoline bounce */}
+            {trampolineJumps > 0 && (
+              <div
+                key={`smoke-burst-${trampolineJumps}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+              >
+                {[
+                  { pos: 'left-6 bottom-3', x: '-96px', y: '-54px', size: 'w-14 h-14' },
+                  { pos: 'left-12 bottom-6', x: '-62px', y: '-88px', size: 'w-12 h-12' },
+                  { pos: 'right-6 bottom-3', x: '96px', y: '-54px', size: 'w-14 h-14' },
+                  { pos: 'right-12 bottom-6', x: '62px', y: '-88px', size: 'w-12 h-12' },
+                  { pos: 'left-1/2 -ml-6 bottom-8', x: '-22px', y: '-96px', size: 'w-12 h-12' },
+                  { pos: 'left-1/2 -ml-6 bottom-8', x: '24px', y: '-96px', size: 'w-12 h-12' },
+                ].map((bp, bi) => (
+                  <span
+                    key={bi}
+                    className={`circus-smoke-burst absolute ${bp.pos} ${bp.size}`}
+                    style={
+                      {
+                        '--puff-x': bp.x,
+                        '--puff-y': bp.y,
+                        background:
+                          trampolineChargePct >= 75
+                            ? 'radial-gradient(circle, rgba(255,251,235,0.96) 0%, rgba(253,186,116,0.56) 46%, rgba(255,255,255,0) 74%)'
+                            : 'radial-gradient(circle, rgba(255,255,255,0.96) 0%, rgba(203,213,225,0.58) 46%, rgba(255,255,255,0) 74%)',
+                      } as CSSProperties
+                    }
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Semi-circular 6-segment color speedometer matching reference image */}
+            <svg
+              viewBox="0 0 240 144"
+              role="meter"
+              aria-valuenow={trampolineChargePct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`Impulso de salto: ${trampolineChargePct}%`}
+              className="relative z-10 w-full h-full overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.45)]"
+            >
+              {(() => {
+                const cx = 120;
+                const cy = 118;
+                const polar = (degFromTop: number, rad: number) => {
+                  const radAngle = ((degFromTop - 90) * Math.PI) / 180;
+                  return {
+                    x: cx + Math.cos(radAngle) * rad,
+                    y: cy + Math.sin(radAngle) * rad,
+                  };
+                };
+                const annularWedge = (a0: number, a1: number, rIn: number, rOut: number) => {
+                  const pOut0 = polar(a0, rOut);
+                  const pOut1 = polar(a1, rOut);
+                  const pIn1 = polar(a1, rIn);
+                  const pIn0 = polar(a0, rIn);
+                  const large = a1 - a0 > 180 ? 1 : 0;
+                  return [
+                    `M ${pOut0.x.toFixed(1)} ${pOut0.y.toFixed(1)}`,
+                    `A ${rOut} ${rOut} 0 ${large} 1 ${pOut1.x.toFixed(1)} ${pOut1.y.toFixed(1)}`,
+                    `L ${pIn1.x.toFixed(1)} ${pIn1.y.toFixed(1)}`,
+                    `A ${rIn} ${rIn} 0 ${large} 0 ${pIn0.x.toFixed(1)} ${pIn0.y.toFixed(1)}`,
+                    'Z',
+                  ].join(' ');
+                };
+
+                const pct = Math.max(0, Math.min(100, trampolineChargePct));
+                const needleDeg = -76 + (pct / 100) * 152;
+                const activeIdx = Math.min(5, Math.floor((pct / 100) * 5.99));
+                const segments = [
+                  { a0: -89, a1: -62.5, color: '#009a44' },
+                  { a0: -58.5, a1: -32.5, color: '#8cc63f' },
+                  { a0: -28.5, a1: -2.5, color: '#f7ea1f' },
+                  { a0: 2.5, a1: 28.5, color: '#f7941d' },
+                  { a0: 32.5, a1: 58.5, color: '#f15a24' },
+                  { a0: 62.5, a1: 89, color: '#ed1c24' },
+                ];
+
+                return (
+                  <>
+                    {/* Crisp white semi-circular field behind the 6 color wedges */}
+                    <path
+                      d={`M 12 118 A 108 108 0 0 1 228 118 L 228 127 L 12 127 Z`}
+                      fill="rgba(255,255,255,0.94)"
                     />
-                  ))}
-                </div>
-              )}
 
-              {/* Semi-circular 6-segment color speedometer matching reference image */}
-              <svg
-                viewBox="0 0 240 144"
-                role="meter"
-                aria-valuenow={trampolineChargePct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label={`Impulso de salto: ${trampolineChargePct}%`}
-                className="relative z-10 w-full h-full overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.45)]"
-              >
-                {(() => {
-                  const cx = 120;
-                  const cy = 118;
-                  const polar = (degFromTop: number, rad: number) => {
-                    const radAngle = ((degFromTop - 90) * Math.PI) / 180;
-                    return {
-                      x: cx + Math.cos(radAngle) * rad,
-                      y: cy + Math.sin(radAngle) * rad,
-                    };
-                  };
-                  const annularWedge = (a0: number, a1: number, rIn: number, rOut: number) => {
-                    const pOut0 = polar(a0, rOut);
-                    const pOut1 = polar(a1, rOut);
-                    const pIn1 = polar(a1, rIn);
-                    const pIn0 = polar(a0, rIn);
-                    const large = a1 - a0 > 180 ? 1 : 0;
-                    return [
-                      `M ${pOut0.x.toFixed(1)} ${pOut0.y.toFixed(1)}`,
-                      `A ${rOut} ${rOut} 0 ${large} 1 ${pOut1.x.toFixed(1)} ${pOut1.y.toFixed(1)}`,
-                      `L ${pIn1.x.toFixed(1)} ${pIn1.y.toFixed(1)}`,
-                      `A ${rIn} ${rIn} 0 ${large} 0 ${pIn0.x.toFixed(1)} ${pIn0.y.toFixed(1)}`,
-                      'Z',
-                    ].join(' ');
-                  };
-
-                  const pct = Math.max(0, Math.min(100, trampolineChargePct));
-                  const needleDeg = -76 + (pct / 100) * 152;
-                  const activeIdx = Math.min(5, Math.floor((pct / 100) * 5.99));
-                  const segments = [
-                    { a0: -89, a1: -62.5, color: '#009a44' },
-                    { a0: -58.5, a1: -32.5, color: '#8cc63f' },
-                    { a0: -28.5, a1: -2.5, color: '#f7ea1f' },
-                    { a0: 2.5, a1: 28.5, color: '#f7941d' },
-                    { a0: 32.5, a1: 58.5, color: '#f15a24' },
-                    { a0: 62.5, a1: 89, color: '#ed1c24' },
-                  ];
-
-                  return (
-                    <>
-                      {/* Crisp white semi-circular field behind the 6 color wedges */}
+                    {/* 6 segmented color wedges */}
+                    {segments.map((seg, i) => (
                       <path
-                        d={`M 12 118 A 108 108 0 0 1 228 118 L 228 127 L 12 127 Z`}
-                        fill="rgba(255,255,255,0.94)"
+                        key={i}
+                        d={annularWedge(seg.a0, seg.a1, 63, 99)}
+                        fill={seg.color}
+                        stroke={i === activeIdx && pct > 0 ? '#ffffff' : 'none'}
+                        strokeWidth={i === activeIdx && pct > 0 ? 2 : 0}
                       />
+                    ))}
 
-                      {/* 6 segmented color wedges */}
-                      {segments.map((seg, i) => (
-                        <path
-                          key={i}
-                          d={annularWedge(seg.a0, seg.a1, 63, 99)}
-                          fill={seg.color}
-                          stroke={i === activeIdx && pct > 0 ? '#ffffff' : 'none'}
-                          strokeWidth={i === activeIdx && pct > 0 ? 2 : 0}
-                        />
-                      ))}
+                    {/* Flat grey bottom bar + double concentric grey hub arch */}
+                    <path
+                      d="M 12 118 L 78 118 A 42 42 0 0 1 162 118 L 228 118"
+                      fill="none"
+                      stroke="#bcbec0"
+                      strokeWidth="6.5"
+                      strokeLinecap="butt"
+                    />
+                    <path
+                      d="M 88 118 A 32 32 0 0 1 152 118 Z"
+                      fill="#bcbec0"
+                    />
 
-                      {/* Flat grey bottom bar + double concentric grey hub arch */}
-                      <path
-                        d="M 12 118 L 78 118 A 42 42 0 0 1 162 118 L 228 118"
-                        fill="none"
-                        stroke="#bcbec0"
-                        strokeWidth="6.5"
-                        strokeLinecap="butt"
+                    {/* Sharp black tapered needle with ring hub & counterweight tail */}
+                    <g
+                      style={{
+                        transform: `rotate(${needleDeg}deg)`,
+                        transformOrigin: `${cx}px ${cy}px`,
+                        transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+                      }}
+                    >
+                      {/* Counterweight tail below pivot */}
+                      <rect
+                        x={cx - 4.2}
+                        y={cy + 6}
+                        width="8.4"
+                        height="16"
+                        rx="1.5"
+                        fill="#1c2128"
                       />
-                      <path
-                        d="M 88 118 A 32 32 0 0 1 152 118 Z"
-                        fill="#bcbec0"
+                      {/* Long sharp needle tip */}
+                      <polygon
+                        points={`${cx - 3.6},${cy - 4} ${cx},${cy - 78} ${cx + 3.6},${cy - 4}`}
+                        fill="#1c2128"
                       />
-
-                      {/* Sharp black tapered needle with ring hub & counterweight tail */}
-                      <g
-                        style={{
-                          transform: `rotate(${needleDeg}deg)`,
-                          transformOrigin: `${cx}px ${cy}px`,
-                          transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
-                        }}
-                      >
-                        {/* Counterweight tail below pivot */}
-                        <rect
-                          x={cx - 4.2}
-                          y={cy + 6}
-                          width="8.4"
-                          height="16"
-                          rx="1.5"
-                          fill="#1c2128"
-                        />
-                        {/* Long sharp needle tip */}
-                        <polygon
-                          points={`${cx - 3.6},${cy - 4} ${cx},${cy - 78} ${cx + 3.6},${cy - 4}`}
-                          fill="#1c2128"
-                        />
-                        {/* Ring pivot */}
-                        <circle
-                          cx={cx}
-                          cy={cy}
-                          r="9.5"
-                          fill="#ffffff"
-                          stroke="#1c2128"
-                          strokeWidth="4.8"
-                        />
-                      </g>
-                    </>
-                  );
-                })()}
-              </svg>
-            </div>
+                      {/* Ring pivot */}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r="9.5"
+                        fill="#ffffff"
+                        stroke="#1c2128"
+                        strokeWidth="4.8"
+                      />
+                    </g>
+                  </>
+                );
+              })()}
+            </svg>
           </div>
-        </>
+        </div>
       )}
 
-      {/* DIRECTIONAL DODGE SIGN (DUCK / LEFT / RIGHT, plus JUMP in interactive mode only) */}
+      {/* DIRECTIONAL DODGE SIGN (JUMP / DUCK / LEFT / RIGHT) */}
       {phase === 'PLAYING' &&
-        ((activeCue === 'JUMP' && playMode === 'interactive') ||
+        (activeCue === 'JUMP' ||
           activeCue === 'DUCK' ||
           activeCue === 'LEFT' ||
           activeCue === 'RIGHT') && (

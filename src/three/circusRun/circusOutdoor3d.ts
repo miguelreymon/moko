@@ -625,19 +625,29 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
       resolved: false,
     });
   }
+  const barrelBodyGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.42, 0.92, 12));
+  const barrelBandGeo = trackGeo(new THREE.TorusGeometry(0.45, 0.045, 6, 14));
+  const barrelTopGeo = trackGeo(new THREE.CylinderGeometry(0.41, 0.41, 0.06, 12));
   for (let i = 0; i < 4; i++) {
-    // Rolling circus hay barrel (DODGE LEFT / RIGHT!)
+    // 3 Circus Barrels side-by-side across the street (JUMP!)
     const g = new THREE.Group();
     const spin = new THREE.Group();
-    const cyl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.05, 1.05, 1.65, 12)), matOrange);
-    cyl.rotation.z = Math.PI * 0.5;
-    const bandA = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.06, 0.1, 6, 16)), matYellow);
-    bandA.rotation.y = Math.PI * 0.5;
-    bandA.position.x = -0.5;
-    const bandB = bandA.clone();
-    bandB.position.x = 0.5;
-    spin.add(cyl, bandA, bandB);
-    spin.position.y = 1.08;
+    for (const bx of [-1.02, 0, 1.02]) {
+      const barrel = new THREE.Group();
+      barrel.position.set(bx, 0, 0);
+      const body = new THREE.Mesh(barrelBodyGeo, bx === 0 ? matRed : matWood);
+      body.position.y = 0.46;
+      const topRim = new THREE.Mesh(barrelTopGeo, matOrange);
+      topRim.position.y = 0.92;
+      const bandTop = new THREE.Mesh(barrelBandGeo, matYellow);
+      bandTop.rotation.x = Math.PI * 0.5;
+      bandTop.position.y = 0.72;
+      const bandBot = new THREE.Mesh(barrelBandGeo, matYellow);
+      bandBot.rotation.x = Math.PI * 0.5;
+      bandBot.position.y = 0.24;
+      barrel.add(body, topRim, bandTop, bandBot);
+      spin.add(barrel);
+    }
     g.add(spin);
     g.visible = false;
     outdoorRoot.add(g);
@@ -647,7 +657,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
       kind: 'hay-barrel',
       lane: 0,
       z: -48,
-      speed: 24,
+      speed: 22,
       active: false,
       resolved: false,
     });

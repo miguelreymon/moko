@@ -562,8 +562,8 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
   // 6. Zero-Allocation Confetti Pool
   // ---------------------------------------------------------------------------
   const confetti: ConfettiPiece[] = [];
-  const confGeo = trackGeo(new THREE.PlaneGeometry(0.24, 0.14));
-  const confCount = lowMemory ? 36 : 64;
+  const confGeo = trackGeo(new THREE.PlaneGeometry(0.3, 0.18));
+  const confCount = lowMemory ? 96 : 180;
   const confColors = [0xef4444, 0xfacc15, 0x06b6d4, 0x22c55e, 0xd946ef, 0xf97316];
 
   for (let i = 0; i < confCount; i++) {
@@ -598,12 +598,12 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
       if (!c.active) {
         c.active = true;
         c.age = 0;
-        c.life = 0.65 + Math.random() * 0.45;
-        c.vx = (Math.random() - 0.5) * 7.5;
-        c.vy = 2.6 + Math.random() * 5.2;
-        c.vz = (Math.random() - 0.5) * 6.0;
-        c.rx = (Math.random() - 0.5) * 14;
-        c.ry = (Math.random() - 0.5) * 14;
+        c.life = 0.85 + Math.random() * 0.65;
+        c.vx = (Math.random() - 0.5) * 11.5;
+        c.vy = 3.2 + Math.random() * 6.8;
+        c.vz = (Math.random() - 0.5) * 9.0;
+        c.rx = (Math.random() - 0.5) * 16;
+        c.ry = (Math.random() - 0.5) * 16;
         c.mesh.position.set(x, y, z);
         c.mesh.visible = true;
         n++;
