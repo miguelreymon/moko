@@ -60,6 +60,10 @@ import {
   type PomniBossRig,
 } from '../three/circusRun/pomniLoader';
 import {
+  loadRollerCoasterRig,
+  type RollerCoasterRig,
+} from '../three/circusRun/rollerCoasterLoader';
+import {
   loadSkyDomeEnvironment,
   type SkyDomeRig,
 } from '../three/circusRun/skyDomeLoader';
@@ -133,7 +137,7 @@ const ACT_DURATIONS: Record<CircusAct, number> = {
   BOSS_EXPLODE: 3.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
-  OUTDOOR_MENAGERIE: 55.5,
+  OUTDOOR_MENAGERIE: 78.5, // Fairground tour + Knife Duel + Shooting Booth + Roller Coaster -> Trampoline!
   TRAMPOLINE_LAUNCH: 35.0, // Completes early as soon as multi-jump bar hits 100% + mega-leap!
   SKY_TIGHTROPE: 16.5,
   ZIPLINE_FIREWORKS: 13.2,
@@ -692,6 +696,7 @@ export function CircusRun3DGame({
     let fruzerRig: FruzerCircusEnvRig | null = null;
     let skyDomeRig: SkyDomeRig | null = null;
     let knifeShowRig: KnifeThrowShowRig | null = null;
+    let rollerCoasterRig: RollerCoasterRig | null = null;
     const canBoothRig: CanTossBoothRig = buildCanTossBoothRig({
       lowMemoryMode: lowMemoryTv,
       anisotropy: maxAnisotropy,
@@ -701,6 +706,19 @@ export function CircusRun3DGame({
     setPomniReady(false);
     setBizarreReady(false);
     setFruzerReady(false);
+
+    void loadRollerCoasterRig(lowMemoryTv)
+      .then((coaster) => {
+        if (disposed || assetsAbort.signal.aborted) {
+          coaster.dispose();
+          return;
+        }
+        rollerCoasterRig = coaster;
+        scene.add(rollerCoasterRig.root);
+      })
+      .catch(() => {
+        // Skip roller coaster if GLB fails to load
+      });
 
     void loadKnifeThrowShowAssets({
       lowMemoryMode: lowMemoryTv,
@@ -897,9 +915,11 @@ export function CircusRun3DGame({
     // Cannon countdown state
     let lastCannonBeep = 4;
 
-    // Chamboule Tout Booth (Act 4) runtime state
+    // Chamboule Tout Booth (Act 4) & Roller Coaster runtime state
     let canBoothDoneAtSec = -1;
     let canAutoShotTimer = 1.15;
+    let coasterStartSec = -1;
+    let coasterDoneAtSec = -1;
 
     // Trampoline multi-jump climb (Act 5) runtime state
     let trampPhase: 'approach' | 'jumping' | 'mega_launch' = 'approach';
@@ -928,6 +948,17 @@ export function CircusRun3DGame({
     const _customLookTarget = new THREE.Vector3();
     const _trampLookSmooth = new THREE.Vector3(0, 2.2, -14);
     const _boothScenePos = new THREE.Vector3();
+    const _coasterScenePos = new THREE.Vector3();
+    const _coasterSeatLocal = new THREE.Vector3();
+    const _coasterLookLocal = new THREE.Vector3();
+    const _coasterUpLocal = new THREE.Vector3();
+    const _coasterSeatWorld = new THREE.Vector3();
+    const _coasterLookWorld = new THREE.Vector3();
+    const _coasterUpWorld = new THREE.Vector3(0, 1, 0);
+    const _worldUp = new THREE.Vector3(0, 1, 0);
+    const _coasterBoardCamPos = new THREE.Vector3(0, 1.72, 0);
+    const _coasterBoardLook = new THREE.Vector3(0, 2.2, -18);
+    const _coasterExitLook = new THREE.Vector3(0, 2.5, -20);
     const _tmpLauncherWorld = new THREE.Vector3();
     const _tmpHitWorld = new THREE.Vector3();
     const _poleOffset = new THREE.Vector3();
@@ -1118,6 +1149,9 @@ export function CircusRun3DGame({
       }
       canBoothRig.root.visible = false;
       canBoothRig.reset();
+      if (rollerCoasterRig) {
+        rollerCoasterRig.root.visible = false;
+      }
       if (fruzerRig) {
         fruzerRig.root.visible = false;
       }
@@ -1491,6 +1525,8 @@ export function CircusRun3DGame({
       let camYawDamp = 8.5;
       let curAltitudeM = Math.round(jumpY);
       let customLookTarget: THREE.Vector3 | null = null;
+      let useCustomCamUp = false;
+      let snapCamToTarget = false;
 
       // =========================================================================
       // ACT 1: BIG TOP TENT / CORRIDOR RUN + REAR 180° SURPRISES
@@ -2132,8 +2168,7 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 4: OUTDOOR FAIRGROUND TOUR + 1ST-PERSON KNIFE DUEL (~7s EARLIER IN EAST PLAZA)
-      //        + FAIRGROUND RUN + FIXED CHAMBOULE TOUT BOOTH -> TRAMPOLINE
+      // ACT 4: OUTDOOR FAIRGROUND TOUR + KNIFE DUEL + BOOTH + ROLLER COASTER -> TRAMPOLINE
       // =========================================================================
       else if (act === 'OUTDOOR_MENAGERIE') {
         const T_SPIN1_START = 9.9;
@@ -2145,13 +2180,19 @@ export function CircusRun3DGame({
         const T_WHEEL_EXIT = 27.85;
         const T_CAM_RESUME = 29.15;
         const T_BOOTH_START = 39.65; // Approach South-Central Plaza!
-        const RUN3_DURATION_SEC = 7.4; // Direct route from Shooting Booth through Clown Face to trampoline!
-        const STOP_KNIFE_FRAC = 0.3418; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
-        const EXIT_ADVANCE_FRAC = 0.0206;
-        const STOP_BOOTH_FRAC = 0.7338; // Spacious South-Central plaza right at Moko Circus Booth (-2, -145)!
+        const RUN_TO_COASTER_SEC = 8.2; // South-Central Booth -> Rear of Coaster Station (~94m)
+        const COASTER_RIDE_SEC = 13.8; // 1 full ride on the real rails (fast climb, crest, 1.0x real plunge, airtime hill)
+        const RUN_TO_TRAMP_SEC = 9.8; // Exit beside Coaster -> Clown Mouth -> Trampoline (~120m)
+        const STOP_KNIFE_FRAC = 0.2304; // East Plaza (heading ~0°, total route 424.03m)
+        const EXIT_ADVANCE_FRAC = 0.0139;
+        const STOP_BOOTH_FRAC = 0.4946; // South-Central plaza at Moko Circus Booth (-2, -145)
+        const STOP_COASTER_FRAC = 0.7169; // Straight behind Coaster Cart (51.68, -144.57) facing North (-Z)
         const BOOTH_WORLD_X = -2.0;
         const BOOTH_WORLD_Z = -149.5;
         const BOOTH_WORLD_YAW = 0;
+        const COASTER_WORLD_X = 51.68;
+        const COASTER_WORLD_Z = -163.5;
+        const COASTER_WORLD_YAW = 0;
 
         if (justEntered) {
           setEnvironmentMode('outdoor');
@@ -2166,10 +2207,16 @@ export function CircusRun3DGame({
             knifeShowRig.wheelStage.visible = false;
             for (const k of knifeShowRig.flyingKnives) k.visible = false;
           }
+          if (rollerCoasterRig) {
+            rollerCoasterRig.root.visible = false;
+            rollerCoasterRig.setRideAnimTime(8.85);
+          }
           canBoothRig.root.visible = false;
           canBoothRig.reset();
           canBoothDoneAtSec = -1;
           canAutoShotTimer = 1.15;
+          coasterStartSec = -1;
+          coasterDoneAtSec = -1;
           setCanBallsUsed(0);
           laneIdx = 1;
           if (fruzerRig) {
@@ -2193,11 +2240,23 @@ export function CircusRun3DGame({
         const isWheelExit = actT >= T_WHEEL_EXIT && actT < T_CAM_RESUME;
         const isRunningPart2 = actT >= T_CAM_RESUME && actT < T_BOOTH_START;
         const isBoothReady = actT >= T_BOOTH_START;
-        const isRunningPart3 =
-          isBoothReady && canBoothDoneAtSec > 0 && actT >= canBoothDoneAtSec;
-        const isBoothActive = isBoothReady && !isRunningPart3;
+        const isPostBooth = isBoothReady && canBoothDoneAtSec > 0 && actT >= canBoothDoneAtSec;
+        const isBoothActive = isBoothReady && !isPostBooth;
 
-        // Compute fairground travel progress cleanly (freezes during Knife Duel, Wheel & Booth!)
+        // Latch Coaster start & end once character reaches Coaster Station after Booth
+        const coasterTriggerTime = canBoothDoneAtSec > 0 ? canBoothDoneAtSec + RUN_TO_COASTER_SEC : -1;
+        if (isPostBooth && coasterStartSec < 0 && actT >= coasterTriggerTime) {
+          coasterStartSec = actT;
+          coasterDoneAtSec = rollerCoasterRig && fruzerRig ? actT + COASTER_RIDE_SEC : actT;
+        }
+
+        const isRunningToCoaster = isPostBooth && coasterStartSec < 0;
+        const isCoasterRide =
+          isPostBooth && coasterStartSec >= 0 && coasterDoneAtSec > coasterStartSec && actT < coasterDoneAtSec;
+        const isRunningToTrampoline =
+          isPostBooth && coasterDoneAtSec > 0 && actT >= coasterDoneAtSec;
+
+        // Compute fairground travel progress cleanly (freezes during Knife Duel, Wheel, Booth & Coaster Ride!)
         let travelFrac = STOP_KNIFE_FRAC;
         if (isRunningPart1) {
           const u1 = THREE.MathUtils.clamp(actT / T_SPIN1_START, 0, 1);
@@ -2226,16 +2285,26 @@ export function CircusRun3DGame({
           );
         } else if (isBoothActive) {
           travelFrac = STOP_BOOTH_FRAC;
-        } else if (isRunningPart3) {
-          const u3 = THREE.MathUtils.clamp(
-            (actT - canBoothDoneAtSec) / RUN3_DURATION_SEC,
+        } else if (isRunningToCoaster) {
+          const uC = THREE.MathUtils.clamp(
+            (actT - canBoothDoneAtSec) / RUN_TO_COASTER_SEC,
             0,
             1,
           );
-          travelFrac = THREE.MathUtils.lerp(STOP_BOOTH_FRAC, 1.0, u3);
+          travelFrac = THREE.MathUtils.lerp(STOP_BOOTH_FRAC, STOP_COASTER_FRAC, uC);
+        } else if (isCoasterRide) {
+          travelFrac = STOP_COASTER_FRAC;
+        } else if (isRunningToTrampoline) {
+          const uT = THREE.MathUtils.clamp(
+            (actT - coasterDoneAtSec) / RUN_TO_TRAMP_SEC,
+            0,
+            1,
+          );
+          travelFrac = THREE.MathUtils.lerp(STOP_COASTER_FRAC, 1.0, uT);
         }
 
-        const isAnyRunning = isRunningPart1 || isRunningPart2 || isRunningPart3;
+        const isAnyRunning =
+          isRunningPart1 || isRunningPart2 || isRunningToCoaster || isRunningToTrampoline;
         if (isAnyRunning || isWheelExit) {
           runCycle += dt * (isWheelExit ? 6.5 : isRunningPart1 ? 17.1 : 11.4);
         }
@@ -2270,8 +2339,28 @@ export function CircusRun3DGame({
           }
         }
 
+        // Anchor the 3D Roller Coaster cleanly in the East Coaster Plaza whenever in Fruzer outdoor mode
+        if (rollerCoasterRig) {
+          if (fruzerRig && (travelFrac >= 0.40 || isCoasterRide)) {
+            const sceneCoasterYaw = fruzerRig.worldToCameraSpace(
+              COASTER_WORLD_X,
+              COASTER_WORLD_Z,
+              COASTER_WORLD_YAW,
+              _coasterScenePos,
+            );
+            rollerCoasterRig.root.visible = true;
+            rollerCoasterRig.root.position.copy(_coasterScenePos);
+            rollerCoasterRig.root.rotation.set(0, sceneCoasterYaw, 0);
+            if (!isCoasterRide) {
+              rollerCoasterRig.setRideAnimTime(isRunningToTrampoline ? 160.2 : 8.85);
+            }
+          } else {
+            rollerCoasterRig.root.visible = false;
+          }
+        }
+
         // Helper: Keep Chamboule Tout booth 100% bolted to its fixed spacious fairground plaza spot!
-        const tourLen = fruzerRig?.tourLengthMeters ?? 433;
+        const tourLen = fruzerRig?.tourLengthMeters ?? 424.03;
         const distToBooth = (STOP_BOOTH_FRAC - travelFrac) * tourLen;
         const distPastBooth = (travelFrac - STOP_BOOTH_FRAC) * tourLen;
         let boothCamYaw = 0;
@@ -2279,7 +2368,7 @@ export function CircusRun3DGame({
         if (
           (isRunningPart2 && distToBooth < 30) ||
           isBoothActive ||
-          (isRunningPart3 && distPastBooth < 18)
+          (isRunningToCoaster && distPastBooth < 18)
         ) {
           canBoothRig.root.visible = true;
           if (fruzerRig) {
@@ -2295,7 +2384,11 @@ export function CircusRun3DGame({
             canBoothRig.root.updateMatrixWorld(true);
             boothCamYaw = Math.atan2(_boothScenePos.x, -_boothScenePos.z);
           } else {
-            canBoothRig.root.position.set(-0.35, 0, isBoothActive ? -6.5 : isRunningPart2 ? -6.5 - distToBooth : -6.5 + distPastBooth);
+            canBoothRig.root.position.set(
+              -0.35,
+              0,
+              isBoothActive ? -6.5 : isRunningPart2 ? -6.5 - distToBooth : -6.5 + distPastBooth,
+            );
             canBoothRig.root.rotation.set(0, 0, 0);
             canBoothRig.boothGroup.position.set(0, 0, 0);
             canBoothRig.root.updateMatrixWorld(true);
@@ -2305,7 +2398,7 @@ export function CircusRun3DGame({
           canBoothRig.root.visible = false;
         }
 
-        // Running Phases (Part 1 -> Knife Duel | Part 2 -> Chamboule Tout | Part 3 -> Tiovivo Loop & Trampoline)
+        // Running Phases (Part 1 -> Knife Duel | Part 2 -> Chamboule Tout | Coaster Approach | Trampoline Approach)
         if (isAnyRunning) {
           if (isRunningPart2 && !triggeredEventsRef.current.has('fruzer-resume-cam')) {
             triggeredEventsRef.current.add('fruzer-resume-cam');
@@ -2319,23 +2412,36 @@ export function CircusRun3DGame({
             audioRef.current?.speak('¡Cambio de cámara! ¡Seguimos recorriendo la feria!', true);
           }
 
-          if (isRunningPart3 && !triggeredEventsRef.current.has('fruzer-final-march')) {
-            triggeredEventsRef.current.add('fruzer-final-march');
+          if (isRunningToCoaster && !triggeredEventsRef.current.has('fruzer-to-coaster')) {
+            triggeredEventsRef.current.add('fruzer-to-coaster');
             laneIdx = 1;
             duckTimer = 0;
             audioRef.current?.playCameraWhip();
-            setSpecialBanner('🎪 ¡DIRECTOS HACIA LA COLCHONETA GIGANTE!');
-            audioRef.current?.speak('¡Genial! ¡Vamos directos a la colchoneta gigante!', true);
+            setSpecialBanner('🎢 ¡VAMOS A LA MONTAÑA RUSA!');
+            audioRef.current?.speak('¡Genial! ¡Vamos hacia la montaña rusa!', true);
+          }
+
+          if (isRunningToTrampoline && !triggeredEventsRef.current.has('fruzer-final-march')) {
+            triggeredEventsRef.current.add('fruzer-final-march');
+            laneIdx = 1;
+            duckTimer = 0;
+            currentCamYaw = 0;
+            wantCamYaw = 0;
+            audioRef.current?.playCameraWhip();
+            setSpecialBanner('🎪 ¡A LA COLCHONETA GIGANTE!');
+            audioRef.current?.speak('¡Qué pasada! ¡Ahora vamos directos a la colchoneta gigante!', true);
           }
 
           if (fruzerRig) {
             const scaledLaneX = laneX * 0.44;
             camTargetX =
-              fruzerDistRemaining <= 40
+              fruzerDistRemaining <= 40 || isRunningToCoaster
                 ? THREE.MathUtils.lerp(
                     scaledLaneX,
                     0,
-                    THREE.MathUtils.smoothstep(40 - fruzerDistRemaining, 0, 12),
+                    isRunningToCoaster
+                      ? 1
+                      : THREE.MathUtils.smoothstep(40 - fruzerDistRemaining, 0, 12),
                   )
                 : scaledLaneX;
 
@@ -2383,14 +2489,13 @@ export function CircusRun3DGame({
 
           targetFov =
             (isRunningPart2 && actT < T_CAM_RESUME + 0.9) ||
-            (isRunningPart3 && canBoothDoneAtSec > 0 && actT < canBoothDoneAtSec + 0.8)
-              ? 76
+            (isRunningToCoaster && actT < canBoothDoneAtSec + 0.8) ||
+            (isRunningToTrampoline && actT < coasterDoneAtSec + 0.8)
+              ? 74
               : camera.aspect < 1
                 ? 76
                 : 66;
           lookPitchY = 3.0;
-
-          // Barrel obstacles are updated after the camera-phase branch so Stretch 2 renders early before T_CAM_RESUME.
 
           const activeFruzerHighlight = fruzerRig
             ? FRUZER_TOUR_HIGHLIGHTS.find((h) => actT >= h.startSec && actT <= h.endSec)
@@ -2454,14 +2559,12 @@ export function CircusRun3DGame({
             knifeShowRig.throwerStage.visible = true;
             knifeShowRig.throwerStage.position.set(0, 0, 10.8);
             knifeShowRig.throwerStage.rotation.y = Math.PI;
-            // Hold knife ready in hand without releasing until camera returns to player's position
             knifeShowRig.animateThrower(actT, Math.min(0.14, cFrac * 0.22), false);
             for (const kMesh of knifeShowRig.flyingKnives) {
               kMesh.visible = false;
             }
           }
 
-          // Hold tight portrait close-up briefly, then whip super-fast back to player at z=0!
           const pullRaw = THREE.MathUtils.clamp((cFrac - 0.56) / 0.44, 0, 1);
           const fastZoom = 1 - Math.pow(1 - pullRaw, 2.6);
           if (pullRaw > 0 && !triggeredEventsRef.current.has('fruzer-knife-zoomback')) {
@@ -2713,7 +2816,6 @@ export function CircusRun3DGame({
           canBoothRig.root.worldToLocal(_tmpLauncherWorld);
           canBoothRig.launcherGroup.position.copy(_tmpLauncherWorld);
 
-          // Aiming via mouse pointer, skeleton hand, lane arrows, or smooth YouTube auto-aim
           if (isAuto) {
             const pTarget = Math.min(2, canBoothRig.ballsFired);
             const targetNormX = (pTarget - 1) * 0.72;
@@ -2773,7 +2875,6 @@ export function CircusRun3DGame({
             }
           }
 
-          // Safety timer if interactive player hasn't thrown all 3 balls within 11.5s
           if (boothT >= 11.5 && canBoothRig.ballsFired < 3) {
             if (canBoothRig.fireBall(canBoothRig.ballsFired)) {
               setCanBallsUsed(canBoothRig.ballsFired);
@@ -2795,15 +2896,115 @@ export function CircusRun3DGame({
           targetFov = 58;
           nextCue = 'CAN_TOSS';
         }
+        // Phase 5: Roller Coaster Ride (1 full circuit literally riding the GLB rails inside Vehiculo_5)
+        else if (isCoasterRide && rollerCoasterRig) {
+          clearOutdoorObstacles();
+          const rideT = THREE.MathUtils.clamp(actT - coasterStartSec, 0, COASTER_RIDE_SEC);
+
+          if (!triggeredEventsRef.current.has('fruzer-coaster-board')) {
+            triggeredEventsRef.current.add('fruzer-coaster-board');
+            laneIdx = 1;
+            duckTimer = 0;
+            audioRef.current?.playClownHonk();
+            setSpecialBanner('🎢 ¡AL VAGÓN! · ¡SUBIENDO POR LA MONTAÑA RUSA!');
+            audioRef.current?.speak('¡Adentro del vagón! ¡Subimos por la montaña rusa!', true);
+          }
+
+          // Scrub along the exact Pivot_4 GLB animation starting at t=8.85 (aligned up the lift track),
+          // compressing the 106s lift into 3.8s, keeping the vertical plunge at 1.0x real-time speed!
+          let animSec = 8.85;
+          if (rideT < 0.65) {
+            animSec = 8.85;
+          } else if (rideT < 4.45) {
+            const k = (rideT - 0.65) / 3.8;
+            const easeStart = k < 0.12 ? (k * k) / 0.12 : k;
+            animSec = THREE.MathUtils.lerp(8.85, 114.6, easeStart);
+          } else if (rideT < 6.15) {
+            const k = (rideT - 4.45) / 1.7;
+            animSec = THREE.MathUtils.lerp(114.6, 126.0, k);
+          } else if (rideT < 8.55) {
+            // Exact 1.0x natural gravity plunge (126.0 -> 128.4 in 2.4s)
+            const k = (rideT - 6.15) / 2.4;
+            animSec = THREE.MathUtils.lerp(126.0, 128.4, k);
+          } else if (rideT < 13.15) {
+            const k = (rideT - 8.55) / 4.6;
+            animSec = THREE.MathUtils.lerp(128.4, 160.2, k);
+          } else {
+            animSec = 160.2;
+          }
+
+          if (rideT >= 4.45 && !triggeredEventsRef.current.has('fruzer-coaster-crest')) {
+            triggeredEventsRef.current.add('fruzer-coaster-crest');
+            setSpecialBanner('🎡 ¡ARRIBA DEL TODO! · ¡PREPÁRATE!');
+          }
+          if (rideT >= 6.4 && !triggeredEventsRef.current.has('fruzer-coaster-drop')) {
+            triggeredEventsRef.current.add('fruzer-coaster-drop');
+            triggerFlash('good', 220);
+            cameraShake = 0.22;
+            dodgesRef.current += 1;
+            totalObsRef.current += 1;
+            comboRef.current += 1;
+            setSpecialBanner('🎢 ¡CAÍDA LIBRE! · ¡MANOS ARRIBA!');
+            audioRef.current?.speak('¡Manos arriba! ¡Bajamos en picado!', true);
+          }
+
+          rollerCoasterRig.setRideAnimTime(animSec);
+          rollerCoasterRig.getSeatPoseInRoot(_coasterSeatLocal, _coasterLookLocal, _coasterUpLocal);
+          _coasterSeatWorld.copy(_coasterSeatLocal);
+          rollerCoasterRig.root.localToWorld(_coasterSeatWorld);
+          _coasterLookWorld.copy(_coasterLookLocal);
+          rollerCoasterRig.root.localToWorld(_coasterLookWorld);
+          _coasterUpWorld
+            .copy(_coasterUpLocal)
+            .transformDirection(rollerCoasterRig.root.matrixWorld)
+            .normalize();
+
+          if (rideT < 0.65) {
+            const b = THREE.MathUtils.smoothstep(rideT, 0, 0.65);
+            camTargetX = THREE.MathUtils.lerp(_coasterBoardCamPos.x, _coasterSeatWorld.x, b);
+            camTargetY = THREE.MathUtils.lerp(_coasterBoardCamPos.y, _coasterSeatWorld.y, b);
+            camTargetZ = THREE.MathUtils.lerp(_coasterBoardCamPos.z, _coasterSeatWorld.z, b);
+            _customLookTarget.copy(_coasterBoardLook).lerp(_coasterLookWorld, b);
+            _coasterUpWorld.lerpVectors(_worldUp, _coasterUpWorld, b).normalize();
+          } else if (rideT > COASTER_RIDE_SEC - 0.65) {
+            const e = THREE.MathUtils.smoothstep(
+              rideT,
+              COASTER_RIDE_SEC - 0.65,
+              COASTER_RIDE_SEC,
+            );
+            camTargetX = THREE.MathUtils.lerp(_coasterSeatWorld.x, 0, e);
+            camTargetY = THREE.MathUtils.lerp(_coasterSeatWorld.y, 1.72, e);
+            camTargetZ = THREE.MathUtils.lerp(_coasterSeatWorld.z, 0, e);
+            _customLookTarget.copy(_coasterLookWorld).lerp(_coasterExitLook, e);
+            _coasterUpWorld.lerpVectors(_coasterUpWorld, _worldUp, e).normalize();
+          } else {
+            camTargetX = _coasterSeatWorld.x;
+            camTargetY = _coasterSeatWorld.y;
+            camTargetZ = _coasterSeatWorld.z;
+            _customLookTarget.copy(_coasterLookWorld);
+            if (rideT >= 6.4 && rideT < 8.8) {
+              cameraShake = Math.max(cameraShake, 0.07);
+            }
+          }
+
+          snapCamToTarget = true;
+          useCustomCamUp = true;
+          customLookTarget = _customLookTarget;
+          wantCamYaw = 0;
+          targetFov = rideT >= 6.2 && rideT < 9.6 ? 78 : 74;
+          camRoll = 0;
+          curAltitudeM = Math.max(0, Math.round(_coasterSeatWorld.y - 1.2));
+          nextCue = 'NONE';
+        }
 
         // 2 Jumpable Circus Barrel Obstacles per stretch:
         // Stretch 1 (Entrance -> Knife Thrower) & Stretch 2 (After Knife Thrower -> Shooting Booth)
-        // Stretch 2 barrels are already placed in street space during isWheelReveal/isWheelExit so they never pop in at T_CAM_RESUME!
+        // Stretch 2 barrels are placed early during isWheelReveal/isWheelExit so they never pop in at T_CAM_RESUME!
         const barrelSpecs = [
-          { id: 'outdoor-barrel-1', tourFrac: 0.095, fallbackTriggerSec: 2.5 },
-          { id: 'outdoor-barrel-2', tourFrac: 0.242, fallbackTriggerSec: 6.4 },
-          { id: 'outdoor-barrel-3', tourFrac: 0.454, fallbackTriggerSec: 32.0 },
-          { id: 'outdoor-barrel-4', tourFrac: 0.630, fallbackTriggerSec: 36.8 },
+          { id: 'outdoor-barrel-1', tourFrac: 0.064, fallbackTriggerSec: 2.5 },
+          { id: 'outdoor-barrel-2', tourFrac: 0.1631, fallbackTriggerSec: 6.4 },
+          { id: 'outdoor-barrel-3', tourFrac: 0.306, fallbackTriggerSec: 32.0 },
+          { id: 'outdoor-barrel-4', tourFrac: 0.4246, fallbackTriggerSec: 36.8 },
         ] as const;
         const barrelSlots = outdoor.outdoorObstacles.filter((o) => o.kind === 'hay-barrel');
         let activeJumpBarrelZ: number | null = null;
@@ -2841,14 +3042,14 @@ export function CircusRun3DGame({
                 slot.root.position.set(_outdoorObsPos.x, 0, relZ);
                 slot.root.rotation.set(0, sceneYaw, 0);
 
-                if (canEvaluateJump && !slot.resolved && absX < 3.2 && relZ > -28 && relZ < 0.8) {
+                if (canEvaluateJump && !slot.resolved && absX < 3.5 && relZ > -18 && relZ < 0.8) {
                   if (activeJumpBarrelZ === null || relZ > activeJumpBarrelZ) {
                     activeJumpBarrelZ = relZ;
                     nextCue = 'JUMP';
                   }
                   if (
-                    relZ > -18 &&
-                    relZ < -8 &&
+                    relZ > -16 &&
+                    relZ < -6 &&
                     !triggeredEventsRef.current.has(`${spec.id}-voice`)
                   ) {
                     triggeredEventsRef.current.add(`${spec.id}-voice`);
@@ -2893,14 +3094,14 @@ export function CircusRun3DGame({
               if (slot.active) {
                 slot.z += slot.speed * dt;
                 slot.root.position.z = slot.z;
-                if (!slot.resolved && slot.z > -28 && slot.z < 0.8) {
+                if (!slot.resolved && slot.z > -18 && slot.z < 0.8) {
                   if (activeJumpBarrelZ === null || slot.z > activeJumpBarrelZ) {
                     activeJumpBarrelZ = slot.z;
                     nextCue = 'JUMP';
                   }
                   if (
-                    slot.z > -18 &&
-                    slot.z < -9 &&
+                    slot.z > -16 &&
+                    slot.z < -7 &&
                     !triggeredEventsRef.current.has(`${spec.id}-voice`)
                   ) {
                     triggeredEventsRef.current.add(`${spec.id}-voice`);
@@ -2929,8 +3130,8 @@ export function CircusRun3DGame({
         }
 
         if (
-          (canBoothDoneAtSec > 0 && actT >= canBoothDoneAtSec + RUN3_DURATION_SEC) ||
-          (curDistMeters > 0 && fruzerDistRemaining <= 0.6)
+          (isRunningToTrampoline && actT >= coasterDoneAtSec + RUN_TO_TRAMP_SEC) ||
+          (isRunningToTrampoline && curDistMeters > 0 && fruzerDistRemaining <= 0.6)
         ) {
           clearOutdoorObstacles();
           canBoothRig.root.visible = false;
@@ -2963,6 +3164,22 @@ export function CircusRun3DGame({
             fruzerRig.root.position.set(0, 0, 0);
             fruzerRig.applyTourProgress(1.0);
             fruzerRig.root.rotation.y = 0;
+          }
+          if (rollerCoasterRig) {
+            if (fruzerRig) {
+              const sceneCoasterYaw = fruzerRig.worldToCameraSpace(
+                51.68,
+                -163.5,
+                0,
+                _coasterScenePos,
+              );
+              rollerCoasterRig.root.visible = true;
+              rollerCoasterRig.root.position.copy(_coasterScenePos);
+              rollerCoasterRig.root.rotation.set(0, sceneCoasterYaw, 0);
+              rollerCoasterRig.setRideAnimTime(160.2);
+            } else {
+              rollerCoasterRig.root.visible = false;
+            }
           }
           laneIdx = 1;
           trampPhase = 'approach';
@@ -3454,9 +3671,13 @@ export function CircusRun3DGame({
 
       // Smoothly apply camera position, yaw, pitch, roll & FOV
       currentCamYaw = THREE.MathUtils.damp(currentCamYaw, wantCamYaw, camYawDamp, dt);
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, camTargetX, camPosDamp, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, camTargetY, camPosDamp, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, camTargetZ, camPosDamp, dt);
+      if (snapCamToTarget) {
+        camera.position.set(camTargetX, camTargetY, camTargetZ);
+      } else {
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, camTargetX, camPosDamp, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, camTargetY, camPosDamp, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, camTargetZ, camPosDamp, dt);
+      }
 
       if (cameraShake > 0.005) {
         camera.position.x += (Math.random() - 0.5) * cameraShake * 0.35;
@@ -3472,6 +3693,11 @@ export function CircusRun3DGame({
           lookPitchY,
           camera.position.z + _lookDir.z * 24,
         );
+      }
+      if (useCustomCamUp) {
+        camera.up.copy(_coasterUpWorld);
+      } else {
+        camera.up.copy(_worldUp);
       }
       camera.lookAt(_lookTarget);
 
@@ -3556,6 +3782,7 @@ export function CircusRun3DGame({
       pomniRig?.dispose();
       bizarreRig?.dispose();
       fruzerRig?.dispose();
+      rollerCoasterRig?.dispose();
       skyDomeRig?.dispose();
       knifeShowRig?.dispose();
       canBoothRig.dispose();

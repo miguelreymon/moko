@@ -49,9 +49,9 @@ const RAW_GROUND_Y = -5205;
 const RAW_START_Z = 6750;
 const WORLD_SCALE = 0.024;
 
-// Smooth, 100%-interior carnival streets tour (~286m) — avoids z=-28 perimeter cutoff,
+// Smooth, 100%-interior carnival streets tour (~424m) — avoids z=-28 perimeter cutoff,
 // cruises Grand Central -> East Plaza -> Teacup Ave -> South-Central (Knife Duel) ->
-// Booth Plaza (Chamboule Tout) -> direct through Clown Mouth -> Tent_Large_02.
+// Booth Plaza (Chamboule Tout) -> Rear of Coaster Station facing North (-Z) -> Clown Mouth -> Tent_Large_02.
 const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: 0.9, z: -2.0 },
   { x: 0.0, z: -54.0 },
@@ -74,10 +74,17 @@ const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: -2.0, z: -145.0 },
   { x: -2.0, z: -146.2 },
   { x: 2.2, z: -150.2 },
-  { x: 2.2, z: -158.0 },
-  { x: 0.8, z: -168.0 },
-  { x: -0.6, z: -173.0 },
-  { x: -0.9, z: -186.0 },
+  { x: 2.2, z: -168.8 },
+  { x: 45.0, z: -168.8 },
+  { x: 45.5, z: -146.5 },
+  { x: 49.0, z: -141.5 },
+  { x: 52.32, z: -141.5 },
+  { x: 52.32, z: -145.5 },
+  { x: 52.32, z: -147.2 },
+  { x: 46.2, z: -150.0 },
+  { x: 46.2, z: -190.5 },
+  { x: 4.0, z: -190.5 },
+  { x: -0.9, z: -190.5 },
   { x: -0.9, z: -220.0 },
 ];
 
@@ -540,10 +547,22 @@ export async function loadFruzerCircusEnvironment(options: {
     const lowerObjName = (obj.name || '').toLowerCase();
     const rawMats = Array.isArray(obj.material) ? obj.material : [obj.material];
 
-    // Hide flat square backdrop cards and open the single portable barricade at the East street mouth
+    // Hide flat square backdrop cards, single barricade at East mouth, and small props on East Coaster Plaza
     if (
       SKY_CARD_RE.test(lowerObjName) ||
       lowerObjName === 'sm_prop_barricade_01_9' ||
+      lowerObjName === 'sm_prop_barricade_01_18' ||
+      lowerObjName === 'sm_prop_barricade_02_33' ||
+      lowerObjName === 'sm_prop_photo_stand_01' ||
+      lowerObjName === 'sm_prop_photo_stand_02' ||
+      lowerObjName === 'sm_prop_photo_stand_03' ||
+      lowerObjName === 'sm_prop_hay_bale_round_01__2_' ||
+      lowerObjName === 'sm_prop_hay_bale_round_01__7_' ||
+      lowerObjName === 'sm_prop_hay_bale_round_01__18_' ||
+      lowerObjName === 'sm_prop_hay_bale_square_01__26_' ||
+      lowerObjName === 'sm_prop_hay_bale_square_01__27_' ||
+      lowerObjName === 'sm_prop_hay_bale_square_01__28_' ||
+      lowerObjName === 'sm_prop_hay_bale_square_01__48_' ||
       rawMats.some((m) => m && SKY_CARD_RE.test((m.name || '').toLowerCase()))
     ) {
       return;
