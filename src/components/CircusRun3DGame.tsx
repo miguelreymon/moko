@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import * as THREE from 'three';
 import {
   ArrowDown,
@@ -104,8 +104,7 @@ export type CircusAct =
   | 'OUTDOOR_MENAGERIE'
   | 'TRAMPOLINE_LAUNCH'
   | 'SKY_TIGHTROPE'
-  | 'CLOWN_PUSH_FALL'
-  | 'BIZARRE_CIRCUS_360';
+  | 'ZIPLINE_FIREWORKS';
 
 type CircusCue =
   | 'NONE'
@@ -121,8 +120,8 @@ type CircusCue =
   | 'CAN_TOSS'
   | 'TRAMPOLINE'
   | 'SKY_TIGHTROPE'
-  | 'CLOWN_PUSH_FALL'
-  | 'BIZARRE_360';
+  | 'ZIPLINE'
+  | 'PODIUM';
 
 const CIRCUS_TOTAL_METERS = 1000;
 const LANE_X = [-2.5, 0, 2.5] as const;
@@ -134,11 +133,10 @@ const ACT_DURATIONS: Record<CircusAct, number> = {
   BOSS_EXPLODE: 4.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
-  OUTDOOR_MENAGERIE: 86.0,
+  OUTDOOR_MENAGERIE: 82.9,
   TRAMPOLINE_LAUNCH: 35.0, // Completes early as soon as multi-jump bar hits 100% + mega-leap!
-  SKY_TIGHTROPE: 18.0,
-  CLOWN_PUSH_FALL: 3.4,
-  BIZARRE_CIRCUS_360: 12.5,
+  SKY_TIGHTROPE: 16.5,
+  ZIPLINE_FIREWORKS: 13.2,
 };
 
 const ACT_PROGRESS_BANDS: Record<CircusAct, [number, number]> = {
@@ -149,22 +147,8 @@ const ACT_PROGRESS_BANDS: Record<CircusAct, [number, number]> = {
   CANNON_FLY: [510, 585],
   OUTDOOR_MENAGERIE: [585, 765],
   TRAMPOLINE_LAUNCH: [765, 815],
-  SKY_TIGHTROPE: [815, 1000],
-  CLOWN_PUSH_FALL: [920, 940],
-  BIZARRE_CIRCUS_360: [940, 1000],
-};
-
-const ACT_LABELS: Record<CircusAct, string> = {
-  TENT_RUN: 'Acto 1 · Gran Carpa',
-  BOSS_PIE_BATTLE: 'Acto 2 · Batalla de Tartas',
-  BOSS_EXPLODE: 'Acto 2 · ¡Pomni Derrotada!',
-  CANNON_LOAD: 'Acto 3 · Cañón Humano',
-  CANNON_FLY: 'Acto 3 · Salida de la Carpa',
-  OUTDOOR_MENAGERIE: 'Acto 4 · Jaulas de Animales',
-  TRAMPOLINE_LAUNCH: 'Acto 5 · Colchoneta Gigante',
-  SKY_TIGHTROPE: 'Acto 6 · Cuerda en las Nubes',
-  CLOWN_PUSH_FALL: 'Acto 7 · ¡Emboscada del Payaso!',
-  BIZARRE_CIRCUS_360: 'Acto 7 · El Circo Bizarro 360°',
+  SKY_TIGHTROPE: [815, 910],
+  ZIPLINE_FIREWORKS: [910, 1000],
 };
 
 const REAR_LOOK_EVENTS = [
@@ -195,38 +179,38 @@ const FRUZER_TOUR_HIGHLIGHTS: Array<{
 }> = [
   {
     id: 'fruzer-central-entry',
-    startSec: 2.0,
-    endSec: 6.2,
+    startSec: 1.6,
+    endSec: 5.0,
     banner: '🎪 ¡GRAN AVENIDA DE LA FERIA DEL CIRCO!',
     voice: '¡Recorremos la gran avenida entre el tren y el castillo inflable!',
   },
   {
     id: 'fruzer-east-plaza',
-    startSec: 9.0,
-    endSec: 13.0,
+    startSec: 7.2,
+    endSec: 10.4,
     banner: '☕ ¡PLAZA DEL ESTE!',
     voice: '¡Giramos por la plaza del este!',
   },
   {
     id: 'fruzer-stalls-ferris',
-    startSec: 35.5,
-    endSec: 39.2,
+    startSec: 32.4,
+    endSec: 36.1,
     banner: '🎡 ¡PUESTOS DE FERIA Y GRAN NORIA!',
     voice: '¡Mira qué ambiente entre los puestos de feria y la gran noria!',
   },
   {
     id: 'fruzer-approach-booth',
-    startSec: 39.6,
-    endSec: 43.2,
-    banner: '🎯 ¡HACIA EL PUESTO DE CHAMBOULE TOUT!',
-    voice: '¡Allí delante está la caseta fija para lanzar pelotas a las tazas!',
+    startSec: 36.5,
+    endSec: 40.1,
+    banner: '🎯 ¡HACIA EL PUESTO DE MOKO CIRCUS!',
+    voice: '¡Allí delante está la caseta de Moko Circus para lanzar pelotas a las tazas!',
   },
   {
-    id: 'fruzer-swinging-chairs',
-    startSec: 56.0,
-    endSec: 62.5,
-    banner: '🎠 ¡VUELTA AL TIOVIVO Y LAS SILLAS VOLADORAS!',
-    voice: '¡Damos la vuelta al tiovivo iluminado antes de ir directos a la colchoneta!',
+    id: 'fruzer-ferris-street',
+    startSec: 52.9,
+    endSec: 59.9,
+    banner: '🎡 ¡AVENIDA DE LA GRAN NORIA ILUMINADA!',
+    voice: '¡Giramos por la calle de la gran noria antes de entrar a por la colchoneta!',
   },
 ];
 
@@ -321,7 +305,6 @@ export function CircusRun3DGame({
   const [pomniReady, setPomniReady] = useState(false);
   const [bizarreReady, setBizarreReady] = useState(false);
   const [fruzerReady, setFruzerReady] = useState(false);
-  const [bizarreDeg, setBizarreDeg] = useState(0);
   const isAutoTvDevice = isSmartTvBrowser();
 
   const [currentAct, setCurrentAct] = useState<CircusAct>('TENT_RUN');
@@ -483,8 +466,7 @@ export function CircusRun3DGame({
     setCanBallsUsed(0);
     setTrampolineChargePct(0);
     setTrampolineJumps(0);
-    setBizarreDeg(0);
-    setAltitudeM(startAct === 'SKY_TIGHTROPE' || startAct === 'CLOWN_PUSH_FALL' ? 36 : 0);
+    setAltitudeM(startAct === 'SKY_TIGHTROPE' || startAct === 'ZIPLINE_FIREWORKS' ? 36 : 0);
     setDodges(0);
     setTotalObstacles(0);
     setCombo(0);
@@ -623,13 +605,15 @@ export function CircusRun3DGame({
     const tentBgColor = new THREE.Color(0x38bdf8);
     const outdoorSkyColor = new THREE.Color(0x60a5fa);
     const fruzerSkyColor = new THREE.Color(0x74b9f7);
-    const bizarreSkyColor = new THREE.Color(0x2e1065);
-    const corridorSkyColor = new THREE.Color(0x5b21b6);
-    const tentFogColor = new THREE.Color(0xfef3c7);
+    const twilightSkyColor = new THREE.Color(0x0b1029);
+    const bizarreSkyColor = new THREE.Color(0x60a5fa);
+    const corridorSkyColor = new THREE.Color(0x74b9f7);
+    const tentFogColor = new THREE.Color(0xbfe3ff);
     const outdoorFogColor = new THREE.Color(0xbae6fd);
     const fruzerFogColor = new THREE.Color(0xa8d8fc);
-    const bizarreFogColor = new THREE.Color(0x4c1d95);
-    const corridorFogColor = new THREE.Color(0x7c3aed);
+    const twilightFogColor = new THREE.Color(0x1e1b4b);
+    const bizarreFogColor = new THREE.Color(0xa8d8fc);
+    const corridorFogColor = new THREE.Color(0xc7e6ff);
     scene.background = tentBgColor.clone();
     const sceneFog = new THREE.Fog(tentFogColor.getHex(), 52, 165);
     scene.fog = sceneFog;
@@ -764,9 +748,6 @@ export function CircusRun3DGame({
         bizarreRig = env;
         scene.add(bizarreRig.root);
         scene.add(bizarreRig.corridor.root);
-        if (actRef.current === 'BIZARRE_CIRCUS_360') {
-          bizarreRig.root.visible = true;
-        }
         setBizarreReady(true);
       })
       .catch(() => {
@@ -840,7 +821,10 @@ export function CircusRun3DGame({
             }
           }
         });
-        skyDomeRig.root.visible = currentEnvMode === 'outdoor' && Boolean(fruzerRig);
+        skyDomeRig.root.visible =
+          currentEnvMode === 'outdoor' ||
+          currentEnvMode === 'bizarre-corridor' ||
+          currentEnvMode === 'tent';
       })
       .catch(() => {
         // Keep solid sky color fallback if sky GLB fails
@@ -922,10 +906,13 @@ export function CircusRun3DGame({
     let trampMegaT = 0;
     let trampAutoWait = 0;
 
-    // Sky tightrope state (Act 6)
+    // Sky tightrope & Zipline finale state (Acts 6 & 7)
     let balanceVal = 0;
     let balanceTickAccum = 0;
     let skyWalkZ = 0;
+    let fwSpawnTimer = 0;
+    let fwBurstCount = 0;
+    let heroVictorySec = 0;
 
     // Pre-allocated math helpers (zero GC inside render loop)
     const _lookDir = new THREE.Vector3();
@@ -936,6 +923,11 @@ export function CircusRun3DGame({
     const _tmpLauncherWorld = new THREE.Vector3();
     const _tmpHitWorld = new THREE.Vector3();
     const _poleOffset = new THREE.Vector3();
+    const _zipCamLocal = new THREE.Vector3();
+    const _zipLookLocal = new THREE.Vector3();
+    const _zipCamWorld = new THREE.Vector3();
+    const _zipLookWorld = new THREE.Vector3();
+    const _zipConfettiWorld = new THREE.Vector3();
 
     const clearTentObstacles = () => {
       for (const o of world.obstacles) {
@@ -1004,7 +996,8 @@ export function CircusRun3DGame({
         fruzerRig.root.visible = useFruzerOutdoor;
       }
       if (skyDomeRig) {
-        skyDomeRig.root.visible = useFruzerOutdoor;
+        skyDomeRig.root.visible = useFruzerOutdoor || useCorridor || showTent;
+        skyDomeRig.setNightBlend(0);
       }
       if (bizarreRig) {
         bizarreRig.root.visible = showBizarre;
@@ -1041,13 +1034,13 @@ export function CircusRun3DGame({
       if (useCorridor) {
         (scene.background as THREE.Color).copy(corridorSkyColor);
         sceneFog.color.copy(corridorFogColor);
-        sceneFog.near = 75;
-        sceneFog.far = 195;
+        sceneFog.near = 115;
+        sceneFog.far = 290;
       } else if (showTent) {
         (scene.background as THREE.Color).copy(tentBgColor);
         sceneFog.color.copy(tentFogColor);
-        sceneFog.near = 48;
-        sceneFog.far = 135;
+        sceneFog.near = 90;
+        sceneFog.far = 240;
       } else if (useFruzerOutdoor) {
         (scene.background as THREE.Color).copy(fruzerSkyColor);
         sceneFog.color.copy(fruzerFogColor);
@@ -1081,6 +1074,8 @@ export function CircusRun3DGame({
       outdoor.trampoline.root.visible = false;
       outdoor.skyTightrope.root.visible = false;
       outdoor.skyTightrope.ambushClown.root.visible = false;
+      outdoor.ziplineFinale.reset();
+      skyDomeRig?.setNightBlend(0);
       if (knifeShowRig) {
         knifeShowRig.throwerStage.visible = false;
         knifeShowRig.wheelStage.visible = false;
@@ -1229,8 +1224,43 @@ export function CircusRun3DGame({
         }
       }
 
-      // Idle preview before starting
+      // Idle preview before starting OR living Podium + Fireworks finale behind FINISHED overlay!
       if (phaseRef.current !== 'PLAYING') {
+        if (phaseRef.current === 'FINISHED' && actRef.current === 'ZIPLINE_FIREWORKS') {
+          heroVictorySec += dt;
+          fruzerRig?.updateAnimations(heroVictorySec + 10, 1);
+          outdoor.ziplineFinale.updateHeroVictory(heroVictorySec + 8, 1);
+          outdoor.ziplineFinale.updateFireworks(dt, heroVictorySec + 10);
+          fwSpawnTimer -= dt;
+          if (fwSpawnTimer <= 0) {
+            fwSpawnTimer = 0.85;
+            fwBurstCount += 1;
+            const podPos = outdoor.ziplineFinale.podiumLocalPos;
+            const spreadX = ((fwBurstCount % 5) - 2) * 14 + (Math.random() - 0.5) * 6;
+            const burstY = 17 + (fwBurstCount % 3) * 6;
+            const burstZ = podPos.z + 32 + (fwBurstCount % 3) * 18;
+            outdoor.ziplineFinale.spawnFireworkBurst(spreadX, burstY, burstZ, fwBurstCount);
+          }
+          for (const c of world.confetti) {
+            if (!c.active) continue;
+            c.age += dt;
+            if (c.age >= c.life) {
+              c.active = false;
+              c.mesh.visible = false;
+              continue;
+            }
+            c.vy -= 9.5 * dt;
+            c.mesh.position.x += c.vx * dt;
+            c.mesh.position.y += c.vy * dt;
+            c.mesh.position.z += c.vz * dt;
+            c.mesh.rotation.x += c.rx * dt;
+            c.mesh.rotation.y += c.ry * dt;
+          }
+          renderFrame();
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
+
         const previewBizarre = circusVariantRef.current === 'bizarre-corridor';
         setEnvironmentMode(previewBizarre ? 'bizarre-corridor' : 'tent');
         runCycle += dt * 2.8;
@@ -2005,18 +2035,18 @@ export function CircusRun3DGame({
       //        + FAIRGROUND RUN + FIXED CHAMBOULE TOUT BOOTH -> TRAMPOLINE
       // =========================================================================
       else if (act === 'OUTDOOR_MENAGERIE') {
-        const T_SPIN1_START = 15.5;
-        const T_KNIVES_START = 16.7;
+        const T_SPIN1_START = 12.4;
+        const T_KNIVES_START = 13.6;
         const KNIFE_SLOT_SEC = 2.2;
-        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 27.7s
-        const T_WHEEL_REVEAL = 28.85;
-        const T_WHEEL_EXIT = 32.65;
-        const T_CAM_RESUME = 33.95;
-        const T_BOOTH_START = 44.45; // Approach South-Central Plaza BEFORE swinging chairs ("tiovivo") loop!
-        const RUN3_DURATION_SEC = 21.0; // Bypass booth -> 360° tiovivo loop -> straight through Clown Face to trampoline!
-        const STOP_KNIFE_FRAC = 0.23; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
+        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 24.6s
+        const T_WHEEL_REVEAL = 25.75;
+        const T_WHEEL_EXIT = 29.55;
+        const T_CAM_RESUME = 30.85;
+        const T_BOOTH_START = 41.35; // Approach South-Central Plaza BEFORE East Ferris Wheel street loop!
+        const RUN3_DURATION_SEC = 18.8; // Bypass booth -> East Ferris Wheel street -> straight through Clown Face to trampoline!
+        const STOP_KNIFE_FRAC = 0.2487; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
         const EXIT_ADVANCE_FRAC = 0.015;
-        const STOP_BOOTH_FRAC = 0.485; // Spacious South-Central plaza well ahead of Clown Face & before tiovivo!
+        const STOP_BOOTH_FRAC = 0.5339; // Spacious South-Central plaza right at Chamboule Tout Booth (-2, -145)!
         const BOOTH_WORLD_X = -2.0;
         const BOOTH_WORLD_Z = -149.5;
         const BOOTH_WORLD_YAW = 0;
@@ -2104,7 +2134,7 @@ export function CircusRun3DGame({
 
         const isAnyRunning = isRunningPart1 || isRunningPart2 || isRunningPart3;
         if (isAnyRunning || isWheelExit) {
-          runCycle += dt * (isWheelExit ? 6.5 : 11.4);
+          runCycle += dt * (isWheelExit ? 6.5 : isRunningPart1 ? 13.7 : 11.4);
         }
 
         let fruzerCurvature = 0;
@@ -2191,8 +2221,8 @@ export function CircusRun3DGame({
             laneIdx = 1;
             duckTimer = 0;
             audioRef.current?.playCameraWhip();
-            setSpecialBanner('🎠 ¡VUELTA AL TIOVIVO Y DIRECTO A LA COLCHONETA!');
-            audioRef.current?.speak('¡Genial! ¡Damos la vuelta al tiovivo y vamos directos a la colchoneta gigante!', true);
+            setSpecialBanner('🎡 ¡POR LA CALLE DE LA GRAN NORIA HACIA LA COLCHONETA!');
+            audioRef.current?.speak('¡Genial! ¡Recorremos la calle de la gran noria y vamos directos a la colchoneta gigante!', true);
           }
 
           if (fruzerRig) {
@@ -2509,9 +2539,9 @@ export function CircusRun3DGame({
             canBoothDoneAtSec = -1;
             setCanBallsUsed(0);
             audioRef.current?.playClownHonk();
-            setSpecialBanner('🎯 ¡CHAMBOULE TOUT! · ¡LANZA 3 BOLAS A LAS TAZAS!');
+            setSpecialBanner('🎯 ¡MOKO CIRCUS! · ¡DISPARA A LOS BOTES!');
             audioRef.current?.speak(
-              '¡Mira el puesto de Chamboule Tout! ¡Lanza tres bolas con la máquina para derribar todas las tazas!',
+              '¡Mira la caseta de Moko Circus! ¡Lanza tres bolas con la máquina para derribar todos los botes!',
               true,
             );
           }
@@ -2838,6 +2868,11 @@ export function CircusRun3DGame({
           outdoor.skyTightrope.root.visible = true;
           outdoor.skyTightrope.root.position.set(0, 0, 0);
           outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
+          outdoor.ziplineFinale.reset();
+          outdoor.ziplineFinale.root.visible = true;
+          outdoor.ziplineFinale.root.position.set(0, 0, 0);
+          outdoor.ziplineFinale.root.rotation.y = fruzerRig ? Math.PI : 0;
+          outdoor.ziplineFinale.updateTrolleyAt(0, actT);
           world.tightropeStage.root.visible = false;
           world.tightropeStage.balancePole.visible = true;
           if (fruzerRig) {
@@ -2851,7 +2886,7 @@ export function CircusRun3DGame({
           setSpecialBanner('🎪 ¡CUERDA FLOJA SOBRE TODO EL CIRCO! · 36M · ¡BRAZOS EN CRUZ!');
           audioRef.current?.playCameraWhip();
           audioRef.current?.speak(
-            '¡Estás sobre todo el circo iluminado! ¡Abre los brazos en cruz y cruza la cuerda hasta el final!',
+            '¡Estás sobre todo el circo iluminado! ¡Abre los brazos en cruz y cruza la cuerda hasta la tirolina!',
             true,
           );
         }
@@ -2861,12 +2896,13 @@ export function CircusRun3DGame({
         const hY = outdoor.skyTightrope.heightY;
         const farZ = outdoor.skyTightrope.farTowerZ;
 
-        // Walk progressively across the fixed sky chasm toward the far tower!
+        // Walk progressively across the fixed sky chasm toward the far tower & zipline arch!
         skyWalkZ = THREE.MathUtils.lerp(1.5, farZ + 6.2, frac);
         runCycle += dt * 6.2;
 
-        // No ambush clown at end of tightrope: reach the Golden Finish Arch cleanly
+        // No ambush clown at end of tightrope: reach the Golden Finish Arch & Giant Zipline cleanly
         outdoor.skyTightrope.ambushClown.root.visible = false;
+        outdoor.ziplineFinale.updateTrolleyAt(0, actT);
 
         // Drift clouds gently below the wire!
         for (let i = 0; i < outdoor.skyTightrope.clouds.length; i++) {
@@ -2905,6 +2941,202 @@ export function CircusRun3DGame({
 
         if (actT >= ACT_DURATIONS.SKY_TIGHTROPE) {
           world.tightropeStage.balancePole.visible = false;
+          transitionToAct('ZIPLINE_FIREWORKS', 0);
+        }
+      }
+
+      // =========================================================================
+      // ACT 7: GIANT ZIPLINE DIVE OVER ILLUMINATED FAIRGROUND + FIREWORKS -> PODIUM!
+      // =========================================================================
+      else if (act === 'ZIPLINE_FIREWORKS') {
+        const T_GRAB_END = 0.65;
+        const T_RIDE_END = 6.75;
+        const T_ORBIT_END = 7.75;
+        const T_FINALE_END = ACT_DURATIONS.ZIPLINE_FIREWORKS;
+
+        if (justEntered) {
+          setEnvironmentMode('outdoor');
+          animateFrontBoss(actT, false, -40);
+          world.tightropeStage.balancePole.visible = false;
+          outdoor.trampoline.root.visible = false;
+          outdoor.skyTightrope.root.visible = true;
+          outdoor.skyTightrope.root.position.set(0, 0, 0);
+          outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
+          outdoor.skyTightrope.ambushClown.root.visible = false;
+          outdoor.ziplineFinale.reset();
+          outdoor.ziplineFinale.root.visible = true;
+          outdoor.ziplineFinale.root.position.set(0, 0, 0);
+          outdoor.ziplineFinale.root.rotation.y = fruzerRig ? Math.PI : 0;
+          outdoor.ziplineFinale.root.updateMatrixWorld(true);
+          if (fruzerRig) {
+            fruzerRig.root.position.set(0, 0, 0);
+            fruzerRig.applyTourProgress(1.0);
+            fruzerRig.root.rotation.y = 0;
+          }
+          fwSpawnTimer = 0.25;
+          fwBurstCount = 0;
+          heroVictorySec = 0;
+          setSpecialBanner('⚡ ¡TIROLINA GIGANTE SOBRE LA FERIA ILUMINADA!');
+          audioRef.current?.playZiplineRide();
+          audioRef.current?.speak(
+            '¡Agarra la tirolina gigante! ¡Bajamos en picado entre fuegos artificiales hasta el podio!',
+            true,
+          );
+          triggerFlash('good', 240);
+        }
+
+        // Smoothly darken sky into glowing carnival twilight so fairground neons & fireworks dazzle!
+        const twilight = THREE.MathUtils.smoothstep(actT, 0.1, 2.2);
+        const daySky = fruzerRig ? fruzerSkyColor : outdoorSkyColor;
+        const dayFog = fruzerRig ? fruzerFogColor : outdoorFogColor;
+        (scene.background as THREE.Color).copy(daySky).lerp(twilightSkyColor, twilight);
+        sceneFog.color.copy(dayFog).lerp(twilightFogColor, twilight);
+        sceneFog.near = THREE.MathUtils.lerp(155, 195, twilight);
+        sceneFog.far = THREE.MathUtils.lerp(420, 490, twilight);
+        skyDomeRig?.setNightBlend(twilight);
+
+        if (fruzerRig) {
+          hemiLight.intensity = THREE.MathUtils.lerp(isUltra4k ? 1.58 : 1.92, isUltra4k ? 0.88 : 1.15, twilight);
+          sunLight.intensity = THREE.MathUtils.lerp(isUltra4k ? 1.65 : 2.15, isUltra4k ? 0.65 : 0.92, twilight);
+          fruzerRig.updateAnimations(actT + 10, twilight);
+        }
+
+        // Continuous colorful 3D fireworks bursting across the fairground & podium skyline!
+        fwSpawnTimer -= dt;
+        if (fwSpawnTimer <= 0 && actT >= 0.4) {
+          fwBurstCount += 1;
+          const isPodiumView = actT >= T_RIDE_END - 0.3;
+          fwSpawnTimer = isPodiumView ? 0.68 : 0.56;
+          if (!isPodiumView) {
+            const rideProg = THREE.MathUtils.clamp((actT - T_GRAB_END) / (T_RIDE_END - T_GRAB_END), 0, 1);
+            const sideSign = fwBurstCount % 2 === 0 ? 1 : -1;
+            const fwX = sideSign * (14 + (fwBurstCount % 3) * 9);
+            const fwY = THREE.MathUtils.lerp(36, 18, rideProg) + (fwBurstCount % 3) * 5;
+            const fwZ = THREE.MathUtils.lerp(-95, -210, rideProg) - 18;
+            outdoor.ziplineFinale.spawnFireworkBurst(fwX, fwY, fwZ, fwBurstCount);
+          } else {
+            const podPos = outdoor.ziplineFinale.podiumLocalPos;
+            const spreadX = ((fwBurstCount % 5) - 2) * 14 + (Math.random() - 0.5) * 6;
+            const fwY = 17 + (fwBurstCount % 3) * 6;
+            const fwZ = podPos.z + 34 + (fwBurstCount % 3) * 18;
+            outdoor.ziplineFinale.spawnFireworkBurst(spreadX, fwY, fwZ, fwBurstCount);
+          }
+          audioRef.current?.playFireworkBurst();
+        }
+        outdoor.ziplineFinale.updateFireworks(dt, actT);
+
+        // Keep clouds drifting slowly below during upper flight
+        for (let i = 0; i < outdoor.skyTightrope.clouds.length; i++) {
+          const cl = outdoor.skyTightrope.clouds[i];
+          cl.position.x += Math.sin(actT * 0.4 + i) * dt * 0.85;
+        }
+
+        const zf = outdoor.ziplineFinale;
+        zf.root.updateMatrixWorld(true);
+
+        if (actT < T_GRAB_END) {
+          // Phase 7A: Latch onto the Golden Arch Zipline Trolley!
+          const grabF = THREE.MathUtils.smoothstep(actT, 0, T_GRAB_END);
+          zf.trolleyGroup.visible = true;
+          zf.heroRig.root.visible = false;
+          zf.podiumLight.intensity = 2;
+          zf.updateTrolleyAt(0, actT);
+          zf.getCablePointAt(0, _zipCamLocal);
+          _zipCamLocal.y -= THREE.MathUtils.lerp(1.4, 1.05, grabF);
+          _zipCamLocal.z += THREE.MathUtils.lerp(4.2, 0.62, grabF);
+          _zipLookLocal.copy(zf.endAnchorLocalPos);
+          nextCue = 'ZIPLINE';
+          targetFov = THREE.MathUtils.lerp(72, 78, grabF);
+          camRoll = 0;
+          curAltitudeM = outdoor.skyTightrope.heightY;
+        } else if (actT < T_RIDE_END) {
+          // Phase 7B: Thrilling Steep Dive over the ENTIRE Illuminated Fairground!
+          const rideU = THREE.MathUtils.clamp((actT - T_GRAB_END) / (T_RIDE_END - T_GRAB_END), 0, 1);
+          const easedU = rideU * rideU * 0.25 + rideU * 0.75;
+          zf.trolleyGroup.visible = true;
+          zf.heroRig.root.visible = false;
+          zf.podiumLight.intensity = THREE.MathUtils.lerp(2, 12, rideU);
+          zf.updateTrolleyAt(easedU, actT);
+          zf.getCablePointAt(easedU, _zipCamLocal);
+          _zipCamLocal.y -= 1.06;
+          _zipCamLocal.z += 0.62;
+
+          zf.getCablePointAt(Math.min(1, easedU + 0.22), _zipLookLocal);
+          _zipLookLocal.y -= 1.6;
+          nextCue = 'ZIPLINE';
+          targetFov = 78 + Math.sin(rideU * Math.PI) * 9;
+          camRoll = Math.sin(rideU * Math.PI * 3) * 0.045;
+          cameraShake = Math.max(cameraShake, 0.045);
+          curAltitudeM = Math.max(0, Math.round(_zipCamLocal.y));
+        } else if (actT < T_ORBIT_END) {
+          // Phase 7C: Touch down onto Winner's Podium & Swing around to Hero View!
+          const orbF = THREE.MathUtils.smoothstep(actT, T_RIDE_END, T_ORBIT_END);
+          if (!triggeredEventsRef.current.has('zipline-podium-land')) {
+            triggeredEventsRef.current.add('zipline-podium-land');
+            audioRef.current?.playVictoryFanfare();
+            triggerFlash('good', 260);
+            _zipConfettiWorld.set(zf.podiumLocalPos.x, 3.0, zf.podiumLocalPos.z);
+            zf.root.localToWorld(_zipConfettiWorld);
+            world.spawnConfetti(_zipConfettiWorld.x, _zipConfettiWorld.y, _zipConfettiWorld.z, 55);
+            setSpecialBanner('🏆 ¡EN EL PODIO CON EL TROFEO! · ¡CAMPEÓN DEL CIRCO!');
+            audioRef.current?.speak(
+              '¡Aterrizaje perfecto en el podio con tu trofeo! ¡Eres el campeón del Gran Circo Loco!',
+              true,
+            );
+          }
+
+          zf.trolleyGroup.visible = false;
+          zf.podiumLight.intensity = 16;
+          zf.updateHeroVictory(actT, orbF);
+
+          const ang = orbF * Math.PI;
+          const radius = THREE.MathUtils.lerp(2.4, 4.4, orbF);
+          _zipCamLocal.set(
+            zf.podiumLocalPos.x + Math.sin(ang) * radius * 1.15,
+            THREE.MathUtils.lerp(3.5, 2.85, orbF),
+            zf.podiumLocalPos.z + Math.cos(ang) * radius,
+          );
+          _zipLookLocal.set(zf.podiumLocalPos.x + 0.18, 2.45, zf.podiumLocalPos.z);
+          nextCue = 'PODIUM';
+          targetFov = THREE.MathUtils.lerp(78, 62, orbF);
+          camRoll = 0;
+          curAltitudeM = 0;
+        } else {
+          // Phase 7D: Camera Pulls Back & Up revealing Happy Blue Hero + Trophy + Illuminated Fairground & Fireworks!
+          const pullF = THREE.MathUtils.smoothstep(actT, T_ORBIT_END, T_FINALE_END);
+          zf.trolleyGroup.visible = false;
+          zf.podiumLight.intensity = 18;
+          zf.updateHeroVictory(actT, 1);
+
+          _zipCamLocal.set(
+            zf.podiumLocalPos.x + Math.sin(pullF * Math.PI * 0.5) * 1.45,
+            THREE.MathUtils.lerp(2.85, 5.15, pullF),
+            zf.podiumLocalPos.z - THREE.MathUtils.lerp(4.4, 11.8, pullF),
+          );
+          _zipLookLocal.set(zf.podiumLocalPos.x + 0.25, THREE.MathUtils.lerp(2.45, 2.95, pullF), zf.podiumLocalPos.z);
+          nextCue = 'PODIUM';
+          targetFov = THREE.MathUtils.lerp(62, 58, pullF);
+          camRoll = 0;
+          curAltitudeM = 0;
+        }
+
+        _zipCamWorld.copy(_zipCamLocal);
+        zf.root.localToWorld(_zipCamWorld);
+        _zipLookWorld.copy(_zipLookLocal);
+        zf.root.localToWorld(_zipLookWorld);
+
+        camTargetX = _zipCamWorld.x;
+        camTargetY = _zipCamWorld.y;
+        camTargetZ = _zipCamWorld.z;
+        // Snap smoothly at fast zipline speeds so handlebars stay locked cleanly in front of lens
+        if (actT >= T_GRAB_END && actT < T_RIDE_END) {
+          camera.position.copy(_zipCamWorld);
+        }
+        _customLookTarget.copy(_zipLookWorld);
+        customLookTarget = _customLookTarget;
+        wantCamYaw = Math.atan2(_zipLookWorld.x - _zipCamWorld.x, -(_zipLookWorld.z - _zipCamWorld.z));
+
+        if (actT >= T_FINALE_END) {
           phaseRef.current = 'FINISHED';
           setPhase('FINISHED');
           setActiveCue('NONE');
@@ -2913,7 +3145,9 @@ export function CircusRun3DGame({
           audioRef.current?.stopMusic();
           audioRef.current?.playVictoryFanfare();
           triggerFlash('good', 280);
-          world.spawnConfetti(0, hY + 3.0, fruzerRig ? -(farZ + 3) : farZ + 3, 60);
+          _zipConfettiWorld.set(zf.podiumLocalPos.x, 3.2, zf.podiumLocalPos.z);
+          zf.root.localToWorld(_zipConfettiWorld);
+          world.spawnConfetti(_zipConfettiWorld.x, _zipConfettiWorld.y, _zipConfettiWorld.z, 65);
           if (!recordedFinishRef.current) {
             recordedFinishRef.current = true;
             recordMokoGameResult({
@@ -2931,175 +3165,8 @@ export function CircusRun3DGame({
         }
       }
 
-      // =========================================================================
-      // ACT 7A: AMBUSH CLOWN SHOVES YOU OFF THE TIGHTROPE -> DRAMATIC FALL!
-      // =========================================================================
-      else if (act === 'CLOWN_PUSH_FALL') {
-        const hY = outdoor.skyTightrope.heightY;
-        const farZ = outdoor.skyTightrope.farTowerZ;
-        const ac = outdoor.skyTightrope.ambushClown;
-
-        if (justEntered) {
-          setEnvironmentMode('outdoor');
-          outdoor.skyTightrope.root.visible = true;
-          outdoor.skyTightrope.root.position.set(0, 0, 0);
-          outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
-          if (fruzerRig) {
-            fruzerRig.root.position.set(0, 0, 0);
-            fruzerRig.applyTourProgress(1.0);
-            fruzerRig.root.rotation.y = 0;
-          }
-          ac.root.visible = true;
-          ac.root.position.set(0, hY, farZ + 3.4);
-          skyWalkZ = farZ + 6.2;
-          setSpecialBanner('🤡 ¡EL PAYASO TE EMPUJA DE LA CUERDA!');
-          audioRef.current?.playClownHonk();
-          audioRef.current?.speak('¡Oh no! ¡El payaso te ha empujado! ¡Te caes!', true);
-        }
-        fruzerRig?.updateAnimations(actT);
-
-        wantCamYaw = fruzerRig ? Math.PI : 0;
-        nextCue = 'CLOWN_PUSH_FALL';
-        const pushPhaseEnd = 0.92;
-
-        if (actT < pushPhaseEnd) {
-          // Clown lunges right up to your face and shoves BOTH giant white gloves forward!
-          const u = actT / pushPhaseEnd;
-          const lunge = THREE.MathUtils.smoothstep(u, 0.15, 0.85);
-          ac.root.position.set(0, hY + Math.sin(u * Math.PI) * 0.45, THREE.MathUtils.lerp(farZ + 3.4, farZ + 4.9, lunge));
-          ac.leftArm.position.z = 0.15 + lunge * 1.15;
-          ac.rightArm.position.z = 0.15 + lunge * 1.15;
-          ac.head.rotation.z = Math.sin(actT * 18) * 0.28;
-
-          if (u > 0.6 && !triggeredEventsRef.current.has('clown-shove-impact')) {
-            triggeredEventsRef.current.add('clown-shove-impact');
-            cameraShake = 0.72;
-            triggerFlash('bonk', 280);
-            audioRef.current?.playBonkSplat();
-          }
-
-          camTargetX = 0;
-          camTargetY = hY + 1.85;
-          camTargetZ = fruzerRig ? -(skyWalkZ + lunge * 0.8) : skyWalkZ + lunge * 0.8;
-          lookPitchY = hY + 1.95; // Look right at the cheeky clown shoving you!
-          camRoll = lunge * 0.24;
-          targetFov = 74;
-          curAltitudeM = hY;
-        } else {
-          // PLUMMETING DOWN FROM 28M INTO THE BIZARRE CIRCUS!
-          if (!triggeredEventsRef.current.has('clown-fall-whistle')) {
-            triggeredEventsRef.current.add('clown-fall-whistle');
-            world.tightropeStage.balancePole.visible = false;
-            audioRef.current?.playCartoonFallWhistle();
-            setSpecialBanner('😱 ¡CAYENDO AL VACÍO!');
-          }
-
-          const fallFrac = Math.min(1, (actT - pushPhaseEnd) / (ACT_DURATIONS.CLOWN_PUSH_FALL - pushPhaseEnd));
-          const accel = fallFrac * fallFrac;
-          const curY = THREE.MathUtils.lerp(hY + 1.85, 1.8, accel);
-
-          camTargetX = Math.sin(fallFrac * Math.PI * 2) * 0.85;
-          camTargetY = curY;
-          camTargetZ = fruzerRig
-            ? -(skyWalkZ + 1.2 + fallFrac * 4.5)
-            : skyWalkZ + 1.2 + fallFrac * 4.5;
-          lookPitchY = curY - 11.5; // Looking downward as the ground rushes up!
-          camRoll = Math.sin(fallFrac * Math.PI * 2.5) * 0.45;
-          targetFov = THREE.MathUtils.lerp(74, 92, accel);
-          curAltitudeM = Math.max(0, Math.round(curY));
-
-          if (fallFrac >= 0.86 && !triggeredEventsRef.current.has('bizarre-portal-flash')) {
-            triggeredEventsRef.current.add('bizarre-portal-flash');
-            triggerFlash('cream', 360);
-          }
-        }
-
-        if (actT >= ACT_DURATIONS.CLOWN_PUSH_FALL) {
-          world.tightropeStage.balancePole.visible = false;
-          ac.root.visible = false;
-          transitionToAct('BIZARRE_CIRCUS_360', 0);
-        }
-      }
-
-      // =========================================================================
-      // ACT 7B: LAND INSIDE public/bizzare_circus_environment.glb + SLOW 360° TOUR!
-      // =========================================================================
-      else if (act === 'BIZARRE_CIRCUS_360') {
-        const eyeY = bizarreRig?.eyeHeight ?? 4.2;
-
-        if (justEntered) {
-          setEnvironmentMode('bizarre');
-          animateFrontBoss(actT, false, -40);
-          world.tightropeStage.balancePole.visible = false;
-          world.humanCannon.root.visible = false;
-          world.rearChaser.root.visible = false;
-          outdoor.skyTightrope.root.visible = false;
-          outdoor.skyTightrope.root.rotation.y = 0;
-          outdoor.trampoline.root.visible = false;
-          currentCamYaw = 0;
-          currentCamRoll = 0;
-          camera.position.set(0, eyeY + 1.6, 0);
-          setBizarreDeg(0);
-          setSpecialBanner('🌀 ¡EL CIRCO BIZARRO! · GIRANDO 360°');
-          audioRef.current?.playBizarreLanding();
-          audioRef.current?.speak('¡Guau! ¡Has caído en el Circo Bizarro! Mira todo a tu alrededor.', true);
-          cameraShake = 0.35;
-        }
-
-        if (bizarreRig && !bizarreRig.root.visible) {
-          bizarreRig.root.visible = true;
-        }
-        bizarreRig?.updateBulbs(actT);
-
-        // Gentle soft landing cushion in first 0.7s, then slow majestic 360° panoramic turn!
-        const landBounce = actT < 0.7 ? Math.sin((1 - actT / 0.7) * Math.PI) * 1.1 : 0;
-        const spinFrac = THREE.MathUtils.clamp((actT - 0.5) / (ACT_DURATIONS.BIZARRE_CIRCUS_360 - 0.9), 0, 1);
-        const smoothSpin = THREE.MathUtils.smootherstep(spinFrac, 0, 1);
-        const targetAngle = smoothSpin * Math.PI * 2;
-
-        camTargetX = 0;
-        camTargetY = eyeY + landBounce;
-        camTargetZ = 0;
-        wantCamYaw = targetAngle;
-        currentCamYaw = targetAngle; // Exact linear/smooth full 360° rotation with zero lag!
-        lookPitchY = eyeY + 1.5 + Math.sin(smoothSpin * Math.PI * 2) * 2.1;
-        camRoll = 0;
-        targetFov = 72;
-        curAltitudeM = 0;
-        nextCue = 'BIZARRE_360';
-
-        if (actT >= ACT_DURATIONS.BIZARRE_CIRCUS_360) {
-          phaseRef.current = 'FINISHED';
-          setPhase('FINISHED');
-          setActiveCue('NONE');
-          setSpecialBanner(null);
-          setBizarreDeg(360);
-          setMeters(CIRCUS_TOTAL_METERS);
-          audioRef.current?.stopMusic();
-          audioRef.current?.playVictoryFanfare();
-          audioRef.current?.speak('¡ENHORABUENA! ¡Has completado todo el Gran Circo Loco!', true);
-          world.spawnConfetti(0, eyeY + 2.0, -5, 55);
-          if (!recordedFinishRef.current) {
-            recordedFinishRef.current = true;
-            recordMokoGameResult({
-              game:
-                circusVariantRef.current === 'bizarre-corridor'
-                  ? 'circus-bizarre-3d'
-                  : 'circus-run-3d',
-              score: dodgesRef.current * 25 + piesHitRef.current * 40,
-              playerCount: 1,
-            });
-          }
-          renderFrame();
-          rafId = requestAnimationFrame(tick);
-          return;
-        }
-      }
-
-      // Smoothly apply camera position, yaw (rear 180°, side glances, or exact 360° Bizarre spin!), pitch, roll & FOV
-      if (act !== 'BIZARRE_CIRCUS_360') {
-        currentCamYaw = THREE.MathUtils.damp(currentCamYaw, wantCamYaw, 8.5, dt);
-      }
+      // Smoothly apply camera position, yaw, pitch, roll & FOV
+      currentCamYaw = THREE.MathUtils.damp(currentCamYaw, wantCamYaw, 8.5, dt);
       camera.position.x = THREE.MathUtils.damp(camera.position.x, camTargetX, 10, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, camTargetY, 10, dt);
       camera.position.z = THREE.MathUtils.damp(camera.position.z, camTargetZ, 10, dt);
@@ -3179,10 +3246,6 @@ export function CircusRun3DGame({
         if (actRef.current === 'SKY_TIGHTROPE') {
           setBalanceMeter(Math.round(balanceVal * 100) / 100);
           setArmsCrossOk(armsCrossNow);
-        }
-        if (actRef.current === 'BIZARRE_CIRCUS_360') {
-          const deg = Math.min(360, Math.round((currentCamYaw / (Math.PI * 2)) * 360));
-          setBizarreDeg((p) => (p === deg ? p : deg));
         }
       }
 
@@ -3271,17 +3334,17 @@ export function CircusRun3DGame({
       {/* 3D WebGL Viewport */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Speed lines around edges during fast running, falling & cannon flight */}
+      {/* Speed lines around edges during fast running, falling, zipline & cannon flight */}
       {phase === 'PLAYING' &&
         activeCue !== 'SKY_TIGHTROPE' &&
         activeCue !== 'PIE_BATTLE' &&
-        activeCue !== 'BIZARRE_360' && (
+        activeCue !== 'PODIUM' && (
           <div
             aria-hidden="true"
             className={`pointer-events-none absolute inset-0 z-10 ${
               activeCue === 'CANNON_FLY' ||
               activeCue === 'TRAMPOLINE' ||
-              activeCue === 'CLOWN_PUSH_FALL'
+              activeCue === 'ZIPLINE'
                 ? 'opacity-55'
                 : 'opacity-26'
             }`}
@@ -3310,68 +3373,95 @@ export function CircusRun3DGame({
         />
       )}
 
-      {/* TOP PROGRESS BAR + DISTANCE METER + CLEAN ACT TEXT */}
+      {/* TOP PROGRESS BAR ONLY */}
       {phase === 'PLAYING' && (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 px-4 sm:px-8 pt-4 sm:pt-5">
-          <div className="max-w-4xl mx-auto space-y-1.5">
-            <div className="flex items-center gap-4">
-              <div className="relative flex-1 h-5 sm:h-6 rounded-full bg-slate-900/75 border-[3px] border-blue-600 shadow-lg overflow-visible">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 transition-[width] duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
-                <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-[left] duration-150 drop-shadow-[0_3px_0_rgba(15,23,42,0.75)]"
-                  style={{ left: `${progressPct}%` }}
-                >
-                  <BlueHudHead className="w-12 h-10 sm:w-14 sm:h-12" />
-                </div>
-                <div className="absolute -right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-blue-600 border-2 border-yellow-300 flex items-center justify-center shadow-lg">
-                  <Flag className="w-4 h-4 text-yellow-300 fill-yellow-300" />
-                </div>
+          <div className="max-w-4xl mx-auto">
+            <div className="relative h-5 sm:h-6 rounded-full bg-slate-900/75 border-[3px] border-blue-600 shadow-lg overflow-visible">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 transition-[width] duration-150"
+                style={{ width: `${progressPct}%` }}
+              />
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-[left] duration-150 drop-shadow-[0_3px_0_rgba(15,23,42,0.75)]"
+                style={{ left: `${progressPct}%` }}
+              >
+                <BlueHudHead className="w-12 h-10 sm:w-14 sm:h-12" />
               </div>
-
-              <div className="font-mono tabular-nums text-2xl sm:text-4xl font-black text-yellow-300 drop-shadow-[0_3px_0_rgba(15,23,42,0.95)] shrink-0">
-                {meters}M
+              <div className="absolute -right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-blue-600 border-2 border-yellow-300 flex items-center justify-center shadow-lg">
+                <Flag className="w-4 h-4 text-yellow-300 fill-yellow-300" />
               </div>
-            </div>
-
-            <div className="flex items-center justify-between text-xs sm:text-sm font-bold text-white drop-shadow-[0_2px_2px_rgba(15,23,42,0.95)] px-1">
-              <span>
-                {currentAct === 'TENT_RUN' && circusVariant === 'bizarre-corridor'
-                  ? 'Acto 1 · Circo Bizarro Recorrido'
-                  : currentAct === 'OUTDOOR_MENAGERIE' && fruzerReady
-                    ? 'Acto 4 · Feria del Circo'
-                    : ACT_LABELS[currentAct]}
-              </span>
-              {altitudeM >= 5 && (
-                <span className="font-mono tabular-nums text-yellow-300">
-                  ALTURA: {altitudeM}M
-                </span>
-              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* ACT 2: GIANT POMNI BOSS HP BAR (PIE BATTLE!) */}
+      {/* ACT 2: GIANT POMNI BOSS HP BAR (GLOSSY HEART + GOLDEN BEZEL + GREEN FILL) */}
       {phase === 'PLAYING' && currentAct === 'BOSS_PIE_BATTLE' && (
         <>
-          <div className="pointer-events-none absolute inset-x-0 top-20 sm:top-24 z-30 flex justify-center px-4">
-            <div className="w-full max-w-xl rounded-2xl bg-slate-950/90 border-2 border-rose-400 px-5 py-3 shadow-2xl">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="font-display text-base sm:text-xl font-black text-rose-300">
-                  POMNI GIGANTE · ENERGÍA
-                </span>
-                <span className="font-mono tabular-nums text-base sm:text-xl font-black text-yellow-300">
-                  {bossHp}%
-                </span>
-              </div>
-              <div className="w-full h-5 rounded-full bg-slate-800 border-2 border-white/20 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-amber-400 transition-[width] duration-150"
-                  style={{ width: `${bossHp}%` }}
+          <div className="pointer-events-none absolute inset-x-0 top-14 sm:top-16 z-30 flex justify-center px-6">
+            <div
+              role="progressbar"
+              aria-valuenow={bossHp}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`Energía de Pomni Gigante: ${bossHp}%`}
+              className="relative flex items-center w-full max-w-xl"
+            >
+              {/* Overlapping glossy 3D red heart */}
+              <svg
+                viewBox="0 0 64 58"
+                aria-hidden="true"
+                className="relative z-10 w-12 h-11 sm:w-14 sm:h-12 -mr-4 sm:-mr-5 shrink-0 drop-shadow-[0_4px_6px_rgba(0,0,0,0.6)]"
+              >
+                <defs>
+                  <linearGradient id="bossHeartGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+                    <stop offset="0%" stopColor="#ff8fa3" />
+                    <stop offset="28%" stopColor="#ff2e38" />
+                    <stop offset="72%" stopColor="#dc0e19" />
+                    <stop offset="100%" stopColor="#7f080e" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M32 54 C30 52 4 36 4 18 C4 8.5 11.5 2 20.5 2 C26.2 2 30.2 5.2 32 8.8 C33.8 5.2 37.8 2 43.5 2 C52.5 2 60 8.5 60 18 C60 36 34 52 32 54 Z"
+                  fill="url(#bossHeartGrad)"
+                  stroke="#7f080e"
+                  strokeWidth="1.8"
                 />
+                <ellipse
+                  cx="17.5"
+                  cy="14.5"
+                  rx="6.2"
+                  ry="3.6"
+                  transform="rotate(-28 17.5 14.5)"
+                  fill="rgba(255,255,255,0.72)"
+                />
+                <circle cx="12" cy="21" r="2.2" fill="rgba(255,255,255,0.55)" />
+              </svg>
+
+              {/* Golden metallic bevel frame + recessed warm brown groove + glossy green fill */}
+              <div className="flex-1 h-7 sm:h-8 rounded-full p-[3.5px] bg-gradient-to-b from-yellow-200 via-amber-400 to-amber-700 shadow-[0_5px_14px_rgba(0,0,0,0.65)]">
+                <div className="relative w-full h-full rounded-full p-[2px] bg-gradient-to-b from-[#3d1504] via-[#6b2608] to-[#87340d] shadow-[inset_0_3px_6px_rgba(0,0,0,0.8)] overflow-hidden">
+                  <div
+                    className="relative h-full rounded-full transition-[width] duration-150 overflow-hidden shadow-[0_0_8px_rgba(34,197,94,0.45)]"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, bossHp))}%`,
+                      background:
+                        'linear-gradient(180deg, #a7f3d0 0%, #34d399 14%, #16a34a 45%, #15803d 78%, #064e3b 100%)',
+                    }}
+                  >
+                    <div
+                      className="absolute inset-x-1.5 top-[1.5px] h-[36%] rounded-full"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(255,255,255,0.75) 0%, rgba(255,255,255,0.08) 100%)',
+                      }}
+                    />
+                    {bossHp > 6 && (
+                      <div className="absolute right-1.5 top-1 w-3.5 h-2 rounded-full bg-white/75 -rotate-12" />
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -3392,26 +3482,10 @@ export function CircusRun3DGame({
         </>
       )}
 
-      {/* Red top special banners intentionally hidden */}
-
-      {/* ACT 6: SKY-HIGH TIGHTROPE LIVE BALANCE HUD (28M HEIGHT · BRAZOS EN CRUZ) */}
+      {/* ACT 6: SKY-HIGH TIGHTROPE COMPACT BALANCE METER */}
       {phase === 'PLAYING' && activeCue === 'SKY_TIGHTROPE' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex flex-col items-center gap-3 px-4">
-          <div className="flex items-center gap-3 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-yellow-300 shadow-2xl">
-            <MoveHorizontal className="w-8 h-8 text-yellow-300 shrink-0" />
-            <div>
-              <div className="font-display text-xl sm:text-2xl font-black text-yellow-300 leading-none">
-                ¡BRAZOS EN CRUZ · 36M SOBRE EL CIRCO!
-              </div>
-              <div className="text-xs sm:text-sm text-slate-200 mt-1">
-                {armsCrossOk
-                  ? '¡Equilibrio perfecto sobre las nubes!'
-                  : 'Abre bien los brazos a los lados (o usa ← / →)'}
-              </div>
-            </div>
-          </div>
-
-          <div className="w-72 sm:w-96 h-4 rounded-full bg-slate-900/90 border-2 border-white/25 relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex justify-center px-4">
+          <div className="w-72 sm:w-96 h-4 rounded-full bg-slate-900/90 border-2 border-white/25 relative overflow-hidden shadow-xl">
             <div className="absolute inset-y-0 left-[30%] right-[30%] bg-emerald-500/55" />
             <div
               className="absolute top-0 bottom-0 w-4 -ml-2 rounded-full bg-yellow-300 border-2 border-slate-950 shadow transition-[left] duration-75"
@@ -3429,97 +3503,299 @@ export function CircusRun3DGame({
               {cannonCountdown}
             </div>
           )}
-          <div className="mt-2 px-5 py-2 rounded-xl bg-slate-950/90 border-2 border-amber-400 text-amber-300 font-display text-xl sm:text-2xl font-black">
-            ¡ENCENDIENDO MECHA DEL CAÑÓN!
-          </div>
         </div>
       )}
 
-      {/* HUMAN CANNON FLIGHT PROMPT */}
-      {phase === 'PLAYING' && activeCue === 'CANNON_FLY' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center px-4">
-          <div className="flex items-center gap-3 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-amber-400">
-            <Flame className="w-7 h-7 text-amber-400" />
-            <div className="font-display text-xl sm:text-2xl font-black text-amber-300">
-              ¡VUELA POR LOS AROS FUERA DE LA CARPA!
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* CHAMBOULE TOUT BALL LAUNCHER HUD */}
+      {/* MOKO CIRCUS BOOTH SHORT HUD */}
       {phase === 'PLAYING' && activeCue === 'CAN_TOSS' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center px-4">
-          <div className="flex items-center gap-3 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-yellow-300 shadow-2xl">
-            <Target className="w-7 h-7 text-yellow-300 shrink-0" />
-            <div>
-              <div className="font-display text-lg sm:text-2xl font-black text-yellow-300 leading-none">
-                CHAMBOULE TOUT · BOLAS RESTANTES: {Math.max(0, 3 - canBallsUsed)} / 3
-              </div>
-              <div className="text-xs sm:text-sm text-slate-200 mt-1">
-                Apunta con ← / → o ratón y dispara con Espacio o clic para derribar las tazas
-              </div>
-            </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 flex justify-center px-4">
+          <div className="flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-slate-950/90 border-2 border-yellow-300 shadow-2xl">
+            <Target className="w-6 h-6 text-yellow-300 shrink-0" />
+            <span className="font-display text-base sm:text-xl font-black text-yellow-300 leading-none whitespace-nowrap">
+              ¡DISPARA A LOS BOTES!
+            </span>
+            <span className="font-mono tabular-nums text-base sm:text-lg font-black text-white/95 whitespace-nowrap">
+              · {Math.max(0, 3 - canBallsUsed)} / 3
+            </span>
           </div>
         </div>
       )}
 
-      {/* ACT 5: TRAMPOLINE MULTI-JUMP CHARGE PROGRESS BAR */}
+      {/* ACT 5: REPEATING COOL "SALTA" TEXT + SEGMENTED SEMI-CIRCULAR SPEEDOMETER WITH SMOKE PARTICLES */}
       {phase === 'PLAYING' && currentAct === 'TRAMPOLINE_LAUNCH' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex flex-col items-center gap-2.5 px-4">
-          <div className="w-full max-w-md rounded-2xl bg-slate-950/90 border-2 border-cyan-300 px-5 py-3.5 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 mb-2">
-              <div className="flex items-center gap-2.5">
-                <ArrowUp className="w-6 h-6 text-yellow-300 shrink-0 animate-bounce" />
-                <span className="font-display text-base sm:text-xl font-black text-yellow-300 leading-none">
-                  {trampolineChargePct >= 100
-                    ? '¡IMPULSO MÁXIMO AL CIELO!'
-                    : '¡SALTA SIN PARAR!'}
-                </span>
-              </div>
-              <span className="font-mono tabular-nums text-base sm:text-xl font-black text-cyan-300">
-                {trampolineChargePct}%
-              </span>
-            </div>
-            <div className="w-full h-5 rounded-full bg-slate-800 border-2 border-white/25 overflow-hidden">
+        <>
+          {trampolineChargePct < 100 && (
+            <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-4">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-yellow-300 to-fuchsia-400 transition-[width] duration-150"
-                style={{ width: `${Math.min(100, trampolineChargePct)}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-xs sm:text-sm text-slate-200 mt-1.5">
-              <span>Salta (↑ / Espacio / clic) para subir más alto</span>
-              <span className="font-mono tabular-nums font-bold text-yellow-300">
-                Saltos: {trampolineJumps} / 9
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ACT 7B: BIZARRE CIRCUS 360° PANORAMIC VIEW HUD */}
-      {phase === 'PLAYING' && activeCue === 'BIZARRE_360' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center px-4">
-          <div className="flex items-center gap-4 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-fuchsia-400 shadow-2xl">
-            <Eye className="w-7 h-7 text-fuchsia-300 shrink-0" />
-            <div>
-              <div className="font-display text-lg sm:text-2xl font-black text-fuchsia-200 leading-none">
-                EXPLORANDO EL CIRCO BIZARRO · {bizarreDeg}° / 360°
+                key={`salta-beat-${trampolineJumps}`}
+                className="circus-salta-pop flex items-center gap-3 sm:gap-5 select-none"
+              >
+                <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
+                <svg
+                  viewBox="0 0 360 96"
+                  aria-label="¡SALTA!"
+                  className="w-56 sm:w-80 h-16 sm:h-22 overflow-visible drop-shadow-[0_7px_0_#7c2d12]"
+                >
+                  <defs>
+                    <linearGradient id="saltaTextGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stopColor="#fffef0" />
+                      <stop offset="38%" stopColor="#fde047" />
+                      <stop offset="100%" stopColor="#f97316" />
+                    </linearGradient>
+                  </defs>
+                  <text
+                    x="180"
+                    y="72"
+                    textAnchor="middle"
+                    fill="url(#saltaTextGrad)"
+                    stroke="#1e1b4b"
+                    strokeWidth="12"
+                    strokeLinejoin="round"
+                    paintOrder="stroke fill"
+                    fontFamily="Fredoka, Outfit, sans-serif"
+                    fontWeight="900"
+                    fontSize="70"
+                    letterSpacing="4"
+                    transform="skewX(-8) translate(12, 0)"
+                  >
+                    ¡SALTA!
+                  </text>
+                </svg>
+                <ArrowUp className="circus-salta-arrow w-9 h-9 sm:w-12 sm:h-12 text-yellow-300 stroke-[3.5] drop-shadow-[0_4px_0_#991b1b]" />
               </div>
-              <div className="w-56 sm:w-72 h-2.5 mt-2 rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-fuchsia-400 via-yellow-300 to-cyan-300 transition-[width] duration-100"
-                  style={{ width: `${Math.min(100, (bizarreDeg / 360) * 100)}%` }}
+            </div>
+          )}
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 z-20 flex justify-center px-4">
+            <div className="relative w-64 sm:w-80 h-36 sm:h-44 flex items-end justify-center">
+              {/* Continuous swirling turbo smoke puffs around left, right & top of speedometer */}
+              {[
+                {
+                  cls: 'circus-smoke-left',
+                  pos: 'left-4 bottom-2',
+                  size: 'w-12 h-12 sm:w-14 sm:h-14',
+                  delay: '0s',
+                  warm: false,
+                },
+                {
+                  cls: 'circus-smoke-left',
+                  pos: 'left-8 bottom-4',
+                  size: 'w-10 h-10 sm:w-12 sm:h-12',
+                  delay: '0.45s',
+                  warm: trampolineChargePct >= 65,
+                },
+                {
+                  cls: 'circus-smoke-left',
+                  pos: 'left-2 bottom-6',
+                  size: 'w-14 h-14 sm:w-16 sm:h-16',
+                  delay: '0.92s',
+                  warm: false,
+                },
+                {
+                  cls: 'circus-smoke-right',
+                  pos: 'right-4 bottom-2',
+                  size: 'w-12 h-12 sm:w-14 sm:h-14',
+                  delay: '0.18s',
+                  warm: false,
+                },
+                {
+                  cls: 'circus-smoke-right',
+                  pos: 'right-8 bottom-4',
+                  size: 'w-10 h-10 sm:w-12 sm:h-12',
+                  delay: '0.68s',
+                  warm: trampolineChargePct >= 65,
+                },
+                {
+                  cls: 'circus-smoke-right',
+                  pos: 'right-2 bottom-6',
+                  size: 'w-14 h-14 sm:w-16 sm:h-16',
+                  delay: '1.12s',
+                  warm: false,
+                },
+                {
+                  cls: 'circus-smoke-up',
+                  pos: 'left-1/3 bottom-10',
+                  size: 'w-11 h-11 sm:w-14 sm:h-14',
+                  delay: '0.32s',
+                  warm: trampolineChargePct >= 80,
+                },
+                {
+                  cls: 'circus-smoke-up',
+                  pos: 'right-1/3 bottom-10',
+                  size: 'w-11 h-11 sm:w-14 sm:h-14',
+                  delay: '0.88s',
+                  warm: trampolineChargePct >= 80,
+                },
+              ].map((puff, idx) => (
+                <span
+                  key={`smoke-loop-${idx}`}
+                  aria-hidden="true"
+                  className={`circus-smoke-puff ${puff.cls} absolute ${puff.pos} ${puff.size}`}
+                  style={{
+                    animationDelay: puff.delay,
+                    background: puff.warm
+                      ? 'radial-gradient(circle, rgba(254,240,138,0.88) 0%, rgba(251,146,60,0.42) 48%, rgba(255,255,255,0) 74%)'
+                      : 'radial-gradient(circle, rgba(255,255,255,0.92) 0%, rgba(226,232,240,0.52) 48%, rgba(255,255,255,0) 74%)',
+                  }}
                 />
-              </div>
+              ))}
+
+              {/* Extra reactive smoke explosion puffs triggered on every trampoline bounce */}
+              {trampolineJumps > 0 && (
+                <div
+                  key={`smoke-burst-${trampolineJumps}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                >
+                  {[
+                    { pos: 'left-6 bottom-3', x: '-96px', y: '-54px', size: 'w-14 h-14' },
+                    { pos: 'left-12 bottom-6', x: '-62px', y: '-88px', size: 'w-12 h-12' },
+                    { pos: 'right-6 bottom-3', x: '96px', y: '-54px', size: 'w-14 h-14' },
+                    { pos: 'right-12 bottom-6', x: '62px', y: '-88px', size: 'w-12 h-12' },
+                    { pos: 'left-1/2 -ml-6 bottom-8', x: '-22px', y: '-96px', size: 'w-12 h-12' },
+                    { pos: 'left-1/2 -ml-6 bottom-8', x: '24px', y: '-96px', size: 'w-12 h-12' },
+                  ].map((bp, bi) => (
+                    <span
+                      key={bi}
+                      className={`circus-smoke-burst absolute ${bp.pos} ${bp.size}`}
+                      style={
+                        {
+                          '--puff-x': bp.x,
+                          '--puff-y': bp.y,
+                          background:
+                            trampolineChargePct >= 75
+                              ? 'radial-gradient(circle, rgba(255,251,235,0.96) 0%, rgba(253,186,116,0.56) 46%, rgba(255,255,255,0) 74%)'
+                              : 'radial-gradient(circle, rgba(255,255,255,0.96) 0%, rgba(203,213,225,0.58) 46%, rgba(255,255,255,0) 74%)',
+                        } as CSSProperties
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+
+              {/* Semi-circular 6-segment color speedometer matching reference image */}
+              <svg
+                viewBox="0 0 240 144"
+                role="meter"
+                aria-valuenow={trampolineChargePct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={`Impulso de salto: ${trampolineChargePct}%`}
+                className="relative z-10 w-full h-full overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.45)]"
+              >
+                {(() => {
+                  const cx = 120;
+                  const cy = 118;
+                  const polar = (degFromTop: number, rad: number) => {
+                    const radAngle = ((degFromTop - 90) * Math.PI) / 180;
+                    return {
+                      x: cx + Math.cos(radAngle) * rad,
+                      y: cy + Math.sin(radAngle) * rad,
+                    };
+                  };
+                  const annularWedge = (a0: number, a1: number, rIn: number, rOut: number) => {
+                    const pOut0 = polar(a0, rOut);
+                    const pOut1 = polar(a1, rOut);
+                    const pIn1 = polar(a1, rIn);
+                    const pIn0 = polar(a0, rIn);
+                    const large = a1 - a0 > 180 ? 1 : 0;
+                    return [
+                      `M ${pOut0.x.toFixed(1)} ${pOut0.y.toFixed(1)}`,
+                      `A ${rOut} ${rOut} 0 ${large} 1 ${pOut1.x.toFixed(1)} ${pOut1.y.toFixed(1)}`,
+                      `L ${pIn1.x.toFixed(1)} ${pIn1.y.toFixed(1)}`,
+                      `A ${rIn} ${rIn} 0 ${large} 0 ${pIn0.x.toFixed(1)} ${pIn0.y.toFixed(1)}`,
+                      'Z',
+                    ].join(' ');
+                  };
+
+                  const pct = Math.max(0, Math.min(100, trampolineChargePct));
+                  const needleDeg = -76 + (pct / 100) * 152;
+                  const activeIdx = Math.min(5, Math.floor((pct / 100) * 5.99));
+                  const segments = [
+                    { a0: -89, a1: -62.5, color: '#009a44' },
+                    { a0: -58.5, a1: -32.5, color: '#8cc63f' },
+                    { a0: -28.5, a1: -2.5, color: '#f7ea1f' },
+                    { a0: 2.5, a1: 28.5, color: '#f7941d' },
+                    { a0: 32.5, a1: 58.5, color: '#f15a24' },
+                    { a0: 62.5, a1: 89, color: '#ed1c24' },
+                  ];
+
+                  return (
+                    <>
+                      {/* Crisp white semi-circular field behind the 6 color wedges */}
+                      <path
+                        d={`M 12 118 A 108 108 0 0 1 228 118 L 228 127 L 12 127 Z`}
+                        fill="rgba(255,255,255,0.94)"
+                      />
+
+                      {/* 6 segmented color wedges */}
+                      {segments.map((seg, i) => (
+                        <path
+                          key={i}
+                          d={annularWedge(seg.a0, seg.a1, 63, 99)}
+                          fill={seg.color}
+                          stroke={i === activeIdx && pct > 0 ? '#ffffff' : 'none'}
+                          strokeWidth={i === activeIdx && pct > 0 ? 2 : 0}
+                        />
+                      ))}
+
+                      {/* Flat grey bottom bar + double concentric grey hub arch */}
+                      <path
+                        d="M 12 118 L 78 118 A 42 42 0 0 1 162 118 L 228 118"
+                        fill="none"
+                        stroke="#bcbec0"
+                        strokeWidth="6.5"
+                        strokeLinecap="butt"
+                      />
+                      <path
+                        d="M 88 118 A 32 32 0 0 1 152 118 Z"
+                        fill="#bcbec0"
+                      />
+
+                      {/* Sharp black tapered needle with ring hub & counterweight tail */}
+                      <g
+                        style={{
+                          transform: `rotate(${needleDeg}deg)`,
+                          transformOrigin: `${cx}px ${cy}px`,
+                          transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+                        }}
+                      >
+                        {/* Counterweight tail below pivot */}
+                        <rect
+                          x={cx - 4.2}
+                          y={cy + 6}
+                          width="8.4"
+                          height="16"
+                          rx="1.5"
+                          fill="#1c2128"
+                        />
+                        {/* Long sharp needle tip */}
+                        <polygon
+                          points={`${cx - 3.6},${cy - 4} ${cx},${cy - 78} ${cx + 3.6},${cy - 4}`}
+                          fill="#1c2128"
+                        />
+                        {/* Ring pivot */}
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r="9.5"
+                          fill="#ffffff"
+                          stroke="#1c2128"
+                          strokeWidth="4.8"
+                        />
+                      </g>
+                    </>
+                  );
+                })()}
+              </svg>
             </div>
           </div>
-        </div>
+        </>
       )}
 
-      {/* GIANT ACTION SIGN (JUMP / DUCK / LEFT / RIGHT) */}
+      {/* DIRECTIONAL DODGE SIGN (DUCK / LEFT / RIGHT, plus JUMP in interactive mode only) */}
       {phase === 'PLAYING' &&
-        (activeCue === 'JUMP' ||
+        ((activeCue === 'JUMP' && playMode === 'interactive') ||
           activeCue === 'DUCK' ||
           activeCue === 'LEFT' ||
           activeCue === 'RIGHT') && (
@@ -3583,8 +3859,8 @@ export function CircusRun3DGame({
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {circusVariant === 'bizarre-corridor'
-                  ? 'Corre 1:30 por dentro del Circo Bizarro clonado con bombillas parpadeantes, arcos de transición y alfombra de 3 carriles con giros 180°, derrota a Pomni gigante a tartazos y sal disparado del cañón hacia el exterior de animales, colchoneta y cuerda.'
-                  : 'Corre 1:30 por la carpa con giros 180°, derrota a Pomni gigante a tartazos estilo portero hasta hacerla explotar, sal disparado del cañón a la zona exterior de animales en jaulas, rebota en la colchoneta gigante y cruza la cuerda floja a 28 metros de altura.'}
+                  ? 'Corre por dentro del Circo Bizarro con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón hacia la gran feria del circo, rebota en la colchoneta, cruza la cuerda floja a 36m y lánzate en tirolina gigante entre fuegos artificiales hasta el podio con trofeo.'
+                  : 'Corre por la carpa con giros 180°, derrota a Pomni gigante a tartazos, sal disparado del cañón a la gran feria del circo, rebota en la colchoneta gigante, cruza la cuerda floja a 36 metros y baja en tirolina entre fuegos artificiales hasta aterrizar en el podio con trofeo.'}
               </p>
             </div>
 
@@ -3755,7 +4031,7 @@ export function CircusRun3DGame({
                   className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-fuchsia-300 cursor-pointer whitespace-nowrap"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>Cuerda en las Nubes</span>
+                  <span>Cuerda + Tirolina</span>
                 </button>
               </div>
             </div>
@@ -3772,13 +4048,13 @@ export function CircusRun3DGame({
         </div>
       )}
 
-      {/* FINISH SCREEN */}
+      {/* FINISH SCREEN (leaves Podium + Happy Blue Hero + Fireworks visible behind!) */}
       {phase === 'FINISHED' && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/85">
-          <div className="w-full max-w-md rounded-3xl bg-slate-900 border-2 border-yellow-400/60 p-6 sm:p-8 shadow-2xl space-y-6 text-center">
+        <div className="absolute inset-0 z-30 flex items-end sm:items-center justify-center sm:justify-end p-4 sm:p-8 bg-slate-950/30">
+          <div className="w-full max-w-sm rounded-3xl bg-slate-900/95 border-2 border-yellow-400/75 p-5 sm:p-6 shadow-2xl space-y-5 text-center">
             <div className="space-y-1">
-              <div className="text-xs font-semibold text-yellow-300">¡Los 6 Actos Completados!</div>
-              <h2 className="font-display text-3xl sm:text-4xl font-black text-white">
+              <div className="text-xs font-semibold text-yellow-300">¡Los 7 Actos Completados!</div>
+              <h2 className="font-display text-2xl sm:text-3xl font-black text-white">
                 ¡Gran Circo Superado!
               </h2>
             </div>

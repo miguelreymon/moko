@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export interface SkyDomeRig {
   root: THREE.Group;
   update: (cameraPos: THREE.Vector3, timeSec: number) => void;
+  setNightBlend: (t: number) => void;
   dispose: () => void;
 }
 
@@ -85,6 +86,7 @@ export async function loadSkyDomeEnvironment(options: {
 
   const skyInner = gltf.scene;
   const createdMaterials: THREE.Material[] = [];
+  const skyEntries: Array<{ mat: THREE.MeshBasicMaterial; dayColor: THREE.Color }> = [];
 
   skyInner.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -110,10 +112,10 @@ export async function loadSkyDomeEnvironment(options: {
       finalTex.needsUpdate = true;
     }
 
-    // Slight cool-daylight boost stays safely below UnrealBloom threshold (1.18) so clouds stay crisp & matte
+    const dayColor = lowMemoryMode ? new THREE.Color(0xffffff) : new THREE.Color(1.06, 1.1, 1.16);
     const skyMat = new THREE.MeshBasicMaterial({
       map: finalTex,
-      color: lowMemoryMode ? new THREE.Color(0xffffff) : new THREE.Color(1.06, 1.1, 1.16),
+      color: dayColor.clone(),
       side: THREE.DoubleSide,
       depthWrite: false,
       fog: false,
@@ -124,6 +126,7 @@ export async function loadSkyDomeEnvironment(options: {
       srcMat.dispose();
     }
     createdMaterials.push(skyMat);
+    skyEntries.push({ mat: skyMat, dayColor });
     obj.material = skyMat;
   });
 
@@ -137,9 +140,18 @@ export async function loadSkyDomeEnvironment(options: {
     skyInner.rotation.y = timeSec * 0.008;
   };
 
+  const nightColor = new THREE.Color(0.08, 0.1, 0.28);
+  const setNightBlend = (t: number) => {
+    const f = THREE.MathUtils.clamp(t, 0, 1);
+    for (let i = 0; i < skyEntries.length; i++) {
+      skyEntries[i].mat.color.copy(skyEntries[i].dayColor).lerp(nightColor, f);
+    }
+  };
+
   return {
     root,
     update,
+    setNightBlend,
     dispose: () => {
       createdMaterials.forEach((m) => m.dispose());
       disposeSkyTree(root);

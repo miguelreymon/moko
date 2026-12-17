@@ -228,7 +228,7 @@ export function buildCanTossBoothRig(options?: {
       1024,
       256,
       (ctx, w, h) => {
-        // Scalloped yellow marquee banner: "CHAMBOULE TOUT"
+        // Scalloped yellow marquee banner: "MOKO CIRCUS"
         ctx.fillStyle = '#7f1d1d';
         ctx.fillRect(0, 0, w, h);
         ctx.fillStyle = '#facc15';
@@ -252,12 +252,12 @@ export function buildCanTossBoothRig(options?: {
         // Bold carnival typography
         ctx.fillStyle = '#dc2626';
         ctx.strokeStyle = '#7f1d1d';
-        ctx.lineWidth = 6;
-        ctx.font = '900 94px Georgia, "Times New Roman", serif';
+        ctx.lineWidth = 7;
+        ctx.font = '900 104px Georgia, "Times New Roman", serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.strokeText('CHAMBOULE TOUT', w * 0.5, h * 0.53);
-        ctx.fillText('CHAMBOULE TOUT', w * 0.5, h * 0.53);
+        ctx.strokeText('MOKO CIRCUS', w * 0.5, h * 0.53);
+        ctx.fillText('MOKO CIRCUS', w * 0.5, h * 0.53);
 
         // Decorative border dots
         ctx.fillStyle = '#fffbeb';

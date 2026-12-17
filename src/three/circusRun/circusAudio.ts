@@ -791,6 +791,87 @@ export class CircusAudioEngine {
     });
   }
 
+  public playZiplineRide(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Metallic carabiner latch click
+    const latch = ctx.createOscillator();
+    const lGain = ctx.createGain();
+    latch.type = 'triangle';
+    latch.frequency.setValueAtTime(1450, now);
+    latch.frequency.exponentialRampToValueAtTime(680, now + 0.09);
+    lGain.gain.setValueAtTime(0.18, now);
+    lGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    latch.connect(lGain);
+    lGain.connect(ctx.destination);
+    latch.start(now);
+    latch.stop(now + 0.11);
+
+    // High-speed pulley whine + descending swoop wind
+    const pulley = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    pulley.type = 'sawtooth';
+    pulley.frequency.setValueAtTime(340, now + 0.12);
+    pulley.frequency.exponentialRampToValueAtTime(1020, now + 1.8);
+    pulley.frequency.exponentialRampToValueAtTime(520, now + 4.8);
+    pGain.gain.setValueAtTime(0.01, now + 0.12);
+    pGain.gain.linearRampToValueAtTime(0.085, now + 0.7);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 5.1);
+    pulley.connect(pGain);
+    pGain.connect(ctx.destination);
+    pulley.start(now + 0.12);
+    pulley.stop(now + 5.2);
+  }
+
+  public playFireworkBurst(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Quick skyward whistle
+    const whistle = ctx.createOscillator();
+    const wGain = ctx.createGain();
+    whistle.type = 'sine';
+    const base = 520 + Math.random() * 240;
+    whistle.frequency.setValueAtTime(base, now);
+    whistle.frequency.exponentialRampToValueAtTime(base * 2.2, now + 0.24);
+    wGain.gain.setValueAtTime(0.075, now);
+    wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    whistle.connect(wGain);
+    wGain.connect(ctx.destination);
+    whistle.start(now);
+    whistle.stop(now + 0.27);
+
+    // Crisp burst pop + sparkling crackle chimes
+    const pop = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(190, now + 0.25);
+    pop.frequency.exponentialRampToValueAtTime(42, now + 0.5);
+    pGain.gain.setValueAtTime(0.22, now + 0.25);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+    pop.connect(pGain);
+    pGain.connect(ctx.destination);
+    pop.start(now + 0.25);
+    pop.stop(now + 0.54);
+
+    [987.77, 1318.5, 1567.98, 2093.0].forEach((freq, idx) => {
+      const sp = ctx.createOscillator();
+      const sGain = ctx.createGain();
+      sp.type = 'sine';
+      const t = now + 0.26 + idx * 0.045;
+      sp.frequency.setValueAtTime(freq + (Math.random() - 0.5) * 90, t);
+      sGain.gain.setValueAtTime(0.06, t);
+      sGain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      sp.connect(sGain);
+      sGain.connect(ctx.destination);
+      sp.start(t);
+      sp.stop(t + 0.23);
+    });
+  }
+
   public speak(_text: string, _priority = false): void {
     // Narrator voice disabled so circus soundtrack and SFX stay clear
     return;

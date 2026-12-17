@@ -25,7 +25,7 @@ export interface FruzerCircusEnvRig {
     worldYaw: number,
     outPos: THREE.Vector3,
   ) => number;
-  updateAnimations: (timeSec: number) => void;
+  updateAnimations: (timeSec: number, nightBoost?: number) => void;
   dispose: () => void;
 }
 
@@ -49,22 +49,9 @@ const RAW_GROUND_Y = -5205;
 const RAW_START_Z = 6750;
 const WORLD_SCALE = 0.024;
 
-const SWINGING_CENTER_X = -33.6;
-const SWINGING_CENTER_Z = -164.0;
-const SWINGING_STREET_RADIUS = 21.0;
-
-const SWINGING_OUTER_STREET_LOOP: TourWaypoint[] = Array.from({ length: 23 }, (_, idx) => {
-  const deg = 15 + idx * 15; // 15° -> 345° cleanly around outside street (R=21.0m)
-  const rad = (deg * Math.PI) / 180;
-  return {
-    x: Number((SWINGING_CENTER_X + Math.cos(rad) * SWINGING_STREET_RADIUS).toFixed(2)),
-    z: Number((SWINGING_CENTER_Z + Math.sin(rad) * SWINGING_STREET_RADIUS).toFixed(2)),
-  };
-});
-
-// Smooth, 100%-interior carnival streets tour (~424m) — avoids z=-28 perimeter cutoff,
+// Smooth, 100%-interior carnival streets tour (~392m) — avoids z=-28 perimeter cutoff,
 // cruises Grand Central -> East Plaza -> Teacup Ave -> South-Central (Knife Duel) ->
-// Outer Street around Swinging Chairs -> Booth Plaza (Chamboule Tout) -> Clown Mouth -> Tent_Large_02.
+// Booth Plaza (Chamboule Tout) -> East Ferris Wheel & Attractions Street Loop -> Clown Mouth -> Tent_Large_02.
 const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: 0.9, z: -2.0 },
   { x: 0.0, z: -54.0 },
@@ -85,14 +72,18 @@ const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: -2.0, z: -138.0 },
   { x: -2.0, z: -143.0 },
   { x: -2.0, z: -145.0 },
-  { x: 3.1, z: -150.0 },
+  { x: -2.0, z: -146.2 },
+  { x: 2.2, z: -150.2 },
   { x: 2.2, z: -158.0 },
-  { x: 0.8, z: -164.5 },
-  { x: -11.0, z: -165.0 },
-  ...SWINGING_OUTER_STREET_LOOP,
-  { x: -10.5, z: -166.5 },
-  { x: -1.8, z: -167.5 },
-  { x: -0.9, z: -172.0 },
+  { x: 1.2, z: -166.8 },
+  { x: 2.2, z: -168.9 },
+  { x: 14.8, z: -169.1 },
+  { x: 36.8, z: -170.2 },
+  { x: 37.2, z: -193.5 },
+  { x: 15.5, z: -194.2 },
+  { x: 14.5, z: -169.2 },
+  { x: 2.2, z: -168.8 },
+  { x: -0.6, z: -172.0 },
   { x: -0.9, z: -186.0 },
   { x: -0.9, z: -220.0 },
 ];
@@ -235,7 +226,7 @@ function resolveFruzerTextureUrl(rawUrl: string): string {
   }
   const normalized = rawUrl.replace(/\\/g, '/');
   const fileName = normalized.split('/').pop() || normalized;
-  return `/chicken-gun-fruzer-circus/textures/${encodeURIComponent(fileName)}?v=moko4`;
+  return `/chicken-gun-fruzer-circus/textures/${encodeURIComponent(fileName)}?v=moko5`;
 }
 
 function downscaleOversizedTextureIfNeeded(tex: THREE.Texture, maxDim: number): void {
@@ -260,7 +251,11 @@ function downscaleOversizedTextureIfNeeded(tex: THREE.Texture, maxDim: number): 
   tex.image = canvas;
 }
 
-function patchCarnivalSignsOnTexture(tex: THREE.Texture, lowMemoryMode: boolean): void {
+function patchCarnivalSignsOnTexture(
+  tex: THREE.Texture,
+  lowMemoryMode: boolean,
+  matName = '',
+): void {
   const img = tex.image as
     | (CanvasImageSource & {
         width?: number;
@@ -272,8 +267,8 @@ function patchCarnivalSignsOnTexture(tex: THREE.Texture, lowMemoryMode: boolean)
     | undefined;
   if (!img || typeof document === 'undefined') return;
 
-  const texLabel = `${tex.name || ''} ${img.src || ''}`.toLowerCase();
-  if (!texLabel.includes('polygonhorrorcarnival_texture')) return;
+  const texLabel = `${matName} ${tex.name || ''} ${img.src || ''}`.toLowerCase();
+  if (!texLabel.includes('polygonhorrorcarnival')) return;
 
   const srcW = img.naturalWidth || img.width || 256;
   const srcH = img.naturalHeight || img.height || 256;
@@ -320,10 +315,10 @@ function patchCarnivalSignsOnTexture(tex: THREE.Texture, lowMemoryMode: boolean)
 
   // 2. Replace "DEATH" sign across all carnival texture colorways -> "MOKO"
   {
-    const dx = w * 0.5;
-    const dy = h * 0.822;
-    const dw = w * 0.114;
-    const dh = h * 0.041;
+    const dx = w * 0.499;
+    const dy = h * 0.820;
+    const dw = w * 0.115;
+    const dh = h * 0.044;
 
     ctx.fillStyle = '#eef2f6';
     ctx.fillRect(dx, dy, dw, dh);
@@ -357,13 +352,14 @@ function configureFruzerTexture(
   tex: THREE.Texture | null | undefined,
   lowMemoryMode: boolean,
   anisotropy: number,
+  matName = '',
 ): void {
   if (!tex) return;
   let applied = false;
   const applySettings = () => {
     if (applied) return;
     applied = true;
-    patchCarnivalSignsOnTexture(tex, lowMemoryMode);
+    patchCarnivalSignsOnTexture(tex, lowMemoryMode, matName);
     // Only cap textures > 512px (e.g. 2048px Tree_Background_01) in TV mode;
     // keep all 256px/512px carnival atlases 100% intact so every texture looks crisp!
     if (lowMemoryMode) {
@@ -551,9 +547,10 @@ export async function loadFruzerCircusEnvironment(options: {
     const lowerObjName = (obj.name || '').toLowerCase();
     const rawMats = Array.isArray(obj.material) ? obj.material : [obj.material];
 
-    // Hide flat square backdrop cards standing between the fairground perimeter and the sky
+    // Hide flat square backdrop cards and open the single portable barricade at the East street mouth
     if (
       SKY_CARD_RE.test(lowerObjName) ||
+      lowerObjName === 'sm_prop_barricade_01_9' ||
       rawMats.some((m) => m && SKY_CARD_RE.test((m.name || '').toLowerCase()))
     ) {
       return;
@@ -591,12 +588,11 @@ export async function loadFruzerCircusEnvironment(options: {
 
       const matAny = m as THREE.MeshLambertMaterial;
       matAny.vertexColors = false;
+      const lowerMatName = (m.name || '').toLowerCase();
       if (matAny.map && !seenTexs.has(matAny.map)) {
         seenTexs.add(matAny.map);
-        configureFruzerTexture(matAny.map, lowMemoryMode, anisotropy);
+        configureFruzerTexture(matAny.map, lowMemoryMode, anisotropy, lowerMatName);
       }
-
-      const lowerMatName = (m.name || '').toLowerCase();
 
       if (ALPHA_CUTOUT_RE.test(lowerMatName) || ALPHA_CUTOUT_RE.test(lowerObjName)) {
         matAny.alphaTest = 0.35;
@@ -748,9 +744,14 @@ export async function loadFruzerCircusEnvironment(options: {
   root.updateMatrixWorld(true);
 
   const tmpColor = new THREE.Color();
-  const updateAnimations = (timeSec: number) => {
-    const minGain = lowMemoryMode ? 1.08 : 1.65;
-    const maxGain = lowMemoryMode ? 1.72 : 3.45;
+  const baseBulbColor = new THREE.Color(lowMemoryMode ? 0xffe88c : 0xfff0a0);
+  const updateAnimations = (timeSec: number, nightBoost = 0) => {
+    const boostMult = 1 + THREE.MathUtils.clamp(nightBoost, 0, 1) * (lowMemoryMode ? 0.25 : 0.65);
+    const bulbGain = (lowMemoryMode ? 1.0 : 2.9) * boostMult;
+    bulbHdrMat.color.copy(baseBulbColor).multiplyScalar(bulbGain);
+
+    const minGain = (lowMemoryMode ? 1.08 : 1.65) * boostMult;
+    const maxGain = (lowMemoryMode ? 1.72 : 3.45) * boostMult;
     for (let i = 0; i < neonEntries.length; i++) {
       const entry = neonEntries[i];
       const pulse = 0.5 + 0.5 * Math.sin(timeSec * entry.speed + entry.phase);

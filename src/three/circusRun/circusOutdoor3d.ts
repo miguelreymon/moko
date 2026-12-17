@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createBlueSpiky3D, type Character3DRig } from '../speedRun/characters3d';
+import { createSpeedRunMaterials } from '../speedRun/materials';
 import { createCartoonMaterial, freezeStaticHierarchy } from '../../utils/tvPerformance';
 
 export type CircusAnimalKind = 'lion' | 'elephant' | 'tiger' | 'monkey';
@@ -85,6 +87,24 @@ export interface SkyTightropeRig {
   clouds: THREE.Group[];
 }
 
+export interface ZiplineFinaleRig {
+  root: THREE.Group;
+  trolleyGroup: THREE.Group;
+  podiumGroup: THREE.Group;
+  trophyGroup: THREE.Group;
+  heroRig: Character3DRig;
+  podiumLight: THREE.PointLight;
+  startLocalPos: THREE.Vector3;
+  endAnchorLocalPos: THREE.Vector3;
+  podiumLocalPos: THREE.Vector3;
+  getCablePointAt: (u: number, out: THREE.Vector3) => void;
+  updateTrolleyAt: (u: number, timeSec: number) => void;
+  updateHeroVictory: (timeSec: number, bounceInFrac?: number) => void;
+  spawnFireworkBurst: (localX: number, localY: number, localZ: number, colorIdx?: number) => void;
+  updateFireworks: (dt: number, timeSec: number) => void;
+  reset: () => void;
+}
+
 export interface CircusOutdoorExtensions {
   pieBattle: PieBattleRig;
   outdoorRoot: THREE.Group;
@@ -94,6 +114,7 @@ export interface CircusOutdoorExtensions {
   outdoorObstacles: OutdoorObstacle[];
   trampoline: GiantTrampolineRig;
   skyTightrope: SkyTightropeRig;
+  ziplineFinale: ZiplineFinaleRig;
   setProceduralSceneryVisible: (show: boolean) => void;
   dispose: () => void;
 }
@@ -853,6 +874,363 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     clouds,
   };
 
+  // ===========================================================================
+  // 5. ACT 7 — GIANT ZIPLINE ("TIROLINA GIGANTE") + FIREWORKS + PODIUM & TROPHY
+  // ===========================================================================
+  const ziplineRoot = new THREE.Group();
+  ziplineRoot.visible = false;
+  outdoorRoot.add(ziplineRoot);
+
+  const startLocalPos = new THREE.Vector3(0, heightY + 4.3, farTowerZ + 1.2); // (0, 40.3, -60.8)
+  const endAnchorLocalPos = new THREE.Vector3(-3.4, 4.75, -186.8);
+  const podiumLocalPos = new THREE.Vector3(-3.4, 0, -189.0);
+  const CABLE_SAG = 3.2;
+
+  const getCablePointAt = (u: number, out: THREE.Vector3) => {
+    const f = THREE.MathUtils.clamp(u, 0, 1);
+    out.lerpVectors(startLocalPos, endAnchorLocalPos, f);
+    out.y -= Math.sin(f * Math.PI) * CABLE_SAG;
+  };
+
+  // Curved steel-gold zipline cable from the Sky Finish Arch down to the Entrance Plaza Podium!
+  const cableCurvePts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 20; i++) {
+    const pt = new THREE.Vector3();
+    getCablePointAt(i / 20, pt);
+    cableCurvePts.push(pt);
+  }
+  const cableCurve = new THREE.CatmullRomCurve3(cableCurvePts);
+  const cableMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: lowMemory ? 0xfacc15 : new THREE.Color(0xffe066).multiplyScalar(1.35),
+      toneMapped: lowMemory,
+    }),
+  );
+  const cableMesh = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(cableCurve, 28, 0.085, 6, false)),
+    cableMat,
+  );
+  cableMesh.userData.__noOutline = true;
+  ziplineRoot.add(cableMesh);
+
+  // Festive Red/Gold Zipline Trolley + Handlebar rig riding along the cable in 1st-person view
+  const trolleyGroup = new THREE.Group();
+  const pulleyWheel = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 12)),
+    matGoldGlow,
+  );
+  pulleyWheel.rotation.z = Math.PI * 0.5;
+  const pulleyHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.36, 0.42)), matRed);
+  pulleyHousing.position.y = -0.14;
+  const dropStrut = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.62, 8)), matDark);
+  dropStrut.position.y = -0.45;
+  const crossbar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.88, 8)), matYellow);
+  crossbar.rotation.z = Math.PI * 0.5;
+  crossbar.position.y = -0.74;
+  const gripL = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.24, 8)), matBlue);
+  gripL.rotation.z = Math.PI * 0.5;
+  gripL.position.set(-0.34, -0.74, 0);
+  const gripR = gripL.clone();
+  gripR.position.set(0.34, -0.74, 0);
+  const sparkGlow = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.14, 8, 8)),
+    trackMat(
+      new THREE.MeshBasicMaterial({
+        color: lowMemory ? 0xfbbf24 : new THREE.Color(0xfff0a0).multiplyScalar(2.4),
+        toneMapped: lowMemory,
+      }),
+    ),
+  );
+  sparkGlow.position.set(0, 0.08, -0.18);
+  sparkGlow.userData.__noOutline = true;
+  trolleyGroup.add(pulleyWheel, pulleyHousing, dropStrut, crossbar, gripL, gripR, sparkGlow);
+  ziplineRoot.add(trolleyGroup);
+
+  // Celebration Podium + Arrival Finish Anchor Frame (rotated Math.PI so +Z always faces pulling-back camera!)
+  const podiumGroup = new THREE.Group();
+  podiumGroup.position.copy(podiumLocalPos);
+  podiumGroup.rotation.y = Math.PI;
+  ziplineRoot.add(podiumGroup);
+
+  // 3-Tier Royal Circus Winner's Podium (top deck at y = 1.65)
+  const tier1 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.55, 3.85, 0.45, 18)), matRed);
+  tier1.position.y = 0.225;
+  const tier1Trim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(3.56, 0.09, 6, 24)), matYellow);
+  tier1Trim.rotation.x = Math.PI * 0.5;
+  tier1Trim.position.y = 0.45;
+
+  const tier2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.8, 2.95, 0.55, 18)), matBlue);
+  tier2.position.y = 0.725;
+  const tier2Trim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.82, 0.09, 6, 24)), matWhite);
+  tier2Trim.rotation.x = Math.PI * 0.5;
+  tier2Trim.position.y = 1.0;
+
+  const tier3 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.2, 2.32, 0.65, 18)), matWhite);
+  tier3.position.y = 1.325;
+  const topCarpet = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.12, 2.12, 0.08, 18)), matRed);
+  topCarpet.position.y = 1.65;
+  const topGoldRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.2, 0.11, 8, 24)), matGoldGlow);
+  topGoldRing.rotation.x = Math.PI * 0.5;
+  topGoldRing.position.y = 1.65;
+
+  // Golden #1 front badge facing camera (+Z of podiumGroup)
+  const badgeCircle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 16)), matYellow);
+  badgeCircle.rotation.x = Math.PI * 0.5;
+  badgeCircle.position.set(0, 1.1, 2.75);
+  const badgeOneBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.46, 0.08)), matRed);
+  badgeOneBar.position.set(0, 1.1, 2.83);
+  podiumGroup.add(tier1, tier1Trim, tier2, tier2Trim, tier3, topCarpet, topGoldRing, badgeCircle, badgeOneBar);
+
+  // Twin side gantry towers BEHIND the podium (z = -2.2) holding the zipline landing beam at y = 4.7
+  for (const sx of [-2.8, 2.8] as const) {
+    const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.28, 5.1, 8)), matRed);
+    post.position.set(sx, 2.55, -2.2);
+    const cap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.36, 10, 8)), matYellow);
+    cap.position.set(sx, 5.2, -2.2);
+    podiumGroup.add(post, cap);
+  }
+  const gantryBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.2, 0.45, 0.42)), matYellow);
+  gantryBeam.position.set(0, 4.75, -2.2);
+  podiumGroup.add(gantryBeam);
+
+  // Festive Balloons clustered at both gantry posts
+  const podiumBalloonMats = [matRed, matCyan, matYellow, matPinkGlow];
+  for (let i = 0; i < 6; i++) {
+    const side = i < 3 ? -2.95 : 2.95;
+    const b = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.45, 10, 8)),
+      podiumBalloonMats[i % podiumBalloonMats.length],
+    );
+    b.position.set(side + ((i % 3) - 1) * 0.42, 5.65 + (i % 2) * 0.4, -2.2);
+    podiumGroup.add(b);
+  }
+
+  // Gleaming Golden Champion Trophy resting on top of the podium beside our hero!
+  const trophyGoldMat = trackMat(
+    createCartoonMaterial({
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: lowMemory ? 0.22 : 0.45,
+      roughness: 0.24,
+      metalness: 0.68,
+    }),
+  );
+  const trophyGroup = new THREE.Group();
+  trophyGroup.position.set(1.08, 1.69, 0.42);
+  const tBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.24, 0.68)), matDark);
+  tBase.position.y = 0.12;
+  const tBaseGold = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.18, 14)), trophyGoldMat);
+  tBaseGold.position.y = 0.32;
+  const tStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.34, 12)), trophyGoldMat);
+  tStem.position.y = 0.54;
+  const cupProfile = [
+    new THREE.Vector2(0.08, 0.0),
+    new THREE.Vector2(0.22, 0.08),
+    new THREE.Vector2(0.38, 0.32),
+    new THREE.Vector2(0.46, 0.64),
+    new THREE.Vector2(0.4, 0.64),
+    new THREE.Vector2(0.31, 0.32),
+    new THREE.Vector2(0.06, 0.12),
+    new THREE.Vector2(0.0, 0.12),
+  ];
+  const tCup = new THREE.Mesh(trackGeo(new THREE.LatheGeometry(cupProfile, 18)), trophyGoldMat);
+  tCup.position.y = 0.68;
+  for (const sx of [-1, 1] as const) {
+    const handle = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.2, 0.045, 8, 14, Math.PI * 1.15)),
+      trophyGoldMat,
+    );
+    handle.position.set(sx * 0.41, 1.06, 0);
+    handle.rotation.z = sx * -Math.PI * 0.5;
+    trophyGroup.add(handle);
+  }
+  const trophyStar = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.22, 0)), matGoldGlow);
+  trophyStar.position.y = 1.56;
+  trophyStar.userData.__noOutline = true;
+  trophyGroup.add(tBase, tBaseGold, tStem, tCup, trophyStar);
+  podiumGroup.add(trophyGroup);
+
+  // Mount our happy Blue Spiky Hero standing on top of the podium!
+  const speedRunMats = createSpeedRunMaterials();
+  const heroRig = createBlueSpiky3D(speedRunMats);
+  heroRig.root.position.set(-0.36, 1.69, 0.18);
+  heroRig.root.scale.setScalar(1.22);
+  heroRig.root.visible = false;
+  podiumGroup.add(heroRig.root);
+
+  // Dedicated warm celebration spotlight lighting hero + trophy crisply against twilight!
+  const podiumLight = new THREE.PointLight(0xfff4d4, 0, 22, 1.4);
+  podiumLight.position.set(0, 5.2, 3.5);
+  podiumGroup.add(podiumLight);
+
+  // 3D HDR Fireworks Particle Pool (8 bursts x 18 sparks = 144 pre-allocated spheres -> zero GC!)
+  const fireworkMatPalette = [
+    new THREE.Color(0xffd84d),
+    new THREE.Color(0xff4fd8),
+    new THREE.Color(0x38f2ff),
+    new THREE.Color(0x4ade80),
+    new THREE.Color(0xff7b29),
+    new THREE.Color(0xa855f7),
+  ].map((col) =>
+    trackMat(
+      new THREE.MeshBasicMaterial({
+        color: lowMemory ? col : col.clone().multiplyScalar(2.4),
+        toneMapped: lowMemory,
+      }),
+    ),
+  );
+  const fwSparkGeo = trackGeo(new THREE.SphereGeometry(0.32, 6, 6));
+  const FW_SPARKS_PER_BURST = lowMemory ? 12 : 18;
+  const FW_POOL_SIZE = 7;
+
+  interface FireworkSpark {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+  }
+  interface FireworkBurst {
+    group: THREE.Group;
+    sparks: FireworkSpark[];
+    active: boolean;
+    age: number;
+    life: number;
+  }
+
+  const fireworkPool: FireworkBurst[] = [];
+  for (let b = 0; b < FW_POOL_SIZE; b++) {
+    const bGroup = new THREE.Group();
+    bGroup.visible = false;
+    ziplineRoot.add(bGroup);
+    const sparks: FireworkSpark[] = [];
+    const mat = fireworkMatPalette[b % fireworkMatPalette.length];
+    for (let s = 0; s < FW_SPARKS_PER_BURST; s++) {
+      const m = new THREE.Mesh(fwSparkGeo, mat);
+      m.userData.__noOutline = true;
+      bGroup.add(m);
+      sparks.push({ mesh: m, vx: 0, vy: 0, vz: 0 });
+    }
+    fireworkPool.push({ group: bGroup, sparks, active: false, age: 0, life: 1.6 });
+  }
+  let fwRingCursor = 0;
+
+  const spawnFireworkBurst = (localX: number, localY: number, localZ: number, colorIdx?: number) => {
+    const slot = fireworkPool.find((f) => !f.active) ?? fireworkPool[fwRingCursor % fireworkPool.length];
+    fwRingCursor += 1;
+    slot.active = true;
+    slot.age = 0;
+    slot.life = 1.65;
+    slot.group.position.set(localX, localY, localZ);
+    slot.group.visible = true;
+
+    const mat = fireworkMatPalette[(colorIdx ?? fwRingCursor) % fireworkMatPalette.length];
+    for (let i = 0; i < slot.sparks.length; i++) {
+      const sp = slot.sparks[i];
+      sp.mesh.material = mat;
+      sp.mesh.position.set(0, 0, 0);
+      sp.mesh.scale.setScalar(1.25);
+      // Fibonacci sphere distribution for crisp symmetric 3D firework bursts!
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / slot.sparks.length);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const speed = 9.5 + (i % 3) * 3.4;
+      sp.vx = Math.sin(phi) * Math.cos(theta) * speed;
+      sp.vy = Math.cos(phi) * speed + 2.4;
+      sp.vz = Math.sin(phi) * Math.sin(theta) * speed;
+    }
+  };
+
+  const updateFireworks = (dt: number, timeSec: number) => {
+    trophyStar.rotation.y = timeSec * 2.8;
+    trophyStar.position.y = 1.56 + Math.sin(timeSec * 3.6) * 0.08;
+
+    for (let b = 0; b < fireworkPool.length; b++) {
+      const burst = fireworkPool[b];
+      if (!burst.active) continue;
+      burst.age += dt;
+      if (burst.age >= burst.life) {
+        burst.active = false;
+        burst.group.visible = false;
+        continue;
+      }
+      const u = burst.age / burst.life;
+      const drag = Math.max(0.15, 1 - u * 0.65);
+      const scale = Math.max(0.06, (1 - u * u) * 1.45);
+      for (let i = 0; i < burst.sparks.length; i++) {
+        const sp = burst.sparks[i];
+        sp.vy -= 7.2 * dt;
+        sp.mesh.position.x += sp.vx * drag * dt;
+        sp.mesh.position.y += sp.vy * drag * dt;
+        sp.mesh.position.z += sp.vz * drag * dt;
+        sp.mesh.scale.setScalar(scale);
+      }
+    }
+  };
+
+  const _tmpTrolleyNow = new THREE.Vector3();
+  const _tmpTrolleyNext = new THREE.Vector3();
+  const updateTrolleyAt = (u: number, timeSec: number) => {
+    getCablePointAt(u, _tmpTrolleyNow);
+    getCablePointAt(Math.min(1, u + 0.015), _tmpTrolleyNext);
+    trolleyGroup.position.copy(_tmpTrolleyNow);
+    trolleyGroup.lookAt(_tmpTrolleyNext);
+    pulleyWheel.rotation.x = timeSec * 28;
+    sparkGlow.scale.setScalar(0.75 + Math.sin(timeSec * 42) * 0.35);
+  };
+
+  const updateHeroVictory = (timeSec: number, bounceInFrac = 1) => {
+    heroRig.root.visible = true;
+    const enterBounce =
+      bounceInFrac < 1 ? Math.sin(THREE.MathUtils.clamp(bounceInFrac, 0, 1) * Math.PI) * 0.85 : 0;
+    const happyHop = Math.abs(Math.sin(timeSec * 5.6)) * 0.44;
+    heroRig.root.position.set(-0.36, 1.69 + happyHop + enterBounce, 0.18);
+
+    // Squash & stretch + lively celebratory turn toward camera
+    const stretch = 1 + (happyHop / 0.44) * 0.08;
+    heroRig.bodyGroup.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+    heroRig.bodyGroup.rotation.y = Math.sin(timeSec * 2.6) * 0.24;
+    heroRig.bodyGroup.rotation.z = Math.sin(timeSec * 5.6) * 0.08;
+
+    // Both arms raised high cheering & waving!
+    heroRig.leftArm.rotation.z = -1.78 + Math.sin(timeSec * 9.0) * 0.28;
+    heroRig.rightArm.rotation.z = 1.78 - Math.sin(timeSec * 9.0) * 0.28;
+    heroRig.leftArm.rotation.x = -0.35;
+    heroRig.rightArm.rotation.x = -0.35;
+
+    // Bouncy happy kicks!
+    heroRig.leftLeg.rotation.x = Math.sin(timeSec * 5.6) * 0.38;
+    heroRig.rightLeg.rotation.x = -Math.sin(timeSec * 5.6) * 0.38;
+    heroRig.shadow.scale.setScalar(Math.max(0.55, 1 - happyHop * 0.65));
+  };
+
+  const resetZipline = () => {
+    ziplineRoot.visible = false;
+    trolleyGroup.visible = true;
+    heroRig.root.visible = false;
+    podiumLight.intensity = 0;
+    for (let b = 0; b < fireworkPool.length; b++) {
+      fireworkPool[b].active = false;
+      fireworkPool[b].group.visible = false;
+    }
+  };
+
+  const ziplineFinale: ZiplineFinaleRig = {
+    root: ziplineRoot,
+    trolleyGroup,
+    podiumGroup,
+    trophyGroup,
+    heroRig,
+    podiumLight,
+    startLocalPos,
+    endAnchorLocalPos,
+    podiumLocalPos,
+    getCablePointAt,
+    updateTrolleyAt,
+    updateHeroVictory,
+    spawnFireworkBurst,
+    updateFireworks,
+    reset: resetZipline,
+  };
+
   const setProceduralSceneryVisible = (show: boolean) => {
     vastMeadow.visible = show;
     exitTent.visible = show;
@@ -871,8 +1249,11 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     outdoorObstacles,
     trampoline,
     skyTightrope,
+    ziplineFinale,
     setProceduralSceneryVisible,
     dispose: () => {
+      heroRig.dispose();
+      speedRunMats.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },
