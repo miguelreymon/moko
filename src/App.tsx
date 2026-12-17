@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { MokoLoadingScreen } from './components/MokoLoadingScreen';
 import type { GameId } from './types/game';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
   buildTvUrl,
   cleanNavigateTo,
@@ -9,13 +10,13 @@ import {
   getStoredRoomCode,
 } from './utils/memoryCleanup';
 
-const TvScreenMode = lazy(() =>
+const TvScreenMode = lazyWithRetry(() =>
   import('./components/TvScreenMode').then((m) => ({ default: m.TvScreenMode })),
 );
-const MobileControllerMode = lazy(() =>
+const MobileControllerMode = lazyWithRetry(() =>
   import('./components/MobileControllerMode').then((m) => ({ default: m.MobileControllerMode })),
 );
-const SingleScreenMode = lazy(() =>
+const SingleScreenMode = lazyWithRetry(() =>
   import('./components/SingleScreenMode').then((m) => ({ default: m.SingleScreenMode })),
 );
 

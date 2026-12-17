@@ -118,27 +118,39 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     return m;
   };
 
-  // Shared Vibrant Toon Palette
-  const matRed = trackMat(createCartoonMaterial({ color: 0xef4444, roughness: 0.45 }));
-  const matBlue = trackMat(createCartoonMaterial({ color: 0x2563eb, roughness: 0.45 }));
-  const matYellow = trackMat(createCartoonMaterial({ color: 0xfacc15, roughness: 0.4 }));
-  const matOrange = trackMat(createCartoonMaterial({ color: 0xf97316, roughness: 0.48 }));
-  const matWhite = trackMat(createCartoonMaterial({ color: 0xffffff, roughness: 0.42 }));
-  const matCream = trackMat(createCartoonMaterial({ color: 0xfef3c7, roughness: 0.6 }));
-  const matCyan = trackMat(createCartoonMaterial({ color: 0x06b6d4, roughness: 0.45 }));
-  const matPurple = trackMat(createCartoonMaterial({ color: 0x9333ea, roughness: 0.48 }));
-  const matGreen = trackMat(createCartoonMaterial({ color: 0x22c55e, roughness: 0.65 }));
-  const matLeafDark = trackMat(createCartoonMaterial({ color: 0x15803d, roughness: 0.7 }));
-  const matGrass = trackMat(createCartoonMaterial({ color: 0x4ade80, roughness: 0.9 }));
-  const matPath = trackMat(createCartoonMaterial({ color: 0xfde68a, roughness: 0.85 }));
-  const matWood = trackMat(createCartoonMaterial({ color: 0x92400e, roughness: 0.78 }));
-  const matDark = trackMat(createCartoonMaterial({ color: 0x1e293b, roughness: 0.7 }));
-  const matElephant = trackMat(createCartoonMaterial({ color: 0x64748b, roughness: 0.6 }));
-  const matLionBody = trackMat(createCartoonMaterial({ color: 0xf59e0b, roughness: 0.6 }));
-  const matLionMane = trackMat(createCartoonMaterial({ color: 0xb45309, roughness: 0.75 }));
-  const matMonkey = trackMat(createCartoonMaterial({ color: 0x78350f, roughness: 0.7 }));
-  const matGoldGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
-  const matPinkGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xf472b6 }));
+  // Shared Vibrant Matte Palette (no blinding glare on obstacles, pies, trampoline, or tightrope in 4K)
+  const makeMatteMat = (params: THREE.MeshStandardMaterialParameters) => {
+    const mat = createCartoonMaterial({
+      ...params,
+      roughness: Math.max(params.roughness ?? 0.7, 0.85),
+      metalness: Math.min(params.metalness ?? 0, 0.04),
+    });
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      mat.envMapIntensity = 0.08;
+    }
+    return trackMat(mat);
+  };
+
+  const matRed = makeMatteMat({ color: 0xef4444, roughness: 0.86 });
+  const matBlue = makeMatteMat({ color: 0x2563eb, roughness: 0.86 });
+  const matYellow = makeMatteMat({ color: 0xeab308, roughness: 0.84 });
+  const matOrange = makeMatteMat({ color: 0xf97316, roughness: 0.86 });
+  const matWhite = makeMatteMat({ color: 0xf1f5f9, roughness: 0.9 });
+  const matCream = makeMatteMat({ color: 0xfef3c7, roughness: 0.9 });
+  const matCyan = makeMatteMat({ color: 0x06b6d4, roughness: 0.86 });
+  const matPurple = makeMatteMat({ color: 0x9333ea, roughness: 0.86 });
+  const matGreen = makeMatteMat({ color: 0x22c55e, roughness: 0.88 });
+  const matLeafDark = makeMatteMat({ color: 0x15803d, roughness: 0.9 });
+  const matGrass = makeMatteMat({ color: 0x4ade80, roughness: 0.94 });
+  const matPath = makeMatteMat({ color: 0xfde68a, roughness: 0.92 });
+  const matWood = makeMatteMat({ color: 0x92400e, roughness: 0.9 });
+  const matDark = makeMatteMat({ color: 0x1e293b, roughness: 0.9 });
+  const matElephant = makeMatteMat({ color: 0x64748b, roughness: 0.88 });
+  const matLionBody = makeMatteMat({ color: 0xf59e0b, roughness: 0.88 });
+  const matLionMane = makeMatteMat({ color: 0xb45309, roughness: 0.9 });
+  const matMonkey = makeMatteMat({ color: 0x78350f, roughness: 0.9 });
+  const matGoldGlow = makeMatteMat({ color: 0xeab308, roughness: 0.84 });
+  const matPinkGlow = makeMatteMat({ color: 0xec4899, roughness: 0.84 });
 
   // Helper: build a chunky cartoon cream pie mesh group
   const pieTinGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.32, 0.14, 14));

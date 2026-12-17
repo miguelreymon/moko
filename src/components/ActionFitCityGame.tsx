@@ -270,8 +270,9 @@ export function ActionFitCityGame({
       remainingSec: Math.max(0, Math.ceil(ACTION_FIT_TOTAL_DURATION_SEC - elapsedSec)),
       durationSec: ACTION_FIT_TOTAL_DURATION_SEC,
       playerCount: 1,
+      playMode,
     });
-  }, [phase, countdownNum, dodges, elapsedSec]);
+  }, [phase, countdownNum, dodges, elapsedSec, playMode]);
 
   // ---------------------------------------------------------------------------
   // Main Three.js Scene & Cinematic HIIT Loop

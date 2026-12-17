@@ -161,6 +161,7 @@ export interface GameStateSnapshot {
   remainingSec: number;
   durationSec: number;
   playerCount?: 1 | 2;
+  playMode?: 'interactive' | 'youtube-auto';
   previewEnabled?: boolean;
   muted?: boolean;
   level?: number;

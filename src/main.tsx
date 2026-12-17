@@ -2,6 +2,7 @@ import './utils/tvCompatPolyfills';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installGlobalToonInkPipeline } from './three/tvToonInkPipeline';
+import { isDynamicImportError, tryRecoverWithSingleReload } from './utils/lazyWithRetry';
 import App from './App.tsx';
 import './index.css';
 
@@ -24,6 +25,9 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundary
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('Moko ErrorBoundary:', error, info);
+    if (isDynamicImportError(error)) {
+      tryRecoverWithSingleReload();
+    }
   }
 
   public render() {

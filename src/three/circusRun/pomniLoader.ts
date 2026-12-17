@@ -186,6 +186,13 @@ export async function loadPomniBossModel(options: {
           std.needsUpdate = true;
         }
 
+        if (!useToon && out instanceof THREE.MeshStandardMaterial) {
+          out.roughness = out.roughnessMap ? 0.92 : Math.max(out.roughness ?? 0.75, 0.84);
+          out.metalness = Math.min(out.metalness ?? 0, 0.05);
+          out.envMapIntensity = 0.1;
+          out.needsUpdate = true;
+        }
+
         processedMats.set(m, out);
         return out;
       };

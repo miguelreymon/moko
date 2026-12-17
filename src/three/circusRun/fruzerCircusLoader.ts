@@ -30,254 +30,178 @@ interface TourWaypoint {
   r?: number;
 }
 
-type TourSeg =
-  | {
-      kind: 'line';
-      ax: number;
-      az: number;
-      bx: number;
-      bz: number;
-      dx: number;
-      dz: number;
-      len: number;
-      startDist: number;
-    }
-  | {
-      kind: 'arc';
-      cx: number;
-      cz: number;
-      r: number;
-      a0: number;
-      da: number;
-      len: number;
-      startDist: number;
-    };
-
 // Measured coordinate frame of public/chicken-gun-fruzer-circus/source/circus.fbx
 const RAW_AVENUE_X = -4385;
 const RAW_GROUND_Y = -5205;
 const RAW_START_Z = 6750;
 const WORLD_SCALE = 0.024;
 
-// Mathematically verified 100%-interior wide carnival streets tour (~601.4m -> ~20.05 m/s over 30s, matching Act 1!)
-// Zero collisions across every 0.5m sample (min 4.3m street width, zero fake prop pushing); finishes straight through Giant Clown Mouth into Tent_Large_02.
+const SWINGING_CENTER_X = -33.6;
+const SWINGING_CENTER_Z = -164.0;
+const SWINGING_STREET_RADIUS = 21.0;
+
+const SWINGING_OUTER_STREET_LOOP: TourWaypoint[] = Array.from({ length: 23 }, (_, idx) => {
+  const deg = 15 + idx * 15; // 15° -> 345° cleanly around outside street (R=21.0m)
+  const rad = (deg * Math.PI) / 180;
+  return {
+    x: Number((SWINGING_CENTER_X + Math.cos(rad) * SWINGING_STREET_RADIUS).toFixed(2)),
+    z: Number((SWINGING_CENTER_Z + Math.sin(rad) * SWINGING_STREET_RADIUS).toFixed(2)),
+  };
+});
+
+// Smooth, 100%-interior carnival streets tour (~424m) — avoids z=-28 perimeter cutoff,
+// cruises Grand Central -> East Plaza -> Teacup Ave -> South-Central (Knife Duel) ->
+// Outer Street around Swinging Chairs -> Booth Plaza (Chamboule Tout) -> Clown Mouth -> Tent_Large_02.
 const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: 0.9, z: -2.0 },
-  { x: 0.0, z: -28.0, r: 5.0 },
-  { x: 20.0, z: -28.0, r: 5.0 },
-  { x: 27.0, z: -32.0, r: 5.0 },
-  { x: 42.0, z: -33.0, r: 5.0 },
-  { x: 49.0, z: -40.0, r: 5.0 },
-  { x: 50.0, z: -48.0, r: 5.0 },
-  { x: 35.0, z: -64.0, r: 3.5 },
-  { x: 31.0, z: -61.0, r: 3.5 },
-  { x: 26.0, z: -56.0, r: 4.0 },
-  { x: 23.0, z: -55.0, r: 4.0 },
-  { x: 6.0, z: -55.0, r: 4.5 },
-  { x: 0.0, z: -58.0, r: 4.5 },
-  { x: 0.0, z: -101.0, r: 4.5 },
-  { x: -4.0, z: -105.0, r: 4.0 },
-  { x: -7.0, z: -105.0, r: 4.0 },
-  { x: -12.0, z: -110.0, r: 4.0 },
-  { x: -17.0, z: -119.0, r: 4.0 },
-  { x: -23.0, z: -119.0, r: 4.0 },
-  { x: -29.0, z: -114.0, r: 4.0 },
-  { x: -40.0, z: -114.0, r: 3.5 },
-  { x: -40.0, z: -118.0, r: 3.5 },
-  { x: -47.0, z: -125.0, r: 3.5 },
-  { x: -49.0, z: -130.0, r: 3.5 },
-  { x: -41.0, z: -127.0, r: 3.5 },
-  { x: -28.0, z: -127.0, r: 4.0 },
-  { x: -24.0, z: -131.0, r: 4.0 },
-  { x: -7.0, z: -132.0, r: 5.0 },
-  { x: 22.0, z: -131.0, r: 5.0 },
-  { x: 29.0, z: -136.0, r: 4.0 },
-  { x: 32.0, z: -136.0, r: 4.0 },
-  { x: 38.0, z: -142.0, r: 4.5 },
-  { x: 39.0, z: -148.0, r: 4.5 },
-  { x: 44.0, z: -156.0, r: 4.0 },
-  { x: 44.0, z: -165.0, r: 3.5 },
-  { x: 39.0, z: -166.0, r: 3.5 },
-  { x: 37.0, z: -168.0, r: 3.5 },
-  { x: 25.0, z: -168.0, r: 4.5 },
-  { x: 20.0, z: -176.0, r: 4.5 },
-  { x: 20.0, z: -186.0, r: 4.5 },
-  { x: 25.0, z: -191.0, r: 4.5 },
-  { x: 28.0, z: -191.0, r: 4.5 },
-  { x: 37.0, z: -182.0, r: 4.0 },
-  { x: 38.0, z: -178.0, r: 4.0 },
-  { x: 37.0, z: -168.0, r: 3.5 },
-  { x: 44.0, z: -164.0, r: 3.5 },
-  { x: 44.0, z: -155.0, r: 4.0 },
-  { x: 39.0, z: -148.0, r: 4.5 },
-  { x: 38.0, z: -142.0, r: 4.5 },
-  { x: 33.0, z: -137.0, r: 4.5 },
-  { x: 21.0, z: -133.0, r: 4.5 },
-  { x: 19.0, z: -131.0, r: 4.5 },
-  { x: 6.0, z: -131.0, r: 4.5 },
-  { x: 1.0, z: -134.0, r: 4.5 },
-  { x: 1.0, z: -168.0, r: 4.5 },
-  { x: -1.0, z: -170.0, r: 4.0 },
-  { x: -0.9, z: -181.0, r: 4.0 },
+  { x: 0.0, z: -54.0 },
+  { x: 20.0, z: -55.0 },
+  { x: 32.0, z: -59.0 },
+  { x: 37.5, z: -64.0 },
+  { x: 38.0, z: -78.0 },
+  { x: 34.5, z: -87.0 },
+  { x: 33.2, z: -96.0 },
+  { x: 33.2, z: -110.5 },
+  { x: 34.4, z: -114.6 },
+  { x: 42.6, z: -118.2 },
+  { x: 43.2, z: -123.5 },
+  { x: 39.5, z: -131.0 },
+  { x: 33.0, z: -133.0 },
+  { x: 10.0, z: -132.5 },
+  { x: 1.0, z: -134.5 },
+  { x: 1.0, z: -156.0 },
+  { x: 0.8, z: -164.5 },
+  { x: -11.0, z: -165.0 },
+  ...SWINGING_OUTER_STREET_LOOP,
+  { x: -10.5, z: -167.5 },
+  { x: -0.9, z: -168.0 },
+  { x: -0.9, z: -173.0 },
+  { x: -0.9, z: -186.0 },
   { x: -0.9, z: -220.0 },
 ];
 
+interface SmoothTourSample {
+  x: number;
+  z: number;
+  dist: number;
+  headingYaw: number;
+  curvature: number;
+}
+
+function wrapAngleDelta(delta: number): number {
+  let d = delta;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 function buildFilletedTour(pts: TourWaypoint[]) {
-  const segs: TourSeg[] = [];
-  let prevX = pts[0].x;
-  let prevZ = pts[0].z;
-  let accDist = 0;
-
-  for (let i = 1; i < pts.length - 1; i++) {
-    const A = pts[i - 1];
-    const B = pts[i];
-    const C = pts[i + 1];
-    const ux = B.x - A.x;
-    const uz = B.z - A.z;
-    const vx = C.x - B.x;
-    const vz = C.z - B.z;
-    const lu = Math.hypot(ux, uz);
-    const lv = Math.hypot(vx, vz);
-    const udx = ux / lu;
-    const udz = uz / lu;
-    const vdx = vx / lv;
-    const vdz = vz / lv;
-
-    const dot = THREE.MathUtils.clamp(-(udx * vdx + udz * vdz), -0.999, 0.999);
-    const theta = Math.acos(dot);
-    const wantR = B.r ?? 9;
-    const maxTrim = Math.min(lu * 0.44, lv * 0.44);
-    const tanHalf = Math.tan(theta * 0.5);
-    let trim = tanHalf > 1e-4 ? wantR / tanHalf : 0;
-    let r = wantR;
-    if (trim > maxTrim) {
-      trim = maxTrim;
-      r = trim * tanHalf;
+  // 1. Subdivide polyline at ~0.5m intervals
+  const raw: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(2, Math.ceil(len / 0.5));
+    for (let s = 0; s < steps; s++) {
+      const f = s / steps;
+      raw.push({ x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f });
     }
+  }
+  const last = pts[pts.length - 1];
+  raw.push({ x: last.x, z: last.z });
 
-    const tInX = B.x - udx * trim;
-    const tInZ = B.z - udz * trim;
-    const tOutX = B.x + vdx * trim;
-    const tOutZ = B.z + vdz * trim;
-
-    const lineLen = Math.hypot(tInX - prevX, tInZ - prevZ);
-    if (lineLen > 0.05) {
-      segs.push({
-        kind: 'line',
-        ax: prevX,
-        az: prevZ,
-        bx: tInX,
-        bz: tInZ,
-        dx: (tInX - prevX) / lineLen,
-        dz: (tInZ - prevZ) / lineLen,
-        len: lineLen,
-        startDist: accDist,
-      });
-      accDist += lineLen;
-    }
-
-    const cross = udx * vdz - udz * vdx;
-    if (r > 0.2 && Math.abs(cross) > 1e-4) {
-      const sign = cross > 0 ? 1 : -1;
-      const nx = -udz * sign;
-      const nz = udx * sign;
-      const cx = tInX + nx * r;
-      const cz = tInZ + nz * r;
-      const a0 = Math.atan2(tInZ - cz, tInX - cx);
-      const a1 = Math.atan2(tOutZ - cz, tOutX - cx);
-      let da = a1 - a0;
-      if (sign > 0) {
-        while (da <= 0) da += Math.PI * 2;
-        while (da > Math.PI * 1.5) da -= Math.PI * 2;
-      } else {
-        while (da >= 0) da -= Math.PI * 2;
-        while (da < -Math.PI * 1.5) da += Math.PI * 2;
-      }
-      const arcLen = Math.abs(da) * r;
-      segs.push({
-        kind: 'arc',
-        cx,
-        cz,
-        r,
-        a0,
-        da,
-        len: arcLen,
-        startDist: accDist,
-      });
-      accDist += arcLen;
-    }
-
-    prevX = tOutX;
-    prevZ = tOutZ;
+  // 2. Resample uniformly every 0.5m
+  const cumRaw: number[] = [0];
+  for (let i = 1; i < raw.length; i++) {
+    cumRaw.push(cumRaw[i - 1] + Math.hypot(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z));
+  }
+  const rawTotal = cumRaw[cumRaw.length - 1];
+  let uniform: Array<{ x: number; z: number }> = [];
+  let rIdx = 0;
+  for (let d = 0; d <= rawTotal; d += 0.5) {
+    while (rIdx < cumRaw.length - 2 && cumRaw[rIdx + 1] < d) rIdx++;
+    const segLen = cumRaw[rIdx + 1] - cumRaw[rIdx];
+    const f = segLen > 1e-5 ? (d - cumRaw[rIdx]) / segLen : 0;
+    uniform.push({
+      x: raw[rIdx].x + (raw[rIdx + 1].x - raw[rIdx].x) * f,
+      z: raw[rIdx].z + (raw[rIdx + 1].z - raw[rIdx].z) * f,
+    });
   }
 
-  const last = pts[pts.length - 1];
-  const endLen = Math.hypot(last.x - prevX, last.z - prevZ);
-  if (endLen > 0.05) {
-    segs.push({
-      kind: 'line',
-      ax: prevX,
-      az: prevZ,
-      bx: last.x,
-      bz: last.z,
-      dx: (last.x - prevX) / endLen,
-      dz: (last.z - prevZ) / endLen,
-      len: endLen,
-      startDist: accDist,
+  // 3. Apply 3-pass smoothing filter (keeping start gate & Clown Mouth tent entry straight)
+  for (let pass = 0; pass < 3; pass++) {
+    uniform = uniform.map((p, i) => {
+      if (i < 10 || i > uniform.length - 14) return { x: p.x, z: p.z };
+      let sx = 0;
+      let sz = 0;
+      let cnt = 0;
+      for (let k = -6; k <= 6; k++) {
+        const j = Math.max(0, Math.min(uniform.length - 1, i + k));
+        sx += uniform[j].x;
+        sz += uniform[j].z;
+        cnt += 1;
+      }
+      return { x: sx / cnt, z: sz / cnt };
     });
-    accDist += endLen;
+  }
+
+  // 4. Compute exact cumulative arc lengths and smooth look-ahead heading (±4.5m window)
+  const samples: SmoothTourSample[] = [];
+  let accDist = 0;
+  for (let i = 0; i < uniform.length; i++) {
+    if (i > 0) {
+      accDist += Math.hypot(uniform[i].x - uniform[i - 1].x, uniform[i].z - uniform[i - 1].z);
+    }
+    const iPrev = Math.max(0, i - 9);
+    const iNext = Math.min(uniform.length - 1, i + 9);
+    const tx = uniform[iNext].x - uniform[iPrev].x;
+    const tz = uniform[iNext].z - uniform[iPrev].z;
+    const headingYaw = Math.atan2(tx, -tz);
+    samples.push({
+      x: uniform[i].x,
+      z: uniform[i].z,
+      dist: accDist,
+      headingYaw,
+      curvature: 0,
+    });
+  }
+
+  for (let i = 0; i < samples.length; i++) {
+    const iPrev = Math.max(0, i - 9);
+    const iNext = Math.min(samples.length - 1, i + 9);
+    const span = Math.max(0.5, samples[iNext].dist - samples[iPrev].dist);
+    const dYaw = wrapAngleDelta(samples[iNext].headingYaw - samples[iPrev].headingYaw);
+    samples[i].curvature = dYaw / span;
   }
 
   const totalLength = accDist;
 
   const sampleAt = (distM: number) => {
     const d = THREE.MathUtils.clamp(distM, 0, totalLength);
-    let seg = segs[segs.length - 1];
-    for (let i = 0; i < segs.length; i++) {
-      if (d <= segs[i].startDist + segs[i].len || i === segs.length - 1) {
-        seg = segs[i];
-        break;
-      }
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].dist <= d) lo = mid;
+      else hi = mid;
     }
-    const f = seg.len > 1e-4 ? THREE.MathUtils.clamp((d - seg.startDist) / seg.len, 0, 1) : 0;
-    if (seg.kind === 'line') {
-      const x = seg.ax + (seg.bx - seg.ax) * f;
-      const z = seg.az + (seg.bz - seg.az) * f;
-      return {
-        x,
-        z,
-        tx: seg.dx,
-        tz: seg.dz,
-        headingYaw: Math.atan2(seg.dx, -seg.dz),
-        curvature: 0,
-      };
-    }
-    const a = seg.a0 + seg.da * f;
-    const x = seg.cx + Math.cos(a) * seg.r;
-    const z = seg.cz + Math.sin(a) * seg.r;
-    const sgn = seg.da >= 0 ? 1 : -1;
-    const tx = -Math.sin(a) * sgn;
-    const tz = Math.cos(a) * sgn;
+    const a = samples[lo];
+    const b = samples[Math.min(samples.length - 1, lo + 1)];
+    const segLen = b.dist - a.dist;
+    const f = segLen > 1e-5 ? THREE.MathUtils.clamp((d - a.dist) / segLen, 0, 1) : 0;
+    const yawDelta = wrapAngleDelta(b.headingYaw - a.headingYaw);
+    const headingYaw = a.headingYaw + yawDelta * f;
+    const curvature = a.curvature + (b.curvature - a.curvature) * f;
     return {
-      x,
-      z,
-      tx,
-      tz,
-      headingYaw: Math.atan2(tx, -tz),
-      // Positive curvature = turning CCW in model space (world turns left -> camera banks right when turning right)
-      curvature: sgn / seg.r,
+      x: a.x + (b.x - a.x) * f,
+      z: a.z + (b.z - a.z) * f,
+      headingYaw,
+      curvature,
     };
   };
 
-  // Pre-sample route every 2.0m for fast nearest-point clearance checks
-  const clearanceSamples: Array<{ x: number; z: number; tx: number; tz: number }> = [];
-  const stepCount = Math.ceil(totalLength / 2.0);
-  for (let i = 0; i <= stepCount; i++) {
-    const p = sampleAt((i / stepCount) * totalLength);
-    clearanceSamples.push({ x: p.x, z: p.z, tx: p.tx, tz: p.tz });
-  }
-
-  return { totalLength, sampleAt, clearanceSamples };
+  return { totalLength, sampleAt };
 }
 
 const ALPHA_CUTOUT_RE = /(tree_background|netting|net_alpha|spiderweb|saw_teeth)/i;
@@ -468,6 +392,11 @@ export async function loadFruzerCircusEnvironment(options: {
   const meshesToBatch: Array<{ mesh: THREE.Mesh; xBand: number; zBand: number }> = [];
   const oldGeometriesToDispose = new Set<THREE.BufferGeometry>();
 
+  const bulbHdrMat = new THREE.MeshBasicMaterial({
+    color: lowMemoryMode ? 0xffe88c : new THREE.Color(0xfff0a0).multiplyScalar(2.9),
+    toneMapped: lowMemoryMode,
+  });
+
   fbxGroup.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     if (obj.geometry) {
@@ -475,14 +404,6 @@ export async function loadFruzerCircusEnvironment(options: {
     }
 
     const lowerObjName = (obj.name || '').toLowerCase();
-    const isTerrainOrRoad =
-      lowerObjName.includes('road_dirt') ||
-      lowerObjName.includes('ground_grass') ||
-      lowerObjName.includes('ground_dirt') ||
-      lowerObjName.includes('ground_hill') ||
-      lowerObjName.includes('background_card') ||
-      lowerObjName.includes('tent_ring') ||
-      lowerObjName.includes('rug_01');
 
     tmpBox.setFromObject(obj);
     if (tmpBox.isEmpty()) return;
@@ -499,11 +420,19 @@ export async function loadFruzerCircusEnvironment(options: {
       }
     }
 
+    // Give spotlight bulbs & pole floodlights a dedicated warm-gold HDR glow without altering shared stall atlases
+    const isDedicatedBulb =
+      lowerObjName.includes('spotlight_bulb') ||
+      lowerObjName.includes('floodlight');
+    if (isDedicatedBulb) {
+      obj.material = bulbHdrMat;
+    }
+
     // All route streets are pre-verified >= 4.3m wide with zero obstacles; keep every authentic prop in place.
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of mats) {
-      if (!m || seenMats.has(m)) continue;
+      if (!m || m === bulbHdrMat || seenMats.has(m)) continue;
       seenMats.add(m);
 
       const matAny = m as THREE.MeshLambertMaterial;
@@ -527,15 +456,16 @@ export async function loadFruzerCircusEnvironment(options: {
         matAny.depthWrite = false;
       }
 
-      // Vivid neon / spotlight bulbs
-      if (
-        lowerMatName.includes('neon_fast') ||
-        lowerMatName.includes('neon_slow') ||
-        lowerObjName.includes('spotlight_bulb') ||
-        lowerObjName.includes('lights_01')
-      ) {
-        const isFast = lowerMatName.includes('fast') || lowerObjName.includes('lights');
-        const neonColor = isFast ? new THREE.Color(0xff4fd8) : new THREE.Color(0x38f2ff);
+      // Vivid attraction neons & ride marquee bulbs (bright HDR emission so rides & fairground pop!)
+      if (lowerMatName.includes('neon_fast') || lowerMatName.includes('neon_slow')) {
+        const isFast = lowerMatName.includes('fast');
+        const neonColor = isFast
+          ? lowerMatName.includes('01')
+            ? new THREE.Color(0xffd84d)
+            : new THREE.Color(0xff4fd8)
+          : lowerMatName.includes('02')
+            ? new THREE.Color(0xff7b29)
+            : new THREE.Color(0x38f2ff);
         matAny.toneMapped = lowMemoryMode;
         if ('emissive' in matAny && matAny.emissive) {
           matAny.emissive.copy(neonColor);
@@ -547,7 +477,7 @@ export async function loadFruzerCircusEnvironment(options: {
           mat: matAny,
           baseColor: neonColor.clone(),
           baseEmissive: neonColor.clone(),
-          speed: isFast ? 6.8 : 2.6,
+          speed: isFast ? 6.4 : 2.6,
           phase: isFast ? 0 : Math.PI * 0.5,
         });
       }
@@ -636,11 +566,12 @@ export async function loadFruzerCircusEnvironment(options: {
 
   const tmpColor = new THREE.Color();
   const updateAnimations = (timeSec: number) => {
-    const boost = lowMemoryMode ? 1.15 : 1.85;
+    const minGain = lowMemoryMode ? 1.08 : 1.65;
+    const maxGain = lowMemoryMode ? 1.72 : 3.45;
     for (let i = 0; i < neonEntries.length; i++) {
       const entry = neonEntries[i];
       const pulse = 0.5 + 0.5 * Math.sin(timeSec * entry.speed + entry.phase);
-      const gain = THREE.MathUtils.lerp(0.55, boost, pulse);
+      const gain = THREE.MathUtils.lerp(minGain, maxGain, pulse);
       tmpColor.copy(entry.baseColor).multiplyScalar(gain);
       entry.mat.color.copy(tmpColor);
       if ('emissive' in entry.mat && entry.mat.emissive) {

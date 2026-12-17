@@ -27,6 +27,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { soundFx } from '../audio/soundEffects';
+import { BlueHudHead } from '../assets/jumpContest';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
 import {
   loadBizarreCircusEnvironment,
@@ -35,9 +36,7 @@ import {
 import { CircusAudioEngine } from '../three/circusRun/circusAudio';
 import {
   buildCircusOutdoorExtensions,
-  type CircusAnimalKind,
   type CircusOutdoorExtensions,
-  type OutdoorObstacleKind,
 } from '../three/circusRun/circusOutdoor3d';
 import {
   buildCircusWorld,
@@ -45,13 +44,25 @@ import {
   type CircusWorld,
 } from '../three/circusRun/circusWorld3d';
 import {
+  buildCanTossBoothRig,
+  type CanTossBoothRig,
+} from '../three/circusRun/canTossBooth3d';
+import {
   loadFruzerCircusEnvironment,
   type FruzerCircusEnvRig,
 } from '../three/circusRun/fruzerCircusLoader';
 import {
+  loadKnifeThrowShowAssets,
+  type KnifeThrowShowRig,
+} from '../three/circusRun/knifeThrowShowLoader';
+import {
   loadPomniBossModel,
   type PomniBossRig,
 } from '../three/circusRun/pomniLoader';
+import {
+  loadSkyDomeEnvironment,
+  type SkyDomeRig,
+} from '../three/circusRun/skyDomeLoader';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
 import { StabilizedHandChannel } from '../utils/handSkeleton';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
@@ -107,6 +118,7 @@ type CircusCue =
   | 'CANNON_LOAD'
   | 'CANNON_FLY'
   | 'ANIMAL_GLANCE'
+  | 'CAN_TOSS'
   | 'TRAMPOLINE'
   | 'SKY_TIGHTROPE'
   | 'CLOWN_PUSH_FALL'
@@ -117,12 +129,12 @@ const LANE_X = [-2.5, 0, 2.5] as const;
 
 // Act durations (seconds)
 const ACT_DURATIONS: Record<CircusAct, number> = {
-  TENT_RUN: 88.0, // ~1 min 30s inside the Big Top tent!
+  TENT_RUN: 45.2, // Punchy Act 1: clown chase -> ball chase -> more obstacles -> Giant Boss!
   BOSS_PIE_BATTLE: 28.0, // Ends immediately when Pomni HP reaches 0!
   BOSS_EXPLODE: 4.2,
   CANNON_LOAD: 4.2,
-  CANNON_FLY: 5.4,
-  OUTDOOR_MENAGERIE: 30.0,
+  CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
+  OUTDOOR_MENAGERIE: 76.5,
   TRAMPOLINE_LAUNCH: 6.6,
   SKY_TIGHTROPE: 18.0,
   CLOWN_PUSH_FALL: 3.4,
@@ -158,65 +170,19 @@ const ACT_LABELS: Record<CircusAct, string> = {
 const REAR_LOOK_EVENTS = [
   {
     id: 'rear-clown-1',
-    startSec: 20.0,
-    endSec: 23.8,
+    startSec: 11.5,
+    endSec: 15.0,
     kind: 'clown' as const,
     banner: '¡MIRA ATRÁS! · ¡PAYASO EN MONOCICLO!',
     voice: '¡Ojo! ¡Mira atrás! ¡Un payaso en monociclo te persigue!',
   },
   {
     id: 'rear-ball-1',
-    startSec: 46.0,
-    endSec: 49.8,
+    startSec: 24.0,
+    endSec: 27.5,
     kind: 'cannonball' as const,
     banner: '¡MIRA ATRÁS! · ¡BOLA GIGANTE DE CIRCO!',
     voice: '¡Cuidado atrás! ¡Viene una bola gigante de circo rodando!',
-  },
-  {
-    id: 'rear-clown-2',
-    startSec: 70.0,
-    endSec: 73.6,
-    kind: 'clown' as const,
-    banner: '¡MIRA ATRÁS! · ¡OTRA VEZ EL MONOCICLO!',
-    voice: '¡No para! ¡El payaso del monociclo vuelve detrás de ti!',
-  },
-];
-
-const OUTDOOR_GLANCE_EVENTS: Array<{
-  id: string;
-  startSec: number;
-  endSec: number;
-  side: -1 | 1;
-  animal: CircusAnimalKind;
-  banner: string;
-  voice: string;
-}> = [
-  {
-    id: 'glance-lion',
-    startSec: 6.5,
-    endSec: 8.9,
-    side: -1,
-    animal: 'lion',
-    banner: '🦁 ¡EL LEÓN EN SU JAULA DE CIRCO!',
-    voice: '¡Mira a la izquierda! ¡El león del circo ruge en su jaula!',
-  },
-  {
-    id: 'glance-elephant',
-    startSec: 15.2,
-    endSec: 17.6,
-    side: 1,
-    animal: 'elephant',
-    banner: '🐘 ¡ELEFANTE GIGANTE A LA DERECHA!',
-    voice: '¡Mira a la derecha! ¡Un elefante gigante saluda con su trompa!',
-  },
-  {
-    id: 'glance-tiger',
-    startSec: 23.5,
-    endSec: 25.9,
-    side: -1,
-    animal: 'tiger',
-    banner: '🐯 ¡TIGRE Y MONO DEL CIRCO!',
-    voice: '¡Mira a la izquierda! ¡El tigre y el mono te animan!',
   },
 ];
 
@@ -228,39 +194,83 @@ const FRUZER_TOUR_HIGHLIGHTS: Array<{
   voice: string;
 }> = [
   {
-    id: 'fruzer-east-tents',
-    startSec: 2.6,
-    endSec: 5.6,
-    banner: '🎪 ¡PUERTA DEL CIRCO Y CARPAS DEL ESTE!',
-    voice: '¡Atravesamos la puerta hacia las carpas y puestos del este!',
+    id: 'fruzer-central-entry',
+    startSec: 2.0,
+    endSec: 6.2,
+    banner: '🎪 ¡GRAN AVENIDA DE LA FERIA DEL CIRCO!',
+    voice: '¡Recorremos la gran avenida entre el tren y el castillo inflable!',
   },
   {
-    id: 'fruzer-food-castle',
-    startSec: 8.2,
-    endSec: 11.6,
-    banner: '🍔 ¡FOOD TRUCKS Y CASTILLO INFLABLE!',
-    voice: '¡Pasamos entre los food trucks y el gran castillo inflable!',
+    id: 'fruzer-east-plaza',
+    startSec: 9.0,
+    endSec: 13.5,
+    banner: '☕ ¡PLAZA DEL ESTE Y TAZAS GIRATORIAS!',
+    voice: '¡Giramos por la plaza del este junto a las tazas giratorias!',
   },
   {
-    id: 'fruzer-west-wagons',
-    startSec: 13.8,
-    endSec: 17.4,
-    banner: '🎠 ¡CALLE DE LOS VAGONES Y CARRUSEL!',
-    voice: '¡Giramos por las calles de los vagones y las atracciones!',
+    id: 'fruzer-stalls-ferris',
+    startSec: 15.8,
+    endSec: 19.6,
+    banner: '🎡 ¡PUESTOS DE FERIA Y GRAN NORIA!',
+    voice: '¡Mira qué ambiente entre los puestos de feria y la gran noria!',
   },
   {
-    id: 'fruzer-ferris-teacups',
-    startSec: 19.2,
-    endSec: 23.4,
-    banner: '🎡 ¡RODEANDO LA NORIA GIGANTE Y TAZAS!',
-    voice: '¡Mira arriba! ¡Rodeamos la noria gigante y las tazas giratorias!',
+    id: 'fruzer-swinging-chairs',
+    startSec: 43.0,
+    endSec: 48.0,
+    banner: '🎠 ¡CALLE DE LAS SILLAS VOLADORAS!',
+    voice: '¡Paseamos por la calle exterior junto a las sillas voladoras iluminadas!',
   },
   {
-    id: 'fruzer-final-clown',
-    startSec: 25.4,
-    endSec: 29.4,
-    banner: '🤡 ¡CRUZA EL PAYASO HACIA LA COLCHONETA EN LA CARPA!',
-    voice: '¡Última recta! ¡Cruza la cara del payaso para saltar en la colchoneta!',
+    id: 'fruzer-approach-booth',
+    startSec: 51.0,
+    endSec: 55.2,
+    banner: '🎯 ¡HACIA EL PUESTO DE CHAMBOULE TOUT!',
+    voice: '¡Allí delante está la máquina de lanzar pelotas a las tazas!',
+  },
+];
+
+const KNIFE_THROW_SEQUENCE: Array<{
+  cmd: 'LEFT' | 'RIGHT' | 'DUCK';
+  aimWorldX: number;
+  aimWorldY: number;
+  banner: string;
+  voice: string;
+}> = [
+  {
+    cmd: 'LEFT',
+    aimWorldX: -0.35,
+    aimWorldY: 1.48,
+    banner: '🗡️ ¡CUCHILLO! · ¡IZQUIERDA!',
+    voice: '¡Izquierda!',
+  },
+  {
+    cmd: 'RIGHT',
+    aimWorldX: 0.35,
+    aimWorldY: 1.48,
+    banner: '🗡️ ¡CUCHILLO! · ¡DERECHA!',
+    voice: '¡Derecha!',
+  },
+  {
+    cmd: 'LEFT',
+    aimWorldX: -0.32,
+    aimWorldY: 1.48,
+    banner: '🗡️ ¡CUCHILLO! · ¡IZQUIERDA!',
+    voice: '¡Izquierda!',
+  },
+  {
+    cmd: 'DUCK',
+    aimWorldX: 0,
+    aimWorldY: 1.62,
+    banner: '🗡️ ¡CUCHILLO ALTO! · ¡AGÁCHATE!',
+    voice: '¡Agáchate!',
+  },
+  {
+    cmd: 'RIGHT',
+    aimWorldX: 0.32,
+    aimWorldY: 1.48,
+    banner: '🗡️ ¡ÚLTIMO CUCHILLO! · ¡DERECHA!',
+    voice: '¡Derecha!',
   },
 ];
 
@@ -321,6 +331,7 @@ export function CircusRun3DGame({
   const [combo, setCombo] = useState(0);
   const [bossHp, setBossHp] = useState(100);
   const [piesHit, setPiesHit] = useState(0);
+  const [canBallsUsed, setCanBallsUsed] = useState(0);
   const [altitudeM, setAltitudeM] = useState(0);
   const [activeCue, setActiveCue] = useState<CircusCue>('NONE');
   const [specialBanner, setSpecialBanner] = useState<string | null>(null);
@@ -382,6 +393,14 @@ export function CircusRun3DGame({
     setGraphicsQuality(mode);
     setGraphicsQualityState(mode);
   }, []);
+
+  useEffect(() => {
+    if (!specialBanner) return;
+    const timerId = window.setTimeout(() => {
+      setSpecialBanner(null);
+    }, 1600);
+    return () => window.clearTimeout(timerId);
+  }, [specialBanner]);
 
   const triggerFlash = useCallback(
     (kind: 'good' | 'bonk' | 'boom' | 'cream', ms = 220) => {
@@ -459,6 +478,7 @@ export function CircusRun3DGame({
     setMeters(ACT_PROGRESS_BANDS[startAct][0]);
     setBossHp(100);
     setPiesHit(0);
+    setCanBallsUsed(0);
     setBizarreDeg(0);
     setAltitudeM(startAct === 'SKY_TIGHTROPE' || startAct === 'CLOWN_PUSH_FALL' ? 36 : 0);
     setDodges(0);
@@ -506,7 +526,7 @@ export function CircusRun3DGame({
       if (phaseRef.current !== 'PLAYING' || externalPausedRef.current) return;
       if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
         e.preventDefault();
-        if (actRef.current === 'BOSS_PIE_BATTLE') {
+        if (actRef.current === 'BOSS_PIE_BATTLE' || actRef.current === 'OUTDOOR_MENAGERIE') {
           manualQueueRef.current.push('THROW_PIE');
         } else {
           manualQueueRef.current.push('JUMP');
@@ -544,8 +564,9 @@ export function CircusRun3DGame({
       remainingSec: Math.max(0, Math.round((1 - meters / CIRCUS_TOTAL_METERS) * 180)),
       durationSec: 180,
       playerCount: 1,
+      playMode,
     });
-  }, [phase, countdownNum, dodges, meters, circusVariant]);
+  }, [phase, countdownNum, dodges, meters, circusVariant, playMode]);
 
   // ---------------------------------------------------------------------------
   // Main Three.js 6-Act Circus Engine
@@ -574,7 +595,7 @@ export function CircusRun3DGame({
     renderer.setPixelRatio(cfg.pixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = isUltra4k ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    renderer.toneMappingExposure = isUltra4k ? 1.06 : 1.0;
+    renderer.toneMappingExposure = isUltra4k ? 0.82 : 1.0;
     renderer.shadowMap.enabled = false;
 
     const rawW = Math.max(container.clientWidth, 320);
@@ -597,11 +618,11 @@ export function CircusRun3DGame({
     const scene = new THREE.Scene();
     const tentBgColor = new THREE.Color(0x38bdf8);
     const outdoorSkyColor = new THREE.Color(0x60a5fa);
-    const fruzerSkyColor = new THREE.Color(0x28356b);
+    const fruzerSkyColor = new THREE.Color(0x74b9f7);
     const bizarreSkyColor = new THREE.Color(0x160d2b);
     const tentFogColor = new THREE.Color(0xfef3c7);
     const outdoorFogColor = new THREE.Color(0xbae6fd);
-    const fruzerFogColor = new THREE.Color(0x3b4d8a);
+    const fruzerFogColor = new THREE.Color(0xa8d8fc);
     const bizarreFogColor = new THREE.Color(0x1e1138);
     scene.background = tentBgColor.clone();
     const sceneFog = new THREE.Fog(tentFogColor.getHex(), 52, 165);
@@ -612,20 +633,26 @@ export function CircusRun3DGame({
       const pmrem = new THREE.PMREMGenerator(renderer);
       envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environment = envTexture;
+      scene.environmentIntensity = 0.16;
       pmrem.dispose();
     }
 
-    const camera = new THREE.PerspectiveCamera(rawW / rawH < 1 ? 76 : 66, rawW / rawH, 0.12, 480);
+    const camera = new THREE.PerspectiveCamera(rawW / rawH < 1 ? 76 : 66, rawW / rawH, 0.12, 560);
     camera.position.set(0, 1.72, 0);
 
-    const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0xf59e0b, isUltra4k ? 1.45 : 1.55);
+    const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0xf59e0b, isUltra4k ? 0.88 : 1.35);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffffff, isUltra4k ? 2.05 : 1.9);
+    const sunLight = new THREE.DirectionalLight(0xffffff, isUltra4k ? 1.12 : 1.65);
     sunLight.position.set(14, 34, 16);
     scene.add(sunLight);
 
-    // Optional Post-Processing Composer (MSAA 4x + UnrealBloomPass + ACES OutputPass) in YouTube Ultra 4K
+    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0);
+    fillLight.position.set(-32, 26, -24);
+    scene.add(fillLight);
+
+    // Optional Post-Processing Composer (MSAA + UnrealBloomPass + ACES OutputPass) in YouTube Ultra 4K
+    // High bloom threshold (>1.05) ensures ONLY stage bulbs & neons bloom, never obstacles or main characters.
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let composerTarget: THREE.WebGLRenderTarget | null = null;
@@ -645,9 +672,9 @@ export function CircusRun3DGame({
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(sized.width, sized.height),
-        0.34,
-        0.4,
-        0.88,
+        0.24,
+        0.32,
+        1.08,
       );
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
@@ -665,10 +692,35 @@ export function CircusRun3DGame({
     let pomniRig: PomniBossRig | null = null;
     let bizarreRig: BizarreCircusEnvRig | null = null;
     let fruzerRig: FruzerCircusEnvRig | null = null;
+    let skyDomeRig: SkyDomeRig | null = null;
+    let knifeShowRig: KnifeThrowShowRig | null = null;
+    const canBoothRig: CanTossBoothRig = buildCanTossBoothRig({
+      lowMemoryMode: lowMemoryTv,
+      anisotropy: maxAnisotropy,
+    });
+    scene.add(canBoothRig.root);
 
     setPomniReady(false);
     setBizarreReady(false);
     setFruzerReady(false);
+
+    void loadKnifeThrowShowAssets({
+      lowMemoryMode: lowMemoryTv,
+      anisotropy: maxAnisotropy,
+      signal: assetsAbort.signal,
+    })
+      .then((rig) => {
+        if (disposed || assetsAbort.signal.aborted) {
+          rig.dispose();
+          return;
+        }
+        knifeShowRig = rig;
+        scene.add(knifeShowRig.throwerStage);
+        scene.add(knifeShowRig.wheelStage);
+      })
+      .catch(() => {
+        // Graceful fallback if knife-show GLBs fail
+      });
 
     void loadPomniBossModel({
       lowMemoryMode: lowMemoryTv,
@@ -683,6 +735,7 @@ export function CircusRun3DGame({
         }
         pomniRig = rig;
         pomniRig.root.position.set(0, 0, -38);
+        pomniRig.root.visible = false;
         world.root.add(pomniRig.root);
         world.frontBossClown.root.visible = false;
         setPomniReady(true);
@@ -760,6 +813,33 @@ export function CircusRun3DGame({
         // Graceful procedural fallback if Fruzer FBX fails
       });
 
+    void loadSkyDomeEnvironment({
+      lowMemoryMode: lowMemoryTv,
+      anisotropy: maxAnisotropy,
+      signal: assetsAbort.signal,
+    })
+      .then((sky) => {
+        if (disposed || assetsAbort.signal.aborted) {
+          sky.dispose();
+          return;
+        }
+        skyDomeRig = sky;
+        scene.add(skyDomeRig.root);
+        skyDomeRig.root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              const mapTex = (m as THREE.MeshBasicMaterial).map;
+              if (mapTex) renderer.initTexture(mapTex);
+            }
+          }
+        });
+        skyDomeRig.root.visible = currentEnvMode === 'outdoor' && Boolean(fruzerRig);
+      })
+      .catch(() => {
+        // Keep solid sky color fallback if sky GLB fails
+      });
+
     const applyResize = (w: number, h: number) => {
       const sw = Math.max(w, 320);
       const sh = Math.max(h, 240);
@@ -799,12 +879,11 @@ export function CircusRun3DGame({
     let cameraShake = 0;
     let runCycle = 0;
     let currentCamYaw = 0;
+    let currentCamRoll = 0;
 
     // Obstacles & boss animation
     let throwTimer = 1.4;
     let throwWaveIdx = 0;
-    let outdoorObsTimer = 1.6;
-    let outdoorWaveIdx = 0;
     let bossThrowAnimL = 0;
     let bossThrowAnimR = 0;
     let bossHitRecoil = 0;
@@ -819,6 +898,10 @@ export function CircusRun3DGame({
 
     // Cannon countdown state
     let lastCannonBeep = 4;
+
+    // Chamboule Tout Booth (Act 4) runtime state
+    let canBoothDoneAtSec = -1;
+    let canAutoShotTimer = 1.15;
 
     // Sky tightrope state (Act 6)
     let balanceVal = 0;
@@ -862,13 +945,17 @@ export function CircusRun3DGame({
     let currentEnvMode: 'tent' | 'bizarre-corridor' | 'outdoor' | 'bizarre' = 'tent';
 
     const renderFrame = () => {
+      if (skyDomeRig && skyDomeRig.root.visible) {
+        skyDomeRig.update(camera.position, performance.now() / 1000);
+      }
       if (composer) {
         if (bloomPass) {
           const isBizarreEnv =
             currentEnvMode === 'bizarre-corridor' || currentEnvMode === 'bizarre';
           const isFruzerEnv = currentEnvMode === 'outdoor' && Boolean(fruzerRig);
-          bloomPass.strength = isBizarreEnv ? 0.54 : isFruzerEnv ? 0.44 : 0.24;
-          bloomPass.threshold = isBizarreEnv ? 0.84 : isFruzerEnv ? 0.85 : 0.92;
+          bloomPass.strength = isBizarreEnv ? 0.38 : isFruzerEnv ? 0.44 : 0.22;
+          bloomPass.threshold = isBizarreEnv ? 1.04 : isFruzerEnv ? 1.18 : 1.08;
+          bloomPass.radius = isFruzerEnv ? 0.42 : 0.35;
         }
         composer.render();
       } else {
@@ -892,10 +979,33 @@ export function CircusRun3DGame({
       if (fruzerRig) {
         fruzerRig.root.visible = useFruzerOutdoor;
       }
+      if (skyDomeRig) {
+        skyDomeRig.root.visible = useFruzerOutdoor;
+      }
       if (bizarreRig) {
         bizarreRig.root.visible = showBizarre;
         bizarreRig.corridor.root.visible = useCorridor;
       }
+
+      if (useFruzerOutdoor) {
+        hemiLight.color.setHex(0xe0f2fe);
+        hemiLight.groundColor.setHex(0xffdda6);
+        hemiLight.intensity = isUltra4k ? 1.58 : 1.92;
+        sunLight.color.setHex(0xfff6e0);
+        sunLight.intensity = isUltra4k ? 1.65 : 2.15;
+        sunLight.position.set(28, 48, 30);
+        fillLight.color.setHex(0xe0f2fe);
+        fillLight.intensity = isUltra4k ? 0.72 : 0.85;
+      } else {
+        hemiLight.color.setHex(0xfffbeb);
+        hemiLight.groundColor.setHex(0xf59e0b);
+        hemiLight.intensity = isUltra4k ? 0.88 : 1.35;
+        sunLight.color.setHex(0xffffff);
+        sunLight.intensity = isUltra4k ? 1.12 : 1.65;
+        sunLight.position.set(14, 34, 16);
+        fillLight.intensity = 0;
+      }
+
       if (useCorridor) {
         (scene.background as THREE.Color).copy(bizarreSkyColor);
         sceneFog.color.copy(bizarreFogColor);
@@ -909,8 +1019,8 @@ export function CircusRun3DGame({
       } else if (useFruzerOutdoor) {
         (scene.background as THREE.Color).copy(fruzerSkyColor);
         sceneFog.color.copy(fruzerFogColor);
-        sceneFog.near = 95;
-        sceneFog.far = 295;
+        sceneFog.near = 155;
+        sceneFog.far = 420;
       } else if (showOutdoor) {
         (scene.background as THREE.Color).copy(outdoorSkyColor);
         sceneFog.color.copy(outdoorFogColor);
@@ -928,6 +1038,8 @@ export function CircusRun3DGame({
       clearTentObstacles();
       clearOutdoorObstacles();
       clearPieBattleObjects();
+      if (pomniRig) pomniRig.root.visible = false;
+      world.frontBossClown.root.visible = false;
       world.tightropeStage.root.visible = false;
       world.tightropeStage.balancePole.visible = false;
       world.humanCannon.root.visible = false;
@@ -937,6 +1049,13 @@ export function CircusRun3DGame({
       outdoor.trampoline.root.visible = false;
       outdoor.skyTightrope.root.visible = false;
       outdoor.skyTightrope.ambushClown.root.visible = false;
+      if (knifeShowRig) {
+        knifeShowRig.throwerStage.visible = false;
+        knifeShowRig.wheelStage.visible = false;
+        for (const k of knifeShowRig.flyingKnives) k.visible = false;
+      }
+      canBoothRig.root.visible = false;
+      canBoothRig.reset();
       if (fruzerRig) {
         fruzerRig.root.visible = false;
       }
@@ -1064,8 +1183,8 @@ export function CircusRun3DGame({
           duckTimer = 0;
           balanceVal = 0;
           currentCamYaw = 0;
+          currentCamRoll = 0;
           throwTimer = 1.1;
-          outdoorObsTimer = 1.4;
           lastCannonBeep = 4;
           skyWalkZ = 0;
           transitionToAct(pendingStartActRef.current, pendingStartTimeRef.current);
@@ -1097,9 +1216,9 @@ export function CircusRun3DGame({
             if (chunk.position.z > world.chunkLength) chunk.position.z -= totalSpan;
           }
         }
-        animateFrontBoss(runCycle, true, -35);
+        animateFrontBoss(runCycle, false, -38);
         camera.position.set(Math.sin(runCycle * 0.5) * 0.4, 1.9, 0);
-        camera.lookAt(0, 4.6, -35);
+        camera.lookAt(0, 2.2, -35);
         renderFrame();
         rafId = requestAnimationFrame(tick);
         return;
@@ -1194,15 +1313,15 @@ export function CircusRun3DGame({
           setSpecialBanner(null);
           audioRef.current?.speak(
             useBizarreCorridor
-              ? '¡Corre por el Circo Bizarro y esquiva lo que lanza Pomni!'
-              : '¡Corre por la carpa y esquiva lo que lanza Pomni!',
+              ? '¡Corre por el Circo Bizarro y esquiva todos los obstáculos!'
+              : '¡Corre por la carpa y esquiva todos los obstáculos!',
             true,
           );
         } else if (useBizarreCorridor && bizarreRig && !bizarreRig.corridor.root.visible) {
           setEnvironmentMode('bizarre-corridor');
         }
 
-        const tentSpeed = actT > 83 ? THREE.MathUtils.lerp(22, 0, (actT - 83) / 5) : actT > 50 ? 24 : 20.5;
+        const tentSpeed = actT > 42.8 ? THREE.MathUtils.lerp(22, 0, (actT - 42.8) / 2.4) : actT > 27.5 ? 24 : 21.0;
         runCycle += dt * (tentSpeed > 2 ? 11.5 : 3);
         if (useBizarreCorridor && bizarreRig) {
           const totalSpan = bizarreRig.corridor.chunks.length * bizarreRig.corridor.chunkLength;
@@ -1219,24 +1338,21 @@ export function CircusRun3DGame({
           }
         }
 
-        // Dramatic approach toward Pomni in final 5 seconds (83s -> 88s)
-        const approachFrac = THREE.MathUtils.smoothstep(actT, 82.5, 88.0);
-        const bossZ = THREE.MathUtils.lerp(-38, -20, approachFrac);
-        animateFrontBoss(actT, true, bossZ);
+        // Keep boss clown completely hidden across the entire initial run until pie battle starts
+        animateFrontBoss(actT, false, -38);
 
-        if (actT >= 83 && !triggeredEventsRef.current.has('boss-approach')) {
+        if (actT >= 42.8 && !triggeredEventsRef.current.has('boss-approach')) {
           triggeredEventsRef.current.add('boss-approach');
           clearTentObstacles();
           laneIdx = 1;
-          audioRef.current?.playClownHonk();
-          setSpecialBanner('🎯 ¡LLEGASTE ANTE POMNI GIGANTE! · ¡PREPÁRATE!');
-          audioRef.current?.speak('¡Alto! ¡Estás frente a Pomni gigante! ¡Coge las tartas!', true);
+          setSpecialBanner('🛑 ¡ALTO! · ¡PREPÁRATE PARA LA BATALLA!');
+          audioRef.current?.speak('¡Alto! ¡Prepárate!', true);
         }
 
         const activeRearEv = REAR_LOOK_EVENTS.find((ev) => actT >= ev.startSec && actT <= ev.endSec);
         const suppressObs =
-          actT >= 80.5 ||
-          REAR_LOOK_EVENTS.some((ev) => actT >= ev.startSec - 2.3 && actT <= ev.endSec + 0.5);
+          actT >= 40.8 ||
+          REAR_LOOK_EVENTS.some((ev) => actT >= ev.startSec - 2.1 && actT <= ev.endSec + 0.5);
 
         if (activeRearEv) {
           if (!triggeredEventsRef.current.has(activeRearEv.id)) {
@@ -1266,13 +1382,13 @@ export function CircusRun3DGame({
           }
         } else {
           world.rearChaser.root.visible = false;
-          if (actT < 83) setSpecialBanner((c) => (c ? null : c));
+          if (actT < 42.8) setSpecialBanner((c) => (c ? null : c));
         }
 
-        // Spawn Pomni obstacles
+        // Spawn circus obstacles
         throwTimer -= dt;
         if (!suppressObs && throwTimer <= 0) {
-          throwTimer = actT > 55 ? 2.1 : 2.6;
+          throwTimer = actT > 27.5 ? 1.95 : 2.35;
           const seq: CircusObstacleKind[] = [
             'fire-ring',
             'circus-ball',
@@ -1291,7 +1407,7 @@ export function CircusRun3DGame({
             slot.resolved = false;
             slot.z = -36;
             slot.startZ = -36;
-            slot.speed = actT > 55 ? 25.5 : 21.5;
+            slot.speed = actT > 27.5 ? 25.5 : 22.0;
             if (kind === 'circus-ball' || kind === 'cream-pie') {
               const lanes: Array<-1 | 0 | 1> = [0, 1, -1, 0];
               slot.lane = lanes[throwWaveIdx % lanes.length];
@@ -1395,22 +1511,31 @@ export function CircusRun3DGame({
           pieSpawnTimer = 0.25;
           autoPieTimer = 1.0;
           laneIdx = 1;
-          setSpecialBanner('🥧 ¡BATALLA DE TARTAZOS! · ¡ATRAPALAS CON TUS MANOS!');
+          cameraShake = 0.28;
+          audioRef.current?.playClownHonk();
+          world.spawnConfetti(0, 5.5, -18, 38);
+          setSpecialBanner('🤡 ¡APARECE POMNI GIGANTE! · ¡ATRAPALAS Y LÁNZALE TARTAS!');
           audioRef.current?.speak(
-            '¡Batalla final contra Pomni! ¡Toca las tartas con tus manos para lanzárselas!',
+            '¡Cuidado! ¡Ha aparecido Pomni gigante! ¡Toca las tartas con tus manos para lanzárselas!',
             true,
           );
         }
         if (useBizarreCorridor) bizarreRig?.updateBulbs(actT);
 
-        // Player stands firmly facing Pomni Gigante up close at z = -20!
+        // Pomni Gigante pops onto stage right as the pie battle begins at z = -20!
+        const popT = Math.min(1, actT / 0.65);
+        const bossEntranceScale =
+          popT < 0.72
+            ? THREE.MathUtils.lerp(0.06, 1.12, popT / 0.72)
+            : THREE.MathUtils.lerp(1.12, 1.0, (popT - 0.72) / 0.28);
+
         camTargetX = 0;
         camTargetY = 1.85;
         camTargetZ = 0;
         lookPitchY = 4.6;
         camRoll = 0;
         nextCue = 'PIE_BATTLE';
-        animateFrontBoss(actT, true, -20);
+        animateFrontBoss(actT, true, -20, bossEntranceScale);
 
         // Spawn catchable floating cream pies on the SuperPortero glove plane (z = -2.8)
         pieSpawnTimer -= dt;
@@ -1680,7 +1805,7 @@ export function CircusRun3DGame({
         camTargetX = 0;
         camTargetY = THREE.MathUtils.lerp(1.75, 4.3, climb);
         camTargetZ = THREE.MathUtils.lerp(0, -2.5, climb);
-        lookPitchY = THREE.MathUtils.lerp(2.6, 10.8, climb);
+        lookPitchY = THREE.MathUtils.lerp(2.6, 8.8, climb);
         camRoll = 0;
         cameraShake = climb * 0.14;
         targetFov = THREE.MathUtils.lerp(68, 56, climb);
@@ -1706,21 +1831,23 @@ export function CircusRun3DGame({
           world.spawnConfetti(0, 5.5, -6, 36);
           setSpecialBanner('🚀 ¡VOLANDO POR LOS AROS FUERA DE LA CARPA!');
 
-          const ringLanes: Array<-1 | 0 | 1> = [0, -1, 1, 0];
+          const ringLanes: Array<-1 | 0 | 1> = [0, -1, 1, 0, -1, 0, 1, -1, 1, 0];
           world.skyRings.forEach((ring, idx) => {
             ring.active = true;
             ring.collected = false;
             ring.lane = ringLanes[idx % ringLanes.length];
-            ring.z = -32 - idx * 38;
-            ring.y = 6.8 + (idx % 2 === 0 ? 0.6 : -0.2);
+            ring.z = -28 - idx * 32;
+            // Exact height of the parabolic cannon trajectory when this ring reaches z = 0
+            const crossFrac = Math.min(1, (-ring.z / 35) / ACT_DURATIONS.CANNON_FLY);
+            ring.y = 2.0 + Math.sin(crossFrac * Math.PI) * 6.8;
             ring.root.position.set(LANE_X[ring.lane + 1], ring.y, ring.z);
             ring.root.visible = true;
           });
         }
 
-        // At frac >= 0.78 (~4.2s), burst OUT OF THE TENT directly into the open plaza in front of the Carnival Gate (zero blocking hills!)
+        // At frac >= 0.82 (~8.7s), burst OUT OF THE TENT directly into the open plaza in front of the Carnival Gate (zero blocking hills!)
         const useBizarreCorridor = circusVariantRef.current === 'bizarre-corridor';
-        if (frac < 0.78) {
+        if (frac < 0.82) {
           setEnvironmentMode(useBizarreCorridor ? 'bizarre-corridor' : 'tent');
           if (useBizarreCorridor && bizarreRig) {
             const totalSpan = bizarreRig.corridor.chunks.length * bizarreRig.corridor.chunkLength;
@@ -1755,10 +1882,10 @@ export function CircusRun3DGame({
             );
           }
           if (fruzerRig) {
-            const swoopU = Math.min(1, (frac - 0.78) / 0.22);
+            const swoopU = Math.min(1, (frac - 0.82) / 0.18);
             fruzerRig.applyTourProgress(0);
             fruzerRig.root.rotation.y = 0;
-            // Starts at -37m in front of the Carnival Gate (in clear sky ahead of hills/cards at +39.6m) -> 31+ m/s smooth entry!
+            // Starts at -37m in front of the Carnival Gate (in clear sky ahead of hills/cards at +39.6m) -> smooth entry!
             fruzerRig.root.position.set(0, 0, THREE.MathUtils.lerp(-37, 0, swoopU));
             fruzerRig.updateAnimations(actT);
           } else {
@@ -1774,12 +1901,12 @@ export function CircusRun3DGame({
         world.humanCannon.root.position.z += 38 * dt;
         world.humanCannon.blastFlash.visible = actT < 0.3;
 
-        // Parabolic flight arc descending cleanly over the fence onto the Carnival Gate plaza!
-        const arcY = 2.0 + Math.sin(frac * Math.PI) * 9.5;
+        // Parabolic flight arc lowered cleanly so camera passes directly through the center of every golden sky-ring!
+        const arcY = 2.0 + Math.sin(frac * Math.PI) * 6.8;
         camTargetX = laneX;
         camTargetY = arcY;
-        lookPitchY = arcY - 0.8;
-        targetFov = 86;
+        lookPitchY = arcY - 0.12;
+        targetFov = 84;
         camRoll = -(laneX - LANE_X[laneIdx]) * 0.095;
         curAltitudeM = Math.round(arcY);
 
@@ -1833,9 +1960,23 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 4: OUTDOOR FRUZER CARNIVAL FBX (OR SMART-TV ANIMAL CAGES FALLBACK!)
+      // ACT 4: OUTDOOR FAIRGROUND TOUR + 1ST-PERSON KNIFE DUEL + CIRCUS WHEEL
+      //        + 17s FAIRGROUND RUN + CHAMBOULE TOUT 3-BALL BOOTH -> TRAMPOLINE
       // =========================================================================
       else if (act === 'OUTDOOR_MENAGERIE') {
+        const T_SPIN1_START = 22.5;
+        const T_KNIVES_START = 23.7;
+        const KNIFE_SLOT_SEC = 2.2;
+        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 34.7s
+        const T_WHEEL_REVEAL = 35.85;
+        const T_WHEEL_EXIT = 39.65;
+        const T_CAM_RESUME = 40.95;
+        const T_BOOTH_START = 57.95; // 17.0s fairground cruise after wheel exit turn!
+        const RUN3_DURATION_SEC = 5.8;
+        const STOP_KNIFE_FRAC = 0.51729;
+        const EXIT_ADVANCE_FRAC = 0.0045;
+        const STOP_BOOTH_FRAC = 0.88936;
+
         if (justEntered) {
           setEnvironmentMode('outdoor');
           animateFrontBoss(actT, false, -40);
@@ -1844,74 +1985,101 @@ export function CircusRun3DGame({
           outdoor.trampoline.padGroup.position.y = 1.1;
           outdoor.skyTightrope.root.visible = false;
           clearOutdoorObstacles();
-          outdoorObsTimer = 1.5;
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = false;
+            knifeShowRig.wheelStage.visible = false;
+            for (const k of knifeShowRig.flyingKnives) k.visible = false;
+          }
+          canBoothRig.root.visible = false;
+          canBoothRig.reset();
+          canBoothDoneAtSec = -1;
+          canAutoShotTimer = 1.15;
+          setCanBallsUsed(0);
           laneIdx = 1;
           if (fruzerRig) {
             fruzerRig.root.position.set(0, 0, 0);
             fruzerRig.applyTourProgress(0);
             fruzerRig.root.rotation.y = 0;
-            setSpecialBanner('🎪 ¡CALLES DE LA FERIA 3D! · 30 SEGUNDOS');
-            audioRef.current?.speak('¡Aterrizaje perfecto! ¡Vamos a recorrer las calles de la feria!', true);
+            setSpecialBanner('🎪 ¡PASEO POR LA FERIA DEL CIRCO!');
+            audioRef.current?.speak('¡Aterrizaje perfecto! ¡Disfruta del paseo por la feria del circo!', true);
           } else {
-            setSpecialBanner('🦁 ¡ZONA DE ANIMALES DEL CIRCO! · ¡A CORRER!');
-            audioRef.current?.speak('¡Aterrizaje perfecto! ¡Corre entre las jaulas de los animales del circo!', true);
+            setSpecialBanner('🎪 ¡FERIA DEL CIRCO! · ¡A CORRER!');
+            audioRef.current?.speak('¡Aterrizaje perfecto! ¡Recorre la feria del circo!', true);
           }
         }
 
-        const runSpeed = 21.0;
-        runCycle += dt * 11.8;
+        const isRunningPart1 = actT < T_SPIN1_START;
+        const isSpin1 = actT >= T_SPIN1_START && actT < T_KNIVES_START;
+        const isKnifeDuel = actT >= T_KNIVES_START && actT < T_SPIN2_START;
+        const isSpin2 = actT >= T_SPIN2_START && actT < T_WHEEL_REVEAL;
+        const isWheelReveal = actT >= T_WHEEL_REVEAL && actT < T_WHEEL_EXIT;
+        const isWheelExit = actT >= T_WHEEL_EXIT && actT < T_CAM_RESUME;
+        const isRunningPart2 = actT >= T_CAM_RESUME && actT < T_BOOTH_START;
+        const isBoothReady = actT >= T_BOOTH_START;
+        const isRunningPart3 =
+          isBoothReady && canBoothDoneAtSec > 0 && actT >= canBoothDoneAtSec;
+        const isBoothActive = isBoothReady && !isRunningPart3;
+
+        // Compute fairground travel progress cleanly (freezes during Knife Duel, Wheel & Booth!)
+        let travelFrac = STOP_KNIFE_FRAC;
+        if (isRunningPart1) {
+          const u1 = THREE.MathUtils.clamp(actT / T_SPIN1_START, 0, 1);
+          const smoothEnd =
+            u1 > 0.88 ? 0.88 + THREE.MathUtils.smoothstep(u1, 0.88, 1.0) * 0.12 : u1;
+          travelFrac = STOP_KNIFE_FRAC * THREE.MathUtils.clamp(smoothEnd, 0, 1);
+        } else if (isWheelExit) {
+          const ex = THREE.MathUtils.clamp(
+            (actT - T_WHEEL_EXIT) / (T_CAM_RESUME - T_WHEEL_EXIT),
+            0,
+            1,
+          );
+          travelFrac = STOP_KNIFE_FRAC + ex * ex * EXIT_ADVANCE_FRAC;
+        } else if (isRunningPart2) {
+          const u2 = THREE.MathUtils.clamp(
+            (actT - T_CAM_RESUME) / (T_BOOTH_START - T_CAM_RESUME),
+            0,
+            1,
+          );
+          const eased = u2 < 0.08 ? u2 * u2 * 12.5 : 0.08 + (u2 - 0.08);
+          travelFrac = THREE.MathUtils.lerp(
+            STOP_KNIFE_FRAC + EXIT_ADVANCE_FRAC,
+            STOP_BOOTH_FRAC,
+            THREE.MathUtils.clamp(eased, 0, 1),
+          );
+        } else if (isBoothActive) {
+          travelFrac = STOP_BOOTH_FRAC;
+        } else if (isRunningPart3) {
+          const u3 = THREE.MathUtils.clamp(
+            (actT - canBoothDoneAtSec) / RUN3_DURATION_SEC,
+            0,
+            1,
+          );
+          travelFrac = THREE.MathUtils.lerp(STOP_BOOTH_FRAC, 1.0, u3);
+        }
+
+        const isAnyRunning = isRunningPart1 || isRunningPart2 || isRunningPart3;
+        if (isAnyRunning || isWheelExit) {
+          runCycle += dt * (isWheelExit ? 6.5 : 11.4);
+        }
+
         let fruzerCurvature = 0;
         let fruzerDistRemaining = 999;
+        let curDistMeters = 0;
         if (fruzerRig) {
-          const travelFrac = Math.min(1, actT / ACT_DURATIONS.OUTDOOR_MENAGERIE);
           fruzerRig.root.position.set(0, 0, 0);
           const pose = fruzerRig.applyTourProgress(travelFrac);
           fruzerCurvature = pose.curvature;
+          curDistMeters = pose.distMeters;
           fruzerRig.updateAnimations(actT);
-
           fruzerDistRemaining = Math.max(0, fruzerRig.tourLengthMeters - pose.distMeters);
-          // Keep lanes safely centered within >=4.3m wide streets & auto-center cleanly through Clown Mouth
-          const scaledLaneX = laneX * 0.44;
-          camTargetX =
-            fruzerDistRemaining <= 40
-              ? THREE.MathUtils.lerp(
-                  scaledLaneX,
-                  0,
-                  THREE.MathUtils.smoothstep(40 - fruzerDistRemaining, 0, 12),
-                )
-              : scaledLaneX;
-
-          // Hop cleanly over the 0.87m Tent_Ring_01 border curb right inside Tent_Large_02 onto the trampoline!
-          if (fruzerDistRemaining <= 9.5 && fruzerDistRemaining >= 4.2) {
-            const hopFrac = (9.5 - fruzerDistRemaining) / 5.3;
-            camTargetY += Math.sin(hopFrac * Math.PI) * 1.15;
-          }
-
-          // Show the Giant Trampoline resting stationary inside Tent_Large_02 as you enter through the Clown Mouth
-          if (fruzerDistRemaining <= 36) {
-            outdoor.trampoline.root.visible = true;
-            outdoor.trampoline.root.position.set(0, 0, -fruzerDistRemaining);
-            outdoor.trampoline.root.rotation.y = 0;
-            outdoor.trampoline.padGroup.position.y = 1.1;
-            outdoor.trampoline.starMesh.rotation.y += dt * 3.5;
-          } else {
-            outdoor.trampoline.root.visible = false;
-          }
-
-          // Lean & peek subtly into street corners for smooth arcade speed feel
-          if (Math.abs(fruzerCurvature) > 0.005) {
-            camRoll += THREE.MathUtils.clamp(-fruzerCurvature * 0.9, -0.11, 0.11);
-            wantCamYaw = THREE.MathUtils.clamp(fruzerCurvature * 0.82, -0.095, 0.095);
-          }
-          lookPitchY = 3.0;
         } else {
-          const outSpan = outdoor.outdoorChunks.length * outdoor.outdoorChunkLength;
-          for (const chunk of outdoor.outdoorChunks) {
-            chunk.position.z += runSpeed * dt;
-            if (chunk.position.z > outdoor.outdoorChunkLength) chunk.position.z -= outSpan;
+          if (isAnyRunning) {
+            const outSpan = outdoor.outdoorChunks.length * outdoor.outdoorChunkLength;
+            for (const chunk of outdoor.outdoorChunks) {
+              chunk.position.z += 20.0 * dt;
+              if (chunk.position.z > outdoor.outdoorChunkLength) chunk.position.z -= outSpan;
+            }
           }
-
-          // Lively idle animations for all caged animals (bouncing, nodding, playful motion!)
           for (let i = 0; i < outdoor.animalCages.length; i++) {
             const cage = outdoor.animalCages[i];
             const phaseOffset = i * 1.4;
@@ -1924,123 +2092,444 @@ export function CircusRun3DGame({
           }
         }
 
-        const activeFruzerHighlight = fruzerRig
-          ? FRUZER_TOUR_HIGHLIGHTS.find((h) => actT >= h.startSec && actT <= h.endSec)
-          : undefined;
-        const activeAnimalGlance = !fruzerRig
-          ? OUTDOOR_GLANCE_EVENTS.find((g) => actT >= g.startSec && actT <= g.endSec)
-          : undefined;
-
-        const suppressOutObs = fruzerRig
-          ? actT > ACT_DURATIONS.OUTDOOR_MENAGERIE - 2.8 || Math.abs(fruzerCurvature) > 0.055
-          : actT > ACT_DURATIONS.OUTDOOR_MENAGERIE - 2.6 ||
-            OUTDOOR_GLANCE_EVENTS.some((g) => actT >= g.startSec - 2.0 && actT <= g.endSec + 0.5);
-
-        if (activeAnimalGlance) {
-          if (!triggeredEventsRef.current.has(activeAnimalGlance.id)) {
-            triggeredEventsRef.current.add(activeAnimalGlance.id);
-            clearOutdoorObstacles();
+        // Running Phases (Part 1 -> Knife Duel | Part 2 -> Chamboule Tout | Part 3 -> Trampoline)
+        if (isAnyRunning) {
+          if (isRunningPart2 && !triggeredEventsRef.current.has('fruzer-resume-cam')) {
+            triggeredEventsRef.current.add('fruzer-resume-cam');
+            if (currentCamYaw > Math.PI * 1.5) {
+              currentCamYaw -= Math.PI * 2;
+            }
+            laneIdx = 1;
+            duckTimer = 0;
             audioRef.current?.playCameraWhip();
-            audioRef.current?.playAnimalCall(activeAnimalGlance.animal);
-            audioRef.current?.speak(activeAnimalGlance.voice, true);
-            setSpecialBanner(activeAnimalGlance.banner);
+            setSpecialBanner('🏃 ¡CAMBIO DE CÁMARA! · ¡SEGUIMOS POR LA FERIA!');
+            audioRef.current?.speak('¡Cambio de cámara! ¡Seguimos recorriendo la feria!', true);
           }
-          wantCamYaw = activeAnimalGlance.side < 0 ? 1.02 : -1.02;
-          lookPitchY = 2.4;
-          nextCue = 'ANIMAL_GLANCE';
-        } else if (activeFruzerHighlight) {
-          if (!triggeredEventsRef.current.has(activeFruzerHighlight.id)) {
-            triggeredEventsRef.current.add(activeFruzerHighlight.id);
-            audioRef.current?.playClownHonk();
-            audioRef.current?.speak(activeFruzerHighlight.voice, true);
-            setSpecialBanner(activeFruzerHighlight.banner);
-          }
-        } else if (actT > 2.4) {
-          setSpecialBanner((c) => (c ? null : c));
-        }
 
-        // Spawn Outdoor Fairground Obstacles along straightaways
-        outdoorObsTimer -= dt;
-        if (!suppressOutObs && outdoorObsTimer <= 0) {
-          outdoorObsTimer = fruzerRig ? 1.85 : 2.15;
-          const seq: OutdoorObstacleKind[] = [
-            'hurdle',
-            'hay-barrel',
-            'bunting-bar',
-            'hay-barrel',
-            'hurdle',
-            'bunting-bar',
-          ];
-          const kind = seq[outdoorWaveIdx % seq.length];
-          const slot = outdoor.outdoorObstacles.find((o) => !o.active && o.kind === kind);
-          outdoorWaveIdx += 1;
-          if (slot) {
-            slot.active = true;
-            slot.resolved = false;
-            slot.z = fruzerRig ? -34 : -46;
-            slot.speed = fruzerRig ? 21.5 : 22.0;
-            if (kind === 'hay-barrel') {
-              const lanes: Array<-1 | 0 | 1> = [0, -1, 1, 0];
-              slot.lane = lanes[outdoorWaveIdx % lanes.length];
-              slot.root.position.set(LANE_X[slot.lane + 1] * (fruzerRig ? 0.44 : 1), 0, slot.z);
+          if (isRunningPart3 && !triggeredEventsRef.current.has('fruzer-final-march')) {
+            triggeredEventsRef.current.add('fruzer-final-march');
+            laneIdx = 1;
+            duckTimer = 0;
+            audioRef.current?.playCameraWhip();
+            setSpecialBanner('🤡 ¡ÚLTIMA RECTA! · ¡CRUZA EL PAYASO HACIA LA COLCHONETA!');
+            audioRef.current?.speak('¡Genial! ¡Seguimos la marcha directo hacia la colchoneta gigante!', true);
+          }
+
+          if (fruzerRig) {
+            const scaledLaneX = laneX * 0.44;
+            camTargetX =
+              fruzerDistRemaining <= 40
+                ? THREE.MathUtils.lerp(
+                    scaledLaneX,
+                    0,
+                    THREE.MathUtils.smoothstep(40 - fruzerDistRemaining, 0, 12),
+                  )
+                : scaledLaneX;
+
+            if (fruzerDistRemaining <= 9.5 && fruzerDistRemaining >= 4.2) {
+              const hopFrac = (9.5 - fruzerDistRemaining) / 5.3;
+              camTargetY += Math.sin(hopFrac * Math.PI) * 1.15;
+            }
+
+            if (fruzerDistRemaining <= 36) {
+              outdoor.trampoline.root.visible = true;
+              outdoor.trampoline.root.position.set(0, 0, -fruzerDistRemaining);
+              outdoor.trampoline.root.rotation.y = 0;
+              outdoor.trampoline.padGroup.position.y = 1.1;
+              outdoor.trampoline.starMesh.rotation.y += dt * 3.5;
             } else {
-              slot.lane = 0;
-              slot.root.position.set(0, 0, slot.z);
+              outdoor.trampoline.root.visible = false;
             }
-            slot.root.visible = true;
-          }
-        }
 
-        // Update Outdoor Obstacles
-        let closestOut: (typeof outdoor.outdoorObstacles)[number] | null = null;
-        for (const o of outdoor.outdoorObstacles) {
-          if (!o.active) continue;
-          o.z += o.speed * dt;
-          o.root.position.z = o.z;
-          if (o.kind === 'hay-barrel') {
-            o.spinPart.rotation.x += dt * 7.2;
-          }
-
-          if (!o.resolved && o.z > -28 && o.z < 1.2) {
-            if (!closestOut || o.z > closestOut.z) closestOut = o;
-          }
-
-          if (isAuto && !o.resolved && o.z > -7.2 && o.z < -2.2) {
-            if (o.kind === 'hurdle' && jumpY <= 0.05) {
-              jumpVy = 11.4;
-              audioRef.current?.playJumpBoing();
-            } else if (o.kind === 'bunting-bar') {
-              duckTimer = Math.max(duckTimer, 0.78);
-            } else if (o.kind === 'hay-barrel') {
-              laneIdx = o.lane === 0 ? 0 : o.lane === 1 ? 0 : 2;
+            if (Math.abs(fruzerCurvature) > 0.005) {
+              camRoll += THREE.MathUtils.clamp(-fruzerCurvature * 0.42, -0.055, 0.055);
+              wantCamYaw = THREE.MathUtils.clamp(fruzerCurvature * 0.32, -0.045, 0.045);
             }
           }
 
-          if (!o.resolved && o.z >= -0.6) {
-            o.resolved = true;
-            const playerXNow = fruzerRig ? camTargetX : laneX;
-            if (o.kind === 'hurdle') registerResult(jumpY > 0.3 || isAuto, playerXNow, 1.0);
-            else if (o.kind === 'bunting-bar') registerResult(duckTimer > 0 || isAuto, playerXNow, 1.4);
-            else {
-              const obsX = LANE_X[o.lane + 1] * (fruzerRig ? 0.44 : 1);
-              registerResult(Math.abs(playerXNow - obsX) > (fruzerRig ? 0.75 : 1.35) || isAuto, playerXNow, 1.2);
+          // Slide circus_wheel.glb naturally past on the open LEFT plaza side (never crossing the camera!)
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = false;
+            if (isRunningPart2 && knifeShowRig.wheelStage.visible) {
+              const distPast = (travelFrac - STOP_KNIFE_FRAC) * (fruzerRig?.tourLengthMeters ?? 410);
+              knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35 + distPast);
+              knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+              if (distPast > 13) {
+                knifeShowRig.wheelStage.visible = false;
+              }
+            } else {
+              knifeShowRig.wheelStage.visible = false;
             }
           }
 
-          if (o.z > 8) {
-            o.active = false;
-            o.root.visible = false;
+          // Reveal Chamboule Tout booth up ahead near the end of Part 2, and glide smoothly past it on the right in Part 3!
+          const tourLen = fruzerRig?.tourLengthMeters ?? 410;
+          const distToBooth = (STOP_BOOTH_FRAC - travelFrac) * tourLen;
+          if (isRunningPart2 && distToBooth < 26) {
+            canBoothRig.root.visible = true;
+            canBoothRig.boothGroup.position.set(-0.35, 0, -6.5 - distToBooth);
+            canBoothRig.launcherGroup.position.set(0, -1.6, -1.75);
+            canBoothRig.update(dt, actT);
+          } else if (isRunningPart3 && canBoothRig.root.visible) {
+            const distPastBooth = Math.max(0, (travelFrac - STOP_BOOTH_FRAC) * tourLen);
+            const u3 = THREE.MathUtils.clamp(distPastBooth / 47.5, 0, 1);
+            canBoothRig.boothGroup.position.set(-0.35, 0, -6.5 + distPastBooth);
+            canBoothRig.launcherGroup.position.set(0, THREE.MathUtils.lerp(0.84, -1.2, Math.min(1, u3 * 4.5)), -1.78);
+            // Smooth curve right around the booth so the runner walks naturally past it toward the Clown Mouth!
+            camTargetX += Math.sin(THREE.MathUtils.clamp(distPastBooth / 11.5, 0, 1) * Math.PI) * 2.4;
+            canBoothRig.update(dt, actT);
+            if (distPastBooth > 13.5) {
+              canBoothRig.root.visible = false;
+            }
+          } else {
+            canBoothRig.root.visible = false;
+          }
+
+          targetFov =
+            (isRunningPart2 && actT < T_CAM_RESUME + 0.9) ||
+            (isRunningPart3 && canBoothDoneAtSec > 0 && actT < canBoothDoneAtSec + 0.8)
+              ? 76
+              : camera.aspect < 1
+                ? 76
+                : 66;
+          lookPitchY = 3.0;
+
+          const activeFruzerHighlight = fruzerRig
+            ? FRUZER_TOUR_HIGHLIGHTS.find((h) => actT >= h.startSec && actT <= h.endSec)
+            : undefined;
+          if (activeFruzerHighlight) {
+            if (!triggeredEventsRef.current.has(activeFruzerHighlight.id)) {
+              triggeredEventsRef.current.add(activeFruzerHighlight.id);
+              audioRef.current?.playClownHonk();
+              audioRef.current?.speak(activeFruzerHighlight.voice, true);
+              setSpecialBanner(activeFruzerHighlight.banner);
+            }
+          } else if (isRunningPart1 && actT > 2.4 && actT < T_SPIN1_START) {
+            setSpecialBanner((c) => (c ? null : c));
+          } else if (isRunningPart2 && actT > T_CAM_RESUME + 2.4) {
+            setSpecialBanner((c) => (c ? null : c));
           }
         }
+        // Phase 2A: Camera Spin 1 (180° whip turn onto the First-Person Knife Thrower!)
+        else if (isSpin1) {
+          if (!triggeredEventsRef.current.has('fruzer-spin1')) {
+            triggeredEventsRef.current.add('fruzer-spin1');
+            laneIdx = 1;
+            duckTimer = 0;
+            audioRef.current?.playCameraWhip();
+            setSpecialBanner(null);
+            audioRef.current?.speak('¡Cuidado! ¡Gira la cámara! ¡Alguien va a lanzarte cuchillos!', true);
+          }
 
-        if (!activeAnimalGlance && closestOut) {
-          if (closestOut.kind === 'hurdle') nextCue = 'JUMP';
-          else if (closestOut.kind === 'bunting-bar') nextCue = 'DUCK';
-          else nextCue = closestOut.lane >= 0 ? 'LEFT' : 'RIGHT';
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = true;
+            knifeShowRig.throwerStage.position.set(0, 0, 10.8);
+            knifeShowRig.throwerStage.rotation.y = Math.PI;
+            for (const k of knifeShowRig.flyingKnives) k.visible = false;
+            knifeShowRig.animateThrower(actT, -1, false);
+            knifeShowRig.wheelStage.visible = false;
+          }
+
+          const spinFrac = THREE.MathUtils.smoothstep(actT, T_SPIN1_START, T_KNIVES_START);
+          wantCamYaw = Math.PI * spinFrac;
+          camTargetX = 0;
+          camTargetY = 1.68;
+          camTargetZ = 0;
+          lookPitchY = 1.65;
+          camRoll = Math.sin(spinFrac * Math.PI) * 0.08;
+          targetFov = 64;
+        }
+        // Phase 2B: First-Person 5-Knife Dodge Sequence (IZQUIERDA, DERECHA, IZQUIERDA, AGACHATE, DERECHA)
+        else if (isKnifeDuel) {
+          const duelElapsed = actT - T_KNIVES_START;
+          const kIdx = Math.min(
+            KNIFE_THROW_SEQUENCE.length - 1,
+            Math.floor(duelElapsed / KNIFE_SLOT_SEC),
+          );
+          const slotT = duelElapsed - kIdx * KNIFE_SLOT_SEC;
+          const slotFrac = THREE.MathUtils.clamp(slotT / KNIFE_SLOT_SEC, 0, 1);
+          const step = KNIFE_THROW_SEQUENCE[kIdx];
+
+          const cueEventId = `knife-cue-${kIdx}`;
+          if (!triggeredEventsRef.current.has(cueEventId)) {
+            triggeredEventsRef.current.add(cueEventId);
+            laneIdx = 1;
+            duckTimer = 0;
+            setSpecialBanner(null);
+            audioRef.current?.speak(step.voice, true);
+          }
+
+          if (isAuto && slotFrac >= 0.16 && slotFrac < 0.84) {
+            if (step.cmd === 'LEFT') {
+              laneIdx = 0;
+            } else if (step.cmd === 'RIGHT') {
+              laneIdx = 2;
+            } else {
+              laneIdx = 1;
+              duckTimer = Math.max(duckTimer, 0.95);
+            }
+          } else if (isAuto && slotFrac >= 0.86) {
+            laneIdx = 1;
+            duckTimer = 0;
+          }
+
+          const throwStarted = slotFrac >= 0.36;
+          if (throwStarted) {
+            const throwSfxId = `knife-throw-${kIdx}`;
+            if (!triggeredEventsRef.current.has(throwSfxId)) {
+              triggeredEventsRef.current.add(throwSfxId);
+              audioRef.current?.playKnifeThrow();
+            }
+          }
+
+          const firstPersonX = -laneX * 0.72;
+          const firstPersonY = duckTimer > 0 ? 0.76 : 1.66;
+
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = true;
+            knifeShowRig.throwerStage.position.set(0, 0, 10.8);
+            knifeShowRig.throwerStage.rotation.y = Math.PI;
+            knifeShowRig.animateThrower(actT, slotFrac, throwStarted && slotFrac < 0.86);
+
+            for (let i = 0; i < knifeShowRig.flyingKnives.length; i++) {
+              const kMesh = knifeShowRig.flyingKnives[i];
+              if (i === kIdx && slotFrac >= 0.36 && slotFrac < 0.86) {
+                const flightFrac = THREE.MathUtils.clamp((slotFrac - 0.36) / 0.5, 0, 1);
+                kMesh.visible = true;
+                const lx = THREE.MathUtils.lerp(-0.35, -step.aimWorldX, flightFrac);
+                const ly = THREE.MathUtils.lerp(1.62, step.aimWorldY, flightFrac) + Math.sin(flightFrac * Math.PI) * 0.16;
+                const lz = THREE.MathUtils.lerp(0.6, 15.8, flightFrac);
+                kMesh.position.set(lx, ly, lz);
+                kMesh.rotation.set(actT * 20, 0, 0);
+
+                if (flightFrac >= 0.65) {
+                  const resId = `knife-res-${kIdx}`;
+                  if (!triggeredEventsRef.current.has(resId)) {
+                    triggeredEventsRef.current.add(resId);
+                    const dodged =
+                      isAuto ||
+                      (step.cmd === 'LEFT'
+                        ? laneIdx === 0
+                        : step.cmd === 'RIGHT'
+                          ? laneIdx === 2
+                          : duckTimer > 0);
+                    registerResult(dodged, firstPersonX, firstPersonY, 0);
+                  }
+                }
+              } else {
+                kMesh.visible = false;
+              }
+            }
+          }
+
+          wantCamYaw = Math.PI;
+          camTargetX = firstPersonX;
+          camTargetY = firstPersonY;
+          camTargetZ = 0;
+          lookPitchY = 1.62;
+          camRoll = (firstPersonX - -LANE_X[laneIdx] * 0.72) * 0.06;
+          targetFov = 62;
+          nextCue = step.cmd;
+        }
+        // Phase 3A: Camera Spin 2 (~94° turn onto the open left plaza with circus_wheel.glb!)
+        else if (isSpin2) {
+          if (!triggeredEventsRef.current.has('fruzer-spin2')) {
+            triggeredEventsRef.current.add('fruzer-spin2');
+            laneIdx = 1;
+            duckTimer = 0;
+            audioRef.current?.playCameraWhip();
+            setSpecialBanner(null);
+          }
+
+          const spinFrac = THREE.MathUtils.smoothstep(actT, T_SPIN2_START, T_WHEEL_REVEAL);
+          wantCamYaw = THREE.MathUtils.lerp(Math.PI, Math.PI * 1.52, spinFrac);
+          camTargetX = THREE.MathUtils.lerp(0, 0.35, spinFrac);
+          camTargetY = THREE.MathUtils.lerp(1.66, 1.88, spinFrac);
+          camTargetZ = 0;
+          lookPitchY = 1.72;
+          camRoll = Math.sin(spinFrac * Math.PI) * -0.06;
+          targetFov = THREE.MathUtils.lerp(62, 58, spinFrac);
+
+          if (knifeShowRig) {
+            if (spinFrac > 0.45) {
+              knifeShowRig.throwerStage.visible = false;
+            }
+            knifeShowRig.wheelStage.visible = true;
+            knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35);
+            knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+            knifeShowRig.animateWheel(actT, 0);
+          }
+        }
+        // Phase 3B: Circus Wheel Reveal — Blue Protagonist in Cross Pose + 5 Knives Pinned Around Without Touching!
+        else if (isWheelReveal) {
+          if (!triggeredEventsRef.current.has('fruzer-wheel-reveal')) {
+            triggeredEventsRef.current.add('fruzer-wheel-reveal');
+            audioRef.current?.playWheelReveal();
+            world.spawnConfetti(-4.6, 2.5, -0.35, 28);
+            triggerFlash('good', 240);
+            setSpecialBanner('🎯 ¡NUESTRO HÉROE EN CRUZ CON LOS CUCHILLOS SIN TOCARLO!');
+            audioRef.current?.speak(
+              '¡Increíble! ¡Nuestro personaje azul en posición de cruz con todos los cuchillos clavados sin tocarlo!',
+              true,
+            );
+          }
+
+          const revealT = actT - T_WHEEL_REVEAL;
+          wantCamYaw = Math.PI * 1.52;
+          camTargetX = 0.35;
+          camTargetY = 1.88;
+          camTargetZ = Math.sin(revealT * 0.85) * 0.36;
+          lookPitchY = 1.72;
+          camRoll = 0;
+          targetFov = 58;
+
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = false;
+            knifeShowRig.wheelStage.visible = true;
+            knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35);
+            knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+            knifeShowRig.animateWheel(actT, revealT);
+          }
+        }
+        // Phase 3C: Realistic Camera Exit Turn away from the Wheel onto the open fairground road!
+        else if (isWheelExit) {
+          if (!triggeredEventsRef.current.has('fruzer-wheel-exit')) {
+            triggeredEventsRef.current.add('fruzer-wheel-exit');
+            audioRef.current?.playCameraWhip();
+          }
+
+          const exitFrac = THREE.MathUtils.smoothstep(actT, T_WHEEL_EXIT, T_CAM_RESUME);
+          const distPast = (travelFrac - STOP_KNIFE_FRAC) * (fruzerRig?.tourLengthMeters ?? 410);
+          wantCamYaw = THREE.MathUtils.lerp(Math.PI * 1.52, Math.PI * 2.0, exitFrac);
+          camTargetX = THREE.MathUtils.lerp(0.35, 0.95, Math.sin(exitFrac * Math.PI * 0.5)) * (1 - exitFrac * 0.45);
+          camTargetY = THREE.MathUtils.lerp(1.88, 1.74, exitFrac) + Math.abs(Math.sin(runCycle)) * 0.06;
+          camTargetZ = 0;
+          lookPitchY = THREE.MathUtils.lerp(1.72, 2.8, exitFrac);
+          camRoll = Math.sin(exitFrac * Math.PI) * 0.06;
+          targetFov = THREE.MathUtils.lerp(58, camera.aspect < 1 ? 76 : 68, exitFrac);
+
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = false;
+            knifeShowRig.wheelStage.visible = true;
+            knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35 + distPast);
+            knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+            knifeShowRig.animateWheel(actT, actT - T_WHEEL_REVEAL);
+          }
+        }
+        // Phase 4: Chamboule Tout Ball-Launcher Booth (3 Balls to Knock Down 3 Cup Pyramids!)
+        else if (isBoothActive) {
+          const boothT = actT - T_BOOTH_START;
+          if (!triggeredEventsRef.current.has('fruzer-booth-enter')) {
+            triggeredEventsRef.current.add('fruzer-booth-enter');
+            canBoothRig.root.visible = true;
+            canBoothRig.reset();
+            canAutoShotTimer = 1.15;
+            canBoothDoneAtSec = -1;
+            setCanBallsUsed(0);
+            audioRef.current?.playClownHonk();
+            setSpecialBanner('🎯 ¡CHAMBOULE TOUT! · ¡LANZA 3 BOLAS A LAS TAZAS!');
+            audioRef.current?.speak(
+              '¡Mira el puesto de Chamboule Tout! ¡Lanza tres bolas con la máquina para derribar todas las tazas!',
+              true,
+            );
+          }
+
+          canBoothRig.root.visible = true;
+          canBoothRig.boothGroup.position.set(-0.35, 0, -6.5);
+          canBoothRig.launcherGroup.position.set(
+            0,
+            THREE.MathUtils.lerp(-0.4, 0.84, Math.min(1, boothT * 3.5)),
+            -1.78,
+          );
+
+          // Aiming via mouse pointer, skeleton hand, lane arrows, or smooth YouTube auto-aim
+          if (isAuto) {
+            const pTarget = Math.min(2, canBoothRig.ballsFired);
+            const targetNormX = (pTarget - 1) * 0.72;
+            canBoothRig.setAimTarget(targetNormX, 0.45);
+            canAutoShotTimer -= dt;
+            if (canAutoShotTimer <= 0 && canBoothRig.ballsFired < 3) {
+              if (canBoothRig.fireBall(canBoothRig.ballsFired)) {
+                canAutoShotTimer = 2.4;
+                setCanBallsUsed(canBoothRig.ballsFired);
+                audioRef.current?.playBallLaunch();
+                setSpecialBanner(`⚾ ¡BOLA ${canBoothRig.ballsFired} DE 3! · ¡A LAS TAZAS!`);
+              }
+            }
+          } else {
+            if (pkt?.skeleton && pkt.skeleton.length >= 7) {
+              const frame = handChannelRef.current.extractRaw(pkt.skeleton, now);
+              const activeHand = frame.right ?? frame.left;
+              if (activeHand) {
+                const relX = THREE.MathUtils.clamp((activeHand.x - frame.shCenterX) * 2.4, -1, 1);
+                canBoothRig.setAimTarget(relX, activeHand.y);
+              }
+            } else if (pointerPosRef.current.active) {
+              canBoothRig.setAimTarget(pointerPosRef.current.x / 2.1, 0.45);
+            } else {
+              canBoothRig.setAimTarget((laneIdx - 1) * 0.72, 0.45);
+            }
+
+            if (manualThrowRequested && canBoothRig.ballsFired < 3) {
+              manualThrowRequested = false;
+              if (canBoothRig.fireBall()) {
+                setCanBallsUsed(canBoothRig.ballsFired);
+                audioRef.current?.playBallLaunch();
+                setSpecialBanner(`⚾ ¡BOLA ${canBoothRig.ballsFired} DE 3!`);
+              }
+            }
+          }
+
+          const hitEv = canBoothRig.update(dt, actT);
+          if (hitEv) {
+            audioRef.current?.playCansCrash();
+            cameraShake = 0.34;
+            dodgesRef.current += 1;
+            totalObsRef.current += 1;
+            comboRef.current += 1;
+            world.spawnConfetti(hitEv.impactX, hitEv.impactY + 0.3, hitEv.impactZ + 0.4, 26);
+            triggerFlash('good', 200);
+
+            if (hitEv.ballIdx === 2) {
+              setSpecialBanner('💥 ¡TODAS LAS TAZAS DERRIBADAS! · ¡SEGUIMOS LA MARCHA!');
+              audioRef.current?.speak('¡Pleno! ¡Todas las tazas al suelo! ¡Seguimos la marcha!', true);
+              if (canBoothDoneAtSec < 0) {
+                canBoothDoneAtSec = actT + 1.45;
+              }
+            }
+          }
+
+          // Safety timer if interactive player hasn't thrown all 3 balls within 11.5s
+          if (boothT >= 11.5 && canBoothRig.ballsFired < 3) {
+            if (canBoothRig.fireBall(canBoothRig.ballsFired)) {
+              setCanBallsUsed(canBoothRig.ballsFired);
+              audioRef.current?.playBallLaunch();
+            }
+          }
+          if (boothT >= 13.0 && canBoothDoneAtSec < 0) {
+            canBoothDoneAtSec = actT + 0.6;
+          }
+
+          wantCamYaw = 0;
+          camTargetX = 0;
+          camTargetY = 1.72;
+          camTargetZ = 0;
+          lookPitchY = 1.66;
+          camRoll = 0;
+          targetFov = 58;
+          nextCue = 'CAN_TOSS';
         }
 
-        if (actT >= ACT_DURATIONS.OUTDOOR_MENAGERIE) {
+        if (
+          (canBoothDoneAtSec > 0 && actT >= canBoothDoneAtSec + RUN3_DURATION_SEC) ||
+          (curDistMeters > 0 && fruzerDistRemaining <= 0.6)
+        ) {
           clearOutdoorObstacles();
+          canBoothRig.root.visible = false;
+          if (knifeShowRig) {
+            knifeShowRig.throwerStage.visible = false;
+            knifeShowRig.wheelStage.visible = false;
+          }
           transitionToAct('TRAMPOLINE_LAUNCH', 0);
         }
       }
@@ -2057,7 +2546,10 @@ export function CircusRun3DGame({
           outdoor.trampoline.padGroup.position.y = 1.1;
           outdoor.trampoline.root.position.set(0, 0, fruzerRig ? 0 : -24);
           outdoor.trampoline.root.rotation.y = 0;
-          outdoor.skyTightrope.root.visible = false;
+          // Keep the sky tightrope cable 100% FIXED in world space over the circus!
+          outdoor.skyTightrope.root.visible = !fruzerRig;
+          outdoor.skyTightrope.root.position.set(0, 0, 0);
+          outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
           if (fruzerRig) {
             fruzerRig.root.position.set(0, 0, 0);
             fruzerRig.applyTourProgress(1.0);
@@ -2075,8 +2567,9 @@ export function CircusRun3DGame({
         if (actT < runInEnd) {
           const u = actT / runInEnd;
           if (fruzerRig) {
-            // Keep the trampoline 100% stationary inside the Big Top tent!
+            // Keep the trampoline & circus 100% stationary inside the Big Top tent!
             outdoor.trampoline.root.position.set(0, 0, 0);
+            outdoor.trampoline.root.rotation.y = 0;
             outdoor.trampoline.padGroup.position.y = 1.1 - Math.sin(u * Math.PI * 0.5) * 0.45;
             camTargetY = THREE.MathUtils.lerp(1.75, 1.32, u);
           } else {
@@ -2089,7 +2582,8 @@ export function CircusRun3DGame({
           lookPitchY = 2.0;
           curAltitudeM = 0;
         } else {
-          // BOOOING! Mega sky-high jump up above the Big Top spire, spinning 180° back over the WHOLE Circus!
+          // BOOOING! Mega sky-high jump: character/camera spins 180° while the circus & cable remain 100% fixed!
+          outdoor.skyTightrope.root.visible = true;
           if (!triggeredEventsRef.current.has('trampoline-boing')) {
             triggeredEventsRef.current.add('trampoline-boing');
             audioRef.current?.playMegaTrampolineBoing();
@@ -2104,16 +2598,14 @@ export function CircusRun3DGame({
           outdoor.trampoline.padGroup.position.y = 1.1 - bounceSquash * 0.55;
           if (fruzerRig) {
             outdoor.trampoline.root.position.set(0, 0, 0);
-            // Smoothly spin 180° once above tent dome so Sky Tightrope faces BACK over the entire illuminated circus!
-            const turnYaw = Math.PI * THREE.MathUtils.smoothstep(jumpFrac, 0.25, 0.78);
-            fruzerRig.root.rotation.y = turnYaw;
-            outdoor.trampoline.root.rotation.y = turnYaw;
-            if (jumpFrac >= 0.42 && !outdoor.skyTightrope.root.visible) {
-              outdoor.skyTightrope.root.visible = true;
-            }
+            outdoor.trampoline.root.rotation.y = 0;
+            fruzerRig.root.rotation.y = 0;
+            // ONLY the character/camera rotates 180° to face back toward the fixed cable over the circus!
+            wantCamYaw = Math.PI * THREE.MathUtils.smoothstep(jumpFrac, 0.25, 0.78);
+            camTargetZ = THREE.MathUtils.lerp(0, -1.5, jumpFrac);
           } else {
-            outdoor.skyTightrope.root.visible = true;
             outdoor.trampoline.root.position.set(0, 0, -0.5 + jumpFrac * 4);
+            camTargetZ = THREE.MathUtils.lerp(0, 1.5, jumpFrac);
           }
 
           // Parabolic mega-ascent from y=1.8 -> peak y=46m (clear above 33.7m tent spire!) -> land at y=37.85m on Start Tower!
@@ -2124,7 +2616,6 @@ export function CircusRun3DGame({
 
           camTargetX = 0;
           camTargetY = curY;
-          camTargetZ = THREE.MathUtils.lerp(0, 1.5, jumpFrac);
           lookPitchY =
             jumpFrac < 0.35
               ? curY + 7.5
@@ -2151,12 +2642,14 @@ export function CircusRun3DGame({
           animateFrontBoss(actT, false, -40);
           outdoor.trampoline.root.visible = false;
           outdoor.skyTightrope.root.visible = true;
+          outdoor.skyTightrope.root.position.set(0, 0, 0);
+          outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
           world.tightropeStage.root.visible = false;
           world.tightropeStage.balancePole.visible = true;
           if (fruzerRig) {
             fruzerRig.root.position.set(0, 0, 0);
             fruzerRig.applyTourProgress(1.0);
-            fruzerRig.root.rotation.y = Math.PI;
+            fruzerRig.root.rotation.y = 0;
           }
           balanceVal = 0;
           balanceTickAccum = 0;
@@ -2174,7 +2667,7 @@ export function CircusRun3DGame({
         const hY = outdoor.skyTightrope.heightY;
         const farZ = outdoor.skyTightrope.farTowerZ;
 
-        // Walk progressively across the giant sky chasm until right near the far tower!
+        // Walk progressively across the fixed sky chasm toward the far tower!
         skyWalkZ = THREE.MathUtils.lerp(1.5, farZ + 6.2, frac);
         runCycle += dt * 6.2;
 
@@ -2213,16 +2706,18 @@ export function CircusRun3DGame({
           balanceVal = THREE.MathUtils.clamp(balanceVal, -1, 1);
         }
 
+        const worldWalkZ = fruzerRig ? -skyWalkZ : skyWalkZ;
         balanceTickAccum += dt;
         if (balanceTickAccum >= 2.4) {
           balanceTickAccum = 0;
           const centered = Math.abs(balanceVal) < 0.55 || armsCrossNow || isAuto;
-          registerResult(centered, 0, hY + 1.2, skyWalkZ - 2);
+          registerResult(centered, 0, hY + 1.2, fruzerRig ? worldWalkZ + 2 : worldWalkZ - 2);
         }
 
+        wantCamYaw = fruzerRig ? Math.PI : 0;
         camTargetX = balanceVal * 0.45;
         camTargetY = hY + 1.85 + Math.abs(Math.sin(runCycle)) * 0.05;
-        camTargetZ = skyWalkZ;
+        camTargetZ = worldWalkZ;
         lookPitchY = hY - 6.8;
         camRoll = -balanceVal * 0.23;
         targetFov = 72;
@@ -2245,10 +2740,12 @@ export function CircusRun3DGame({
         if (justEntered) {
           setEnvironmentMode('outdoor');
           outdoor.skyTightrope.root.visible = true;
+          outdoor.skyTightrope.root.position.set(0, 0, 0);
+          outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
           if (fruzerRig) {
             fruzerRig.root.position.set(0, 0, 0);
             fruzerRig.applyTourProgress(1.0);
-            fruzerRig.root.rotation.y = Math.PI;
+            fruzerRig.root.rotation.y = 0;
           }
           ac.root.visible = true;
           ac.root.position.set(0, hY, farZ + 3.4);
@@ -2259,6 +2756,7 @@ export function CircusRun3DGame({
         }
         fruzerRig?.updateAnimations(actT);
 
+        wantCamYaw = fruzerRig ? Math.PI : 0;
         nextCue = 'CLOWN_PUSH_FALL';
         const pushPhaseEnd = 0.92;
 
@@ -2280,7 +2778,7 @@ export function CircusRun3DGame({
 
           camTargetX = 0;
           camTargetY = hY + 1.85;
-          camTargetZ = skyWalkZ + lunge * 0.8;
+          camTargetZ = fruzerRig ? -(skyWalkZ + lunge * 0.8) : skyWalkZ + lunge * 0.8;
           lookPitchY = hY + 1.95; // Look right at the cheeky clown shoving you!
           camRoll = lunge * 0.24;
           targetFov = 74;
@@ -2300,7 +2798,9 @@ export function CircusRun3DGame({
 
           camTargetX = Math.sin(fallFrac * Math.PI * 2) * 0.85;
           camTargetY = curY;
-          camTargetZ = skyWalkZ + 1.2 + fallFrac * 4.5;
+          camTargetZ = fruzerRig
+            ? -(skyWalkZ + 1.2 + fallFrac * 4.5)
+            : skyWalkZ + 1.2 + fallFrac * 4.5;
           lookPitchY = curY - 11.5; // Looking downward as the ground rushes up!
           camRoll = Math.sin(fallFrac * Math.PI * 2.5) * 0.45;
           targetFov = THREE.MathUtils.lerp(74, 92, accel);
@@ -2332,8 +2832,10 @@ export function CircusRun3DGame({
           world.humanCannon.root.visible = false;
           world.rearChaser.root.visible = false;
           outdoor.skyTightrope.root.visible = false;
+          outdoor.skyTightrope.root.rotation.y = 0;
           outdoor.trampoline.root.visible = false;
           currentCamYaw = 0;
+          currentCamRoll = 0;
           camera.position.set(0, eyeY + 1.6, 0);
           setBizarreDeg(0);
           setSpecialBanner('🌀 ¡EL CIRCO BIZARRO! · GIRANDO 360°');
@@ -2413,8 +2915,9 @@ export function CircusRun3DGame({
       );
       camera.lookAt(_lookTarget);
 
-      if (Math.abs(wantCamYaw) < 0.1) {
-        camera.rotation.z = THREE.MathUtils.damp(camera.rotation.z, camRoll, 10, dt);
+      currentCamRoll = THREE.MathUtils.damp(currentCamRoll, camRoll, 10, dt);
+      if (Math.abs(currentCamRoll) > 0.0005) {
+        camera.rotateZ(currentCamRoll);
       }
 
       if (Math.abs(camera.fov - targetFov) > 0.15) {
@@ -2495,6 +2998,9 @@ export function CircusRun3DGame({
       pomniRig?.dispose();
       bizarreRig?.dispose();
       fruzerRig?.dispose();
+      skyDomeRig?.dispose();
+      knifeShowRig?.dispose();
+      canBoothRig.dispose();
       outdoor.dispose();
       world.dispose();
       renderer.dispose();
@@ -2515,9 +3021,14 @@ export function CircusRun3DGame({
     };
   }, [triggerFlash, graphicsQuality]);
 
-  // Pointer handler for PC mouse/touch glove control during Pie Boss Battle
+  // Pointer handler for PC mouse/touch glove control during Pie Boss Battle & Chamboule Tout Booth
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (actRef.current !== 'BOSS_PIE_BATTLE' || phaseRef.current !== 'PLAYING') return;
+    if (
+      (actRef.current !== 'BOSS_PIE_BATTLE' && actRef.current !== 'OUTDOOR_MENAGERIE') ||
+      phaseRef.current !== 'PLAYING'
+    ) {
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
     const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
@@ -2530,7 +3041,10 @@ export function CircusRun3DGame({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     handlePointerMove(e);
-    if (actRef.current === 'BOSS_PIE_BATTLE' && phaseRef.current === 'PLAYING') {
+    if (
+      (actRef.current === 'BOSS_PIE_BATTLE' || actRef.current === 'OUTDOOR_MENAGERIE') &&
+      phaseRef.current === 'PLAYING'
+    ) {
       manualQueueRef.current.push('THROW_PIE');
     }
   };
@@ -2599,10 +3113,10 @@ export function CircusRun3DGame({
                   style={{ width: `${progressPct}%` }}
                 />
                 <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-red-500 border-[3px] border-yellow-300 shadow-xl flex items-center justify-center transition-[left] duration-150"
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-[left] duration-150 drop-shadow-[0_3px_0_rgba(15,23,42,0.75)]"
                   style={{ left: `${progressPct}%` }}
                 >
-                  <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-200" />
+                  <BlueHudHead className="w-12 h-10 sm:w-14 sm:h-12" />
                 </div>
                 <div className="absolute -right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-blue-600 border-2 border-yellow-300 flex items-center justify-center shadow-lg">
                   <Flag className="w-4 h-4 text-yellow-300 fill-yellow-300" />
@@ -2729,6 +3243,23 @@ export function CircusRun3DGame({
             <Flame className="w-7 h-7 text-amber-400" />
             <div className="font-display text-xl sm:text-2xl font-black text-amber-300">
               ¡VUELA POR LOS AROS FUERA DE LA CARPA!
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CHAMBOULE TOUT BALL LAUNCHER HUD */}
+      {phase === 'PLAYING' && activeCue === 'CAN_TOSS' && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center px-4">
+          <div className="flex items-center gap-3 px-6 py-3 rounded-2xl bg-slate-950/90 border-2 border-yellow-300 shadow-2xl">
+            <Target className="w-7 h-7 text-yellow-300 shrink-0" />
+            <div>
+              <div className="font-display text-lg sm:text-2xl font-black text-yellow-300 leading-none">
+                CHAMBOULE TOUT · BOLAS RESTANTES: {Math.max(0, 3 - canBallsUsed)} / 3
+              </div>
+              <div className="text-xs sm:text-sm text-slate-200 mt-1">
+                Apunta con ← / → o ratón y dispara con Espacio o clic para derribar las tazas
+              </div>
             </div>
           </div>
         </div>

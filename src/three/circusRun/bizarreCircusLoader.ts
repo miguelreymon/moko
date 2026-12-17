@@ -167,27 +167,27 @@ function buildCorridorRunnerDecor(
     return m;
   };
 
-  // 1. Alfombra de 3 carriles (velvet crimson + gold edges + glowing lane lines)
+  // 1. Alfombra de 3 carriles (velvet crimson + gold edges + matte lane lines)
   const carpetMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x7e1037,
-      roughness: 0.72,
-      metalness: 0.08,
+      roughness: 0.88,
+      metalness: 0.04,
+      envMapIntensity: 0.1,
     }),
   );
   const carpetBorderMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfacc15,
-      roughness: 0.35,
-      metalness: 0.45,
-      emissive: new THREE.Color(0x92400e),
-      emissiveIntensity: 0.35,
+      roughness: 0.75,
+      metalness: 0.15,
+      envMapIntensity: 0.15,
     }),
   );
   const laneStripeMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xfde047,
-      toneMapped: lowMemoryMode,
+      color: 0xeab308,
+      toneMapped: true,
     }),
   );
 
@@ -252,15 +252,17 @@ function buildCorridorRunnerDecor(
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x3b0764,
-      roughness: 0.4,
-      metalness: 0.35,
+      roughness: 0.72,
+      metalness: 0.15,
+      envMapIntensity: 0.15,
     }),
   );
   const goldTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfacc15,
-      roughness: 0.28,
-      metalness: 0.65,
+      roughness: 0.65,
+      metalness: 0.25,
+      envMapIntensity: 0.18,
     }),
   );
 

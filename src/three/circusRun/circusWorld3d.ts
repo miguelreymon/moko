@@ -95,21 +95,39 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
     return m;
   };
 
-  // Vibrant Circus Palette (Toon + Ink friendly)
-  const matRed = trackMat(createCartoonMaterial({ color: 0xef4444, roughness: 0.5 }));
-  const matCream = trackMat(createCartoonMaterial({ color: 0xfef3c7, roughness: 0.65 }));
-  const matYellow = trackMat(createCartoonMaterial({ color: 0xfacc15, roughness: 0.45 }));
-  const matBlue = trackMat(createCartoonMaterial({ color: 0x2563eb, roughness: 0.5 }));
-  const matCyan = trackMat(createCartoonMaterial({ color: 0x06b6d4, roughness: 0.45 }));
-  const matPurple = trackMat(createCartoonMaterial({ color: 0x9333ea, roughness: 0.5 }));
-  const matGreen = trackMat(createCartoonMaterial({ color: 0x22c55e, roughness: 0.5 }));
-  const matOrange = trackMat(createCartoonMaterial({ color: 0xf97316, roughness: 0.4 }));
-  const matWhite = trackMat(createCartoonMaterial({ color: 0xffffff, roughness: 0.45 }));
-  const matDark = trackMat(createCartoonMaterial({ color: 0x0f172a, roughness: 0.75 }));
-  const matSandFloor = trackMat(createCartoonMaterial({ color: 0xfde68a, roughness: 0.85 }));
-  const matWood = trackMat(createCartoonMaterial({ color: 0xb45309, roughness: 0.75 }));
-  const matFireGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xff6b00 }));
-  const matGoldGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+  // Vibrant Circus Palette (matte finish in 4K so obstacles/props don't glare; stage bulbs keep HDR bloom)
+  const makeMatteMat = (params: THREE.MeshStandardMaterialParameters) => {
+    const mat = createCartoonMaterial({
+      ...params,
+      roughness: Math.max(params.roughness ?? 0.7, 0.84),
+      metalness: Math.min(params.metalness ?? 0, 0.04),
+    });
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      mat.envMapIntensity = 0.08;
+    }
+    return trackMat(mat);
+  };
+
+  const matRed = makeMatteMat({ color: 0xef4444, roughness: 0.85 });
+  const matCream = makeMatteMat({ color: 0xfef3c7, roughness: 0.88 });
+  const matYellow = makeMatteMat({ color: 0xfacc15, roughness: 0.84 });
+  const matBlue = makeMatteMat({ color: 0x2563eb, roughness: 0.85 });
+  const matCyan = makeMatteMat({ color: 0x06b6d4, roughness: 0.84 });
+  const matPurple = makeMatteMat({ color: 0x9333ea, roughness: 0.85 });
+  const matGreen = makeMatteMat({ color: 0x22c55e, roughness: 0.85 });
+  const matOrange = makeMatteMat({ color: 0xf97316, roughness: 0.84 });
+  const matWhite = makeMatteMat({ color: 0xf8fafc, roughness: 0.88 });
+  const matDark = makeMatteMat({ color: 0x0f172a, roughness: 0.9 });
+  const matSandFloor = makeMatteMat({ color: 0xfde68a, roughness: 0.92 });
+  const matWood = makeMatteMat({ color: 0xb45309, roughness: 0.88 });
+  const matFireGlow = makeMatteMat({ color: 0xf97316, roughness: 0.82 });
+  const matGoldGlow = makeMatteMat({ color: 0xeab308, roughness: 0.82 });
+  const matStageBulbGlow = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: lowMemory ? 0xfde047 : new THREE.Color(0xfff3a8).multiplyScalar(1.45),
+      toneMapped: lowMemory,
+    }),
+  );
 
   // ---------------------------------------------------------------------------
   // 1. Looping Big Top Circus Runway Chunks (Red & Cream Tent Arch + Flags!)
@@ -196,8 +214,8 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
       stand.userData.__noOutline = true;
       chunk.add(stand);
 
-      // Warm marquee bulb on top of each pole
-      const bulb = new THREE.Mesh(bulbGeo, matGoldGlow);
+      // Warm marquee bulb on top of each pole (HDR stage light only)
+      const bulb = new THREE.Mesh(bulbGeo, matStageBulbGlow);
       bulb.position.set(side * 7.2, 8.8, -12);
       bulb.userData.__noOutline = true;
       chunk.add(bulb);
@@ -727,12 +745,12 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
     blastFlash,
   };
 
-  // 4 Giant Spinning Golden Sky-Rings suspended high in mid-air for the Human Cannon flight!
+  // 10 Giant Spinning Golden Sky-Rings suspended high in mid-air for the Human Cannon flight!
   const skyRings: SkyRingTarget[] = [];
   const skyRingGeo = trackGeo(new THREE.TorusGeometry(2.55, 0.28, 10, 24));
   const skyStarGeo = trackGeo(new THREE.OctahedronGeometry(0.45, 0));
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 10; i++) {
     const rg = new THREE.Group();
     const ringMesh = new THREE.Mesh(skyRingGeo, i % 2 === 0 ? matGoldGlow : matFireGlow);
     ringMesh.userData.__noOutline = true;

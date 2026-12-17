@@ -423,6 +423,109 @@ export class CircusAudioEngine {
     osc.stop(now + 0.57);
   }
 
+  public playKnifeThrow(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Sharp metallic blade flick + airy whoosh sweep
+    const blade = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    blade.type = 'triangle';
+    blade.frequency.setValueAtTime(1480, now);
+    blade.frequency.exponentialRampToValueAtTime(420, now + 0.16);
+    bGain.gain.setValueAtTime(0.14, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    blade.connect(bGain);
+    bGain.connect(ctx.destination);
+    blade.start(now);
+    blade.stop(now + 0.19);
+
+    const whoosh = ctx.createOscillator();
+    const wGain = ctx.createGain();
+    whoosh.type = 'sine';
+    whoosh.frequency.setValueAtTime(220, now + 0.04);
+    whoosh.frequency.exponentialRampToValueAtTime(640, now + 0.18);
+    whoosh.frequency.exponentialRampToValueAtTime(160, now + 0.34);
+    wGain.gain.setValueAtTime(0.11, now + 0.04);
+    wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    whoosh.connect(wGain);
+    wGain.connect(ctx.destination);
+    whoosh.start(now + 0.04);
+    whoosh.stop(now + 0.36);
+  }
+
+  public playWheelReveal(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Dramatic circus brass chord for the Circus Wheel + 5 pinned knives reveal
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.065;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.5);
+    });
+  }
+
+  public playBallLaunch(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Spring-cannon thump + rising carnival ball whoosh
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(195, now);
+    thump.frequency.exponentialRampToValueAtTime(62, now + 0.16);
+    tGain.gain.setValueAtTime(0.24, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thump.connect(tGain);
+    tGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.19);
+
+    const spring = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    spring.type = 'triangle';
+    spring.frequency.setValueAtTime(310, now);
+    spring.frequency.exponentialRampToValueAtTime(840, now + 0.18);
+    sGain.gain.setValueAtTime(0.11, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    spring.connect(sGain);
+    sGain.connect(ctx.destination);
+    spring.start(now);
+    spring.stop(now + 0.21);
+  }
+
+  public playCansCrash(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Multi-can metallic tin clatter cascade
+    const clinks = [920, 1280, 740, 1520, 1080, 1680, 820];
+    clinks.forEach((freq, idx) => {
+      const t = now + idx * 0.042;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'square' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62, t + 0.11);
+      gain.gain.setValueAtTime(0.085, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.13);
+    });
+  }
+
   public playCartoonFallWhistle(): void {
     const ctx = this.getCtx();
     if (!ctx) return;

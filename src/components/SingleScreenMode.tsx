@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -45,97 +45,98 @@ import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../util
 import { CalibrationGateOverlay } from './CalibrationGateOverlay';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
 import { MokoPlayAgainModal, preloadMokoVictoryArt } from './MokoPlayAgainModal';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
-const SpeedRun3DGame = lazy(() =>
+const SpeedRun3DGame = lazyWithRetry(() =>
   import('./SpeedRun3DGame').then((m) => ({ default: m.SpeedRun3DGame })),
 );
-const CitySpeedRun3DGame = lazy(() =>
+const CitySpeedRun3DGame = lazyWithRetry(() =>
   import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
 );
-const ActionFitCityGame = lazy(() =>
+const ActionFitCityGame = lazyWithRetry(() =>
   import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
 );
-const CircusRun3DGame = lazy(() =>
+const CircusRun3DGame = lazyWithRetry(() =>
   import('./CircusRun3DGame').then((m) => ({ default: m.CircusRun3DGame })),
 );
-const JurassicEscapeGame = lazy(() =>
+const JurassicEscapeGame = lazyWithRetry(() =>
   import('./JurassicEscapeGame').then((m) => ({ default: m.JurassicEscapeGame })),
 );
-const JurassicJungleEscapeGame = lazy(() =>
+const JurassicJungleEscapeGame = lazyWithRetry(() =>
   import('./JurassicJungleEscapeGame').then((m) => ({
     default: m.JurassicJungleEscapeGame,
   })),
 );
-const PoseDojo3DGame = lazy(() =>
+const PoseDojo3DGame = lazyWithRetry(() =>
   import('./PoseDojo3DGame').then((m) => ({ default: m.PoseDojo3DGame })),
 );
-const PoseDojo2DGame = lazy(() =>
+const PoseDojo2DGame = lazyWithRetry(() =>
   import('./PoseDojo2DGame').then((m) => ({ default: m.PoseDojo2DGame })),
 );
-const ArBlocksGame = lazy(() =>
+const ArBlocksGame = lazyWithRetry(() =>
   import('./ArBlocksGame').then((m) => ({ default: m.ArBlocksGame })),
 );
-const FloorIsLava3DGame = lazy(() =>
+const FloorIsLava3DGame = lazyWithRetry(() =>
   import('./FloorIsLava3DGame').then((m) => ({ default: m.FloorIsLava3DGame })),
 );
-const Cazafrutas3DGame = lazy(() =>
+const Cazafrutas3DGame = lazyWithRetry(() =>
   import('./Cazafrutas3DGame').then((m) => ({ default: m.Cazafrutas3DGame })),
 );
-const FruitSaberGame = lazy(() =>
+const FruitSaberGame = lazyWithRetry(() =>
   import('./FruitSaberGame').then((m) => ({ default: m.FruitSaberGame })),
 );
-const CartoonJumpGame = lazy(() =>
+const CartoonJumpGame = lazyWithRetry(() =>
   import('./CartoonJumpGame').then((m) => ({ default: m.CartoonJumpGame })),
 );
-const CazafrutasGame = lazy(() =>
+const CazafrutasGame = lazyWithRetry(() =>
   import('./CazafrutasGame').then((m) => ({ default: m.CazafrutasGame })),
 );
-const JumpContestGame = lazy(() =>
+const JumpContestGame = lazyWithRetry(() =>
   import('./JumpContestGame').then((m) => ({ default: m.JumpContestGame })),
 );
-const MokoDanceGame = lazy(() =>
+const MokoDanceGame = lazyWithRetry(() =>
   import('./MokoDanceGame').then((m) => ({ default: m.MokoDanceGame })),
 );
-const MokoDiscoGame = lazy(() =>
+const MokoDiscoGame = lazyWithRetry(() =>
   import('./MokoDiscoGame').then((m) => ({ default: m.MokoDiscoGame })),
 );
-const MonkyJumpGame = lazy(() =>
+const MonkyJumpGame = lazyWithRetry(() =>
   import('./MonkyJumpGame').then((m) => ({ default: m.MonkyJumpGame })),
 );
-const QueNoTePilleGame = lazy(() =>
+const QueNoTePilleGame = lazyWithRetry(() =>
   import('./QueNoTePilleGame').then((m) => ({ default: m.QueNoTePilleGame })),
 );
-const SuperPorteroGame = lazy(() =>
+const SuperPorteroGame = lazyWithRetry(() =>
   import('./SuperPorteroGame').then((m) => ({ default: m.SuperPorteroGame })),
 );
-const MokoBasketGame = lazy(() =>
+const MokoBasketGame = lazyWithRetry(() =>
   import('./MokoBasketGame').then((m) => ({ default: m.MokoBasketGame })),
 );
-const MokoLaberintoGame = lazy(() =>
+const MokoLaberintoGame = lazyWithRetry(() =>
   import('./MokoLaberintoGame').then((m) => ({ default: m.MokoLaberintoGame })),
 );
-const TopoLocoGame = lazy(() =>
+const TopoLocoGame = lazyWithRetry(() =>
   import('./TopoLocoGame').then((m) => ({ default: m.TopoLocoGame })),
 );
-const LimpiaPantallaGame = lazy(() =>
+const LimpiaPantallaGame = lazyWithRetry(() =>
   import('./LimpiaPantallaGame').then((m) => ({ default: m.LimpiaPantallaGame })),
 );
-const MokoRemoGame = lazy(() =>
+const MokoRemoGame = lazyWithRetry(() =>
   import('./MokoRemoGame').then((m) => ({ default: m.MokoRemoGame })),
 );
-const EspejoLocoGame = lazy(() =>
+const EspejoLocoGame = lazyWithRetry(() =>
   import('./EspejoLocoGame').then((m) => ({ default: m.EspejoLocoGame })),
 );
-const PauseChallengeOverlay = lazy(() =>
+const PauseChallengeOverlay = lazyWithRetry(() =>
   import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
 );
-const QuickCueEditor = lazy(() =>
+const QuickCueEditor = lazyWithRetry(() =>
   import('./QuickCueEditor').then((m) => ({ default: m.QuickCueEditor })),
 );
-const VideoLoaderBar = lazy(() =>
+const VideoLoaderBar = lazyWithRetry(() =>
   import('./VideoLoaderBar').then((m) => ({ default: m.VideoLoaderBar })),
 );
-const YouTubePlayerBox = lazy(() =>
+const YouTubePlayerBox = lazyWithRetry(() =>
   import('./YouTubePlayerBox').then((m) => ({ default: m.YouTubePlayerBox })),
 );
 
