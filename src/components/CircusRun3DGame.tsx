@@ -134,8 +134,8 @@ const ACT_DURATIONS: Record<CircusAct, number> = {
   BOSS_EXPLODE: 4.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
-  OUTDOOR_MENAGERIE: 76.5,
-  TRAMPOLINE_LAUNCH: 6.6,
+  OUTDOOR_MENAGERIE: 79.5,
+  TRAMPOLINE_LAUNCH: 35.0, // Completes early as soon as multi-jump bar hits 100% + mega-leap!
   SKY_TIGHTROPE: 18.0,
   CLOWN_PUSH_FALL: 3.4,
   BIZARRE_CIRCUS_360: 12.5,
@@ -203,30 +203,30 @@ const FRUZER_TOUR_HIGHLIGHTS: Array<{
   {
     id: 'fruzer-east-plaza',
     startSec: 9.0,
-    endSec: 13.5,
-    banner: '☕ ¡PLAZA DEL ESTE Y TAZAS GIRATORIAS!',
-    voice: '¡Giramos por la plaza del este junto a las tazas giratorias!',
+    endSec: 13.0,
+    banner: '☕ ¡PLAZA DEL ESTE!',
+    voice: '¡Giramos por la plaza del este!',
   },
   {
     id: 'fruzer-stalls-ferris',
-    startSec: 15.8,
-    endSec: 19.6,
+    startSec: 36.0,
+    endSec: 40.5,
     banner: '🎡 ¡PUESTOS DE FERIA Y GRAN NORIA!',
     voice: '¡Mira qué ambiente entre los puestos de feria y la gran noria!',
   },
   {
     id: 'fruzer-swinging-chairs',
-    startSec: 43.0,
-    endSec: 48.0,
+    startSec: 45.0,
+    endSec: 50.5,
     banner: '🎠 ¡CALLE DE LAS SILLAS VOLADORAS!',
     voice: '¡Paseamos por la calle exterior junto a las sillas voladoras iluminadas!',
   },
   {
     id: 'fruzer-approach-booth',
-    startSec: 51.0,
-    endSec: 55.2,
+    startSec: 53.5,
+    endSec: 57.5,
     banner: '🎯 ¡HACIA EL PUESTO DE CHAMBOULE TOUT!',
-    voice: '¡Allí delante está la máquina de lanzar pelotas a las tazas!',
+    voice: '¡Allí delante está la caseta fija para lanzar pelotas a las tazas!',
   },
 ];
 
@@ -332,6 +332,8 @@ export function CircusRun3DGame({
   const [bossHp, setBossHp] = useState(100);
   const [piesHit, setPiesHit] = useState(0);
   const [canBallsUsed, setCanBallsUsed] = useState(0);
+  const [trampolineChargePct, setTrampolineChargePct] = useState(0);
+  const [trampolineJumps, setTrampolineJumps] = useState(0);
   const [altitudeM, setAltitudeM] = useState(0);
   const [activeCue, setActiveCue] = useState<CircusCue>('NONE');
   const [specialBanner, setSpecialBanner] = useState<string | null>(null);
@@ -479,6 +481,8 @@ export function CircusRun3DGame({
     setBossHp(100);
     setPiesHit(0);
     setCanBallsUsed(0);
+    setTrampolineChargePct(0);
+    setTrampolineJumps(0);
     setBizarreDeg(0);
     setAltitudeM(startAct === 'SKY_TIGHTROPE' || startAct === 'CLOWN_PUSH_FALL' ? 36 : 0);
     setDodges(0);
@@ -905,6 +909,19 @@ export function CircusRun3DGame({
     let canBoothDoneAtSec = -1;
     let canAutoShotTimer = 1.15;
 
+    // Trampoline multi-jump climb (Act 5) runtime state
+    let trampPhase: 'approach' | 'jumping' | 'mega_launch' = 'approach';
+    let trampCharge = 0; // 0 .. 1
+    let trampJumps = 0;
+    let trampBounceT = 0; // 0 = crouched on mat, (0..1) = airborne arc
+    let trampBounceDur = 0.64;
+    let trampPeakY = 4.2;
+    let trampPadSquash = 0;
+    let trampJumpBuffer = 0;
+    let trampPoseCd = 0;
+    let trampMegaT = 0;
+    let trampAutoWait = 0;
+
     // Sky tightrope state (Act 6)
     let balanceVal = 0;
     let balanceTickAccum = 0;
@@ -914,6 +931,10 @@ export function CircusRun3DGame({
     const _lookDir = new THREE.Vector3();
     const _lookTarget = new THREE.Vector3();
     const _customLookTarget = new THREE.Vector3();
+    const _trampLookSmooth = new THREE.Vector3(0, 2.2, -14);
+    const _boothScenePos = new THREE.Vector3();
+    const _tmpLauncherWorld = new THREE.Vector3();
+    const _tmpHitWorld = new THREE.Vector3();
     const _poleOffset = new THREE.Vector3();
 
     const clearTentObstacles = () => {
@@ -1253,11 +1274,15 @@ export function CircusRun3DGame({
 
       // Process player movement inputs
       laneCooldown = Math.max(0, laneCooldown - dt);
+      trampJumpBuffer = Math.max(0, trampJumpBuffer - dt);
+      trampPoseCd = Math.max(0, trampPoseCd - dt);
       let manualThrowRequested = false;
       while (manualQueueRef.current.length > 0) {
         const cmd = manualQueueRef.current.shift()!;
         if (cmd === 'THROW_PIE') {
           manualThrowRequested = true;
+        } else if (cmd === 'JUMP' && act === 'TRAMPOLINE_LAUNCH') {
+          trampJumpBuffer = 0.42;
         } else if (cmd === 'JUMP' && jumpY <= 0.06 && (act === 'TENT_RUN' || act === 'OUTDOOR_MENAGERIE')) {
           jumpVy = 11.4;
           audioRef.current?.playJumpBoing();
@@ -1273,6 +1298,10 @@ export function CircusRun3DGame({
       const armsCrossNow = isAuto ? true : detectArmsCrossPose(pkt);
 
       if (!isAuto && pkt && pkt.activeActions && act !== 'BOSS_PIE_BATTLE') {
+        if (act === 'TRAMPOLINE_LAUNCH' && pkt.activeActions.includes('JUMP') && trampPoseCd <= 0) {
+          trampJumpBuffer = 0.42;
+          trampPoseCd = 0.48;
+        }
         if (pkt.lane) {
           laneIdx = pkt.lane === 'MOVE_LEFT' ? 0 : pkt.lane === 'MOVE_RIGHT' ? 2 : 1;
         } else if (laneCooldown <= 0) {
@@ -1972,22 +2001,25 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 4: OUTDOOR FAIRGROUND TOUR + 1ST-PERSON KNIFE DUEL + CIRCUS WHEEL
-      //        + 17s FAIRGROUND RUN + CHAMBOULE TOUT 3-BALL BOOTH -> TRAMPOLINE
+      // ACT 4: OUTDOOR FAIRGROUND TOUR + 1ST-PERSON KNIFE DUEL (~7s EARLIER IN EAST PLAZA)
+      //        + FAIRGROUND RUN + FIXED CHAMBOULE TOUT BOOTH -> TRAMPOLINE
       // =========================================================================
       else if (act === 'OUTDOOR_MENAGERIE') {
-        const T_SPIN1_START = 22.5;
-        const T_KNIVES_START = 23.7;
+        const T_SPIN1_START = 15.5;
+        const T_KNIVES_START = 16.7;
         const KNIFE_SLOT_SEC = 2.2;
-        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 34.7s
-        const T_WHEEL_REVEAL = 35.85;
-        const T_WHEEL_EXIT = 39.65;
-        const T_CAM_RESUME = 40.95;
-        const T_BOOTH_START = 57.95; // 17.0s fairground cruise after wheel exit turn!
-        const RUN3_DURATION_SEC = 5.8;
-        const STOP_KNIFE_FRAC = 0.51729;
+        const T_SPIN2_START = T_KNIVES_START + KNIFE_THROW_SEQUENCE.length * KNIFE_SLOT_SEC; // 27.7s
+        const T_WHEEL_REVEAL = 28.85;
+        const T_WHEEL_EXIT = 32.65;
+        const T_CAM_RESUME = 33.95;
+        const T_BOOTH_START = 58.95; // 25.0s fairground cruise through Teacup Ave, Stalls & Swinging Chairs!
+        const RUN3_DURATION_SEC = 5.6;
+        const STOP_KNIFE_FRAC = 0.23; // Spacious East Plaza (clr ~6.1m all around, heading ~0°)
         const EXIT_ADVANCE_FRAC = 0.015;
-        const STOP_BOOTH_FRAC = 0.88936;
+        const STOP_BOOTH_FRAC = 0.87; // Spacious 12m x 8m Open Plaza right before Clown Mouth!
+        const BOOTH_WORLD_X = -2.6;
+        const BOOTH_WORLD_Z = -171.5;
+        const BOOTH_WORLD_YAW = 0;
 
         if (justEntered) {
           setEnvironmentMode('outdoor');
@@ -2105,6 +2137,41 @@ export function CircusRun3DGame({
           }
         }
 
+        // Helper: Keep Chamboule Tout booth 100% bolted to its fixed spacious fairground plaza spot!
+        const tourLen = fruzerRig?.tourLengthMeters ?? 433;
+        const distToBooth = (STOP_BOOTH_FRAC - travelFrac) * tourLen;
+        const distPastBooth = (travelFrac - STOP_BOOTH_FRAC) * tourLen;
+        let boothCamYaw = 0;
+
+        if (
+          (isRunningPart2 && distToBooth < 30) ||
+          isBoothActive ||
+          (isRunningPart3 && distPastBooth < 16)
+        ) {
+          canBoothRig.root.visible = true;
+          if (fruzerRig) {
+            const sceneBoothYaw = fruzerRig.worldToCameraSpace(
+              BOOTH_WORLD_X,
+              BOOTH_WORLD_Z,
+              BOOTH_WORLD_YAW,
+              _boothScenePos,
+            );
+            canBoothRig.root.position.copy(_boothScenePos);
+            canBoothRig.root.rotation.set(0, sceneBoothYaw, 0);
+            canBoothRig.boothGroup.position.set(0, 0, 0);
+            canBoothRig.root.updateMatrixWorld(true);
+            boothCamYaw = Math.atan2(_boothScenePos.x, -_boothScenePos.z);
+          } else {
+            canBoothRig.root.position.set(-0.35, 0, isBoothActive ? -6.5 : isRunningPart2 ? -6.5 - distToBooth : -6.5 + distPastBooth);
+            canBoothRig.root.rotation.set(0, 0, 0);
+            canBoothRig.boothGroup.position.set(0, 0, 0);
+            canBoothRig.root.updateMatrixWorld(true);
+            boothCamYaw = 0;
+          }
+        } else {
+          canBoothRig.root.visible = false;
+        }
+
         // Running Phases (Part 1 -> Knife Duel | Part 2 -> Chamboule Tout | Part 3 -> Trampoline)
         if (isAnyRunning) {
           if (isRunningPart2 && !triggeredEventsRef.current.has('fruzer-resume-cam')) {
@@ -2160,11 +2227,11 @@ export function CircusRun3DGame({
             }
           }
 
-          // Keep circus_wheel.glb anchored in its exact spot while sliding cleanly behind the camera in Part 2
+          // Keep circus_wheel.glb anchored in its exact East Plaza spot while sliding cleanly behind camera in Part 2
           if (knifeShowRig) {
             knifeShowRig.throwerStage.visible = false;
             if (isRunningPart2 && knifeShowRig.wheelStage.visible) {
-              const distPast = (travelFrac - STOP_KNIFE_FRAC) * (fruzerRig?.tourLengthMeters ?? 410);
+              const distPast = (travelFrac - STOP_KNIFE_FRAC) * tourLen;
               knifeShowRig.wheelStage.position.set(0, 0, -0.5 + distPast);
               knifeShowRig.wheelStage.rotation.y = 0;
               if (distPast > 14) {
@@ -2175,27 +2242,10 @@ export function CircusRun3DGame({
             }
           }
 
-          // Reveal Chamboule Tout booth up ahead near the end of Part 2, and glide smoothly past it on the right in Part 3!
-          const tourLen = fruzerRig?.tourLengthMeters ?? 410;
-          const distToBooth = (STOP_BOOTH_FRAC - travelFrac) * tourLen;
-          if (isRunningPart2 && distToBooth < 26) {
-            canBoothRig.root.visible = true;
-            canBoothRig.boothGroup.position.set(-0.35, 0, -6.5 - distToBooth);
-            canBoothRig.launcherGroup.position.set(0, -1.6, -1.75);
+          // Tuck launcher below floor during approach/exit while fixed booth sits grounded ahead/beside
+          if (canBoothRig.root.visible) {
+            canBoothRig.launcherGroup.position.set(0, -1.8, 4.7);
             canBoothRig.update(dt, actT);
-          } else if (isRunningPart3 && canBoothRig.root.visible) {
-            const distPastBooth = Math.max(0, (travelFrac - STOP_BOOTH_FRAC) * tourLen);
-            const u3 = THREE.MathUtils.clamp(distPastBooth / 47.5, 0, 1);
-            canBoothRig.boothGroup.position.set(-0.35, 0, -6.5 + distPastBooth);
-            canBoothRig.launcherGroup.position.set(0, THREE.MathUtils.lerp(0.84, -1.2, Math.min(1, u3 * 4.5)), -1.78);
-            // Smooth curve right around the booth so the runner walks naturally past it toward the Clown Mouth!
-            camTargetX += Math.sin(THREE.MathUtils.clamp(distPastBooth / 11.5, 0, 1) * Math.PI) * 2.4;
-            canBoothRig.update(dt, actT);
-            if (distPastBooth > 13.5) {
-              canBoothRig.root.visible = false;
-            }
-          } else {
-            canBoothRig.root.visible = false;
           }
 
           targetFov =
@@ -2223,7 +2273,7 @@ export function CircusRun3DGame({
             setSpecialBanner((c) => (c ? null : c));
           }
         }
-        // Phase 2A: Camera Spin 1 (180° whip turn onto the First-Person Knife Thrower!)
+        // Phase 2A: Camera Spin 1 (180° whip turn onto the First-Person Knife Thrower in East Plaza!)
         else if (isSpin1) {
           if (!triggeredEventsRef.current.has('fruzer-spin1')) {
             triggeredEventsRef.current.add('fruzer-spin1');
@@ -2252,7 +2302,7 @@ export function CircusRun3DGame({
           camRoll = Math.sin(spinFrac * Math.PI) * 0.08;
           targetFov = 64;
         }
-        // Phase 2B: First-Person 5-Knife Dodge Sequence (IZQUIERDA, DERECHA, IZQUIERDA, AGACHATE, DERECHA)
+        // Phase 2B: First-Person 5-Knife Dodge Sequence (IZQUIERDA, DERECHA, IZQUIERDA, AGÁCHATE, DERECHA)
         else if (isKnifeDuel) {
           const duelElapsed = actT - T_KNIVES_START;
           const kIdx = Math.min(
@@ -2423,10 +2473,10 @@ export function CircusRun3DGame({
           }
 
           const exitFrac = THREE.MathUtils.smoothstep(actT, T_WHEEL_EXIT, T_CAM_RESUME);
-          const distPast = (travelFrac - STOP_KNIFE_FRAC) * (fruzerRig?.tourLengthMeters ?? 410);
+          const distPast = (travelFrac - STOP_KNIFE_FRAC) * tourLen;
           wantCamYaw = Math.PI * 2;
           currentCamYaw = wantCamYaw;
-          camTargetX = -Math.sin(exitFrac * Math.PI) * 4.6;
+          camTargetX = -Math.sin(exitFrac * Math.PI) * 3.8;
           camTargetY = THREE.MathUtils.lerp(1.88, 1.74, exitFrac) + Math.abs(Math.sin(runCycle)) * 0.06;
           camTargetZ = THREE.MathUtils.lerp(5.1, 0, exitFrac);
           lookPitchY = THREE.MathUtils.lerp(1.72, 2.9, exitFrac);
@@ -2434,7 +2484,7 @@ export function CircusRun3DGame({
           targetFov = THREE.MathUtils.lerp(58, camera.aspect < 1 ? 76 : 68, exitFrac);
 
           _customLookTarget.set(
-            -Math.sin(exitFrac * Math.PI) * 4.8,
+            -Math.sin(exitFrac * Math.PI) * 4.0,
             THREE.MathUtils.lerp(1.72, 2.9, exitFrac),
             THREE.MathUtils.lerp(-0.5, -24.0, THREE.MathUtils.smoothstep(exitFrac, 0.12, 1.0)),
           );
@@ -2448,7 +2498,7 @@ export function CircusRun3DGame({
             knifeShowRig.animateWheel(actT, actT - T_WHEEL_REVEAL);
           }
         }
-        // Phase 4: Chamboule Tout Ball-Launcher Booth (3 Balls to Knock Down 3 Cup Pyramids!)
+        // Phase 4: Chamboule Tout Ball-Launcher Booth FIXED in Open Pre-Clown Fairground Plaza!
         else if (isBoothActive) {
           const boothT = actT - T_BOOTH_START;
           if (!triggeredEventsRef.current.has('fruzer-booth-enter')) {
@@ -2466,13 +2516,17 @@ export function CircusRun3DGame({
             );
           }
 
-          canBoothRig.root.visible = true;
-          canBoothRig.boothGroup.position.set(-0.35, 0, -6.5);
-          canBoothRig.launcherGroup.position.set(
-            0,
-            THREE.MathUtils.lerp(-0.4, 0.84, Math.min(1, boothT * 3.5)),
-            -1.78,
+          // Smoothly align camera straight onto the fixed plaza booth and mount launcher 1.78m ahead of camera
+          const aimBlend = THREE.MathUtils.smoothstep(boothT, 0, 0.45);
+          const curAimYaw = boothCamYaw * aimBlend;
+          const riseY = THREE.MathUtils.lerp(-0.4, 0.84, Math.min(1, boothT * 3.5));
+          _tmpLauncherWorld.set(
+            Math.sin(curAimYaw) * 1.78,
+            riseY,
+            -Math.cos(curAimYaw) * 1.78,
           );
+          canBoothRig.root.worldToLocal(_tmpLauncherWorld);
+          canBoothRig.launcherGroup.position.copy(_tmpLauncherWorld);
 
           // Aiming via mouse pointer, skeleton hand, lane arrows, or smooth YouTube auto-aim
           if (isAuto) {
@@ -2519,7 +2573,10 @@ export function CircusRun3DGame({
             dodgesRef.current += 1;
             totalObsRef.current += 1;
             comboRef.current += 1;
-            world.spawnConfetti(hitEv.impactX, hitEv.impactY + 0.3, hitEv.impactZ + 0.4, 26);
+            _tmpHitWorld
+              .set(hitEv.impactX, hitEv.impactY + 0.3, hitEv.impactZ + 0.4)
+              .applyMatrix4(canBoothRig.root.matrixWorld);
+            world.spawnConfetti(_tmpHitWorld.x, _tmpHitWorld.y, _tmpHitWorld.z, 26);
             triggerFlash('good', 200);
 
             if (hitEv.ballIdx === 2) {
@@ -2542,10 +2599,12 @@ export function CircusRun3DGame({
             canBoothDoneAtSec = actT + 0.6;
           }
 
-          wantCamYaw = 0;
+          wantCamYaw = curAimYaw;
           camTargetX = 0;
           camTargetY = 1.72;
           camTargetZ = 0;
+          _customLookTarget.set(_boothScenePos.x, 1.66, _boothScenePos.z);
+          customLookTarget = _customLookTarget;
           lookPitchY = 1.66;
           camRoll = 0;
           targetFov = 58;
@@ -2567,9 +2626,10 @@ export function CircusRun3DGame({
       }
 
       // =========================================================================
-      // ACT 5: GIANT TRAMPOLINE ("COLCHONETA GIGANTE") SUPER-HIGH LAUNCH TO TOWER!
+      // ACT 5: GIANT TRAMPOLINE MULTI-JUMP CLIMB SCENE -> MEGA-LEAP TO TOWER!
       // =========================================================================
       else if (act === 'TRAMPOLINE_LAUNCH') {
+        const TRAMP_TOTAL_JUMPS = 9;
         if (justEntered) {
           setEnvironmentMode('outdoor');
           animateFrontBoss(actT, false, -40);
@@ -2578,8 +2638,7 @@ export function CircusRun3DGame({
           outdoor.trampoline.padGroup.position.y = 1.1;
           outdoor.trampoline.root.position.set(0, 0, fruzerRig ? 0 : -24);
           outdoor.trampoline.root.rotation.y = 0;
-          // Keep the sky tightrope cable 100% FIXED in world space over the circus!
-          outdoor.skyTightrope.root.visible = !fruzerRig;
+          outdoor.skyTightrope.root.visible = true;
           outdoor.skyTightrope.root.position.set(0, 0, 0);
           outdoor.skyTightrope.root.rotation.y = fruzerRig ? Math.PI : 0;
           if (fruzerRig) {
@@ -2588,61 +2647,189 @@ export function CircusRun3DGame({
             fruzerRig.root.rotation.y = 0;
           }
           laneIdx = 1;
-          setSpecialBanner('🦘 ¡COLCHONETA DENTRO DE LA CARPA! · ¡SALTO SUPER ALTO!');
-          audioRef.current?.speak('¡Encima de la colchoneta dentro de la carpa! ¡Salta súper altísimo!', true);
+          trampPhase = 'approach';
+          trampCharge = 0;
+          trampJumps = 0;
+          trampBounceT = 0;
+          trampBounceDur = 0.62;
+          trampPeakY = 4.2;
+          trampPadSquash = 0;
+          trampJumpBuffer = 0;
+          trampPoseCd = 0;
+          trampMegaT = 0;
+          trampAutoWait = 0.1;
+          _trampLookSmooth.set(0, 2.4, -14);
+          setTrampolineChargePct(0);
+          setTrampolineJumps(0);
+          setSpecialBanner('🦘 ¡COLCHONETA GIGANTE! · ¡SALTA SIN PARAR!');
+          audioRef.current?.speak('¡Encima de la colchoneta! ¡Salta sin parar hasta llenar la barra!', true);
         }
         fruzerRig?.updateAnimations(actT);
+        outdoor.trampoline.starMesh.rotation.y += dt * 4.2;
+        trampPadSquash = Math.max(0, trampPadSquash - dt * 3.8);
 
-        const runInEnd = fruzerRig ? 0.55 : 1.65;
+        const runInEnd = fruzerRig ? 0.55 : 1.55;
         nextCue = 'TRAMPOLINE';
 
-        if (actT < runInEnd) {
-          const u = actT / runInEnd;
+        if (trampPhase === 'approach') {
+          const u = Math.min(1, actT / runInEnd);
           if (fruzerRig) {
-            // Keep the trampoline & circus 100% stationary inside the Big Top tent!
             outdoor.trampoline.root.position.set(0, 0, 0);
             outdoor.trampoline.root.rotation.y = 0;
-            outdoor.trampoline.padGroup.position.y = 1.1 - Math.sin(u * Math.PI * 0.5) * 0.45;
-            camTargetY = THREE.MathUtils.lerp(1.75, 1.32, u);
+            outdoor.trampoline.padGroup.position.y = 1.1 - Math.sin(u * Math.PI * 0.5) * 0.44;
+            camTargetY = THREE.MathUtils.lerp(1.75, 1.38, u);
           } else {
-            outdoor.trampoline.root.position.set(0, 0, THREE.MathUtils.lerp(-24, -0.5, u));
+            outdoor.trampoline.root.position.set(0, 0, THREE.MathUtils.lerp(-24, 0, u));
             camTargetY = 1.72 + Math.abs(Math.sin(runCycle)) * 0.14;
           }
-          outdoor.trampoline.starMesh.rotation.y += dt * 4;
-          runCycle += dt * 13;
+          runCycle += dt * 12;
           camTargetX = 0;
+          camTargetZ = 0;
           lookPitchY = 2.0;
           curAltitudeM = 0;
-        } else {
-          // BOOOING! Mega sky-high jump: character/camera spins 180° while the circus & cable remain 100% fixed!
-          outdoor.skyTightrope.root.visible = true;
-          if (!triggeredEventsRef.current.has('trampoline-boing')) {
-            triggeredEventsRef.current.add('trampoline-boing');
-            audioRef.current?.playMegaTrampolineBoing();
-            triggerFlash('good', 280);
-            world.spawnConfetti(0, 2.2, -1, 30);
-            setSpecialBanner('☁️ ¡GIRO 180° SOBRE TODO EL CIRCO! · ¡45 METROS!');
+          if (actT >= runInEnd) {
+            trampPhase = 'jumping';
+            trampPadSquash = 0.65;
+            if (isAuto) {
+              trampJumpBuffer = 0.35;
+            }
+          }
+        } else if (trampPhase === 'jumping') {
+          // 1. Advance airborne jump cycle
+          if (trampBounceT > 0) {
+            trampBounceT += dt / trampBounceDur;
+            if (trampBounceT >= 1) {
+              trampBounceT = 0;
+              trampPadSquash = 1.0;
+              trampAutoWait = 0.06;
+              cameraShake = Math.max(cameraShake, 0.28 + trampCharge * 0.45);
+              audioRef.current?.playJumpBoing();
+              world.spawnConfetti(0, 1.5, 0, 10 + Math.round(trampCharge * 12));
+            }
+          } else if (isAuto) {
+            trampAutoWait -= dt;
+            if (trampAutoWait <= 0) {
+              trampJumpBuffer = 0.25;
+            }
           }
 
-          const jumpFrac = Math.min(1, (actT - runInEnd) / (ACT_DURATIONS.TRAMPOLINE_LAUNCH - runInEnd));
-          // Trampoline bounces down then springs upward (stationary on floor)!
-          const bounceSquash = Math.sin(Math.min(1, (actT - runInEnd) * 4.5) * Math.PI);
-          outdoor.trampoline.padGroup.position.y = 1.1 - bounceSquash * 0.55;
+          // Safety auto-complete if completely idle too long in interactive mode (>32s)
+          if (!isAuto && actT >= 32.0 && trampBounceT === 0) {
+            trampJumpBuffer = 0.25;
+          }
+
+          // 2. Accept jump impulse whenever grounded on pad (or buffered right before landing)
+          if ((trampBounceT === 0 || trampBounceT >= 0.92) && trampJumpBuffer > 0) {
+            trampJumpBuffer = 0;
+            trampJumps += 1;
+            trampCharge = Math.min(1, trampJumps / TRAMP_TOTAL_JUMPS);
+            setTrampolineJumps(trampJumps);
+            setTrampolineChargePct(Math.round(trampCharge * 100));
+            dodgesRef.current += 1;
+            totalObsRef.current += 1;
+            comboRef.current += 1;
+
+            if (trampCharge >= 1) {
+              // BAR 100% FILLED -> LAUNCH MEGA JUMP TO SKY TOWER!
+              trampPhase = 'mega_launch';
+              trampMegaT = 0;
+              trampBounceT = 0;
+              trampPadSquash = 1.0;
+              audioRef.current?.playMegaTrampolineBoing();
+              triggerFlash('boom', 320);
+              cameraShake = 0.85;
+              world.spawnConfetti(0, 2.2, -1, 45);
+            } else {
+              trampBounceT = 0.001;
+              trampPadSquash = 1.0;
+              trampBounceDur = THREE.MathUtils.lerp(0.62, 0.95, trampCharge);
+              trampPeakY = THREE.MathUtils.lerp(4.4, 24.5, Math.pow(trampCharge, 1.06));
+              cameraShake = Math.max(cameraShake, 0.26 + trampCharge * 0.44);
+              audioRef.current?.playJumpBoing();
+              triggerFlash('good', 160);
+              world.spawnConfetti(0, 1.8, 0, 14 + Math.round(trampCharge * 14));
+            }
+          }
+
+          // 3. Elastic trampoline pad + dynamic climbing height + vibrating/moving/up-down camera!
+          if (trampPhase === 'jumping') {
+            outdoor.trampoline.root.position.set(0, 0, 0);
+            outdoor.trampoline.root.rotation.y = 0;
+
+            const arc = trampBounceT > 0 ? Math.sin(trampBounceT * Math.PI) : 0;
+            const curY =
+              trampBounceT > 0
+                ? 1.48 + arc * (trampPeakY - 1.48)
+                : 1.46 + Math.sin(actT * 5.2) * 0.14;
+
+            const idleDepress = trampBounceT === 0 ? Math.max(0, -Math.sin(actT * 5.2)) * 0.18 : 0;
+            outdoor.trampoline.padGroup.position.y = 1.1 - trampPadSquash * 0.62 - idleDepress;
+
+            // Dynamic camera movement, escalating vibration & FOV pulse
+            const shakeLevel = 0.12 + trampCharge * 0.34 + arc * 0.16;
+            cameraShake = Math.max(cameraShake, shakeLevel);
+            camTargetX = Math.sin(actT * 3.1) * (0.35 + trampCharge * 0.9);
+            camTargetY = curY;
+            camTargetZ = Math.cos(actT * 2.4) * (0.28 + trampCharge * 0.65);
+            camRoll = Math.sin(actT * 3.8) * (0.04 + trampCharge * 0.085);
+            targetFov = 70 + arc * 10 + trampCharge * 8;
+            curAltitudeM = Math.max(0, Math.round(curY - 1.5));
+
+            // Camera looks UP while shooting upward toward apex, then looks DOWN at the trampoline as you plummet!
+            let aimX = 0;
+            let aimY = curY + 6;
+            let aimZ = -8;
+            if (trampBounceT > 0) {
+              if (trampBounceT < 0.45) {
+                // Rising -> Look UP high into sky/tent roof!
+                aimX = Math.sin(actT * 2.0) * 1.6;
+                aimY = curY + THREE.MathUtils.lerp(8.5, 22.0, trampCharge);
+                aimZ = -12.0;
+              } else {
+                // Crest & Falling -> Look DOWN steeply onto the star trampoline pad below!
+                aimX = 0;
+                aimY = 0.75;
+                aimZ = -2.8;
+              }
+            } else {
+              // Ready on mat -> quick upward-downward tease
+              const upWave = Math.sin(actT * 3.6);
+              aimX = 0;
+              aimY = upWave > 0 ? curY + 9.0 : 0.75;
+              aimZ = upWave > 0 ? -11.0 : -4.2;
+            }
+            const dampRate = trampBounceT > 0 ? 7.5 : 5.5;
+            _trampLookSmooth.x = THREE.MathUtils.damp(_trampLookSmooth.x, aimX, dampRate, dt);
+            _trampLookSmooth.y = THREE.MathUtils.damp(_trampLookSmooth.y, aimY, dampRate, dt);
+            _trampLookSmooth.z = THREE.MathUtils.damp(_trampLookSmooth.z, aimZ, dampRate, dt);
+            _customLookTarget.copy(_trampLookSmooth);
+            customLookTarget = _customLookTarget;
+          }
+        }
+
+        if (trampPhase === 'mega_launch') {
+          trampMegaT += dt;
+          const megaDur = 2.25;
+          const jumpFrac = Math.min(1, trampMegaT / megaDur);
+          const bounceSquash = Math.sin(Math.min(1, trampMegaT * 4.5) * Math.PI);
+          outdoor.trampoline.padGroup.position.y = 1.1 - bounceSquash * 0.58;
           if (fruzerRig) {
             outdoor.trampoline.root.position.set(0, 0, 0);
             outdoor.trampoline.root.rotation.y = 0;
             fruzerRig.root.rotation.y = 0;
-            // ONLY the character/camera rotates 180° to face back toward the fixed cable over the circus!
-            wantCamYaw = Math.PI * THREE.MathUtils.smoothstep(jumpFrac, 0.25, 0.78);
+            wantCamYaw = Math.PI * THREE.MathUtils.smoothstep(jumpFrac, 0.22, 0.78);
             camTargetZ = THREE.MathUtils.lerp(0, -1.5, jumpFrac);
           } else {
-            outdoor.trampoline.root.position.set(0, 0, -0.5 + jumpFrac * 4);
+            outdoor.trampoline.root.position.set(0, 0, jumpFrac * 4);
             camTargetZ = THREE.MathUtils.lerp(0, 1.5, jumpFrac);
           }
 
-          // Parabolic mega-ascent from y=1.8 -> peak y=46m (clear above 33.7m tent spire!) -> land at y=37.85m on Start Tower!
           const towerEyeY = outdoor.skyTightrope.heightY + 1.85;
-          const baseClimb = THREE.MathUtils.lerp(1.8, towerEyeY, THREE.MathUtils.smoothstep(jumpFrac, 0, 0.85));
+          const baseClimb = THREE.MathUtils.lerp(
+            1.8,
+            towerEyeY,
+            THREE.MathUtils.smoothstep(jumpFrac, 0, 0.85),
+          );
           const extraApex = Math.sin(jumpFrac * Math.PI) * 11.5;
           const curY = baseClimb + extraApex;
 
@@ -2650,18 +2837,18 @@ export function CircusRun3DGame({
           camTargetY = curY;
           lookPitchY =
             jumpFrac < 0.35
-              ? curY + 7.5
+              ? curY + 8.5
               : jumpFrac < 0.72
-                ? curY - 13.0
+                ? curY - 14.0
                 : outdoor.skyTightrope.heightY - 4.5;
-          targetFov = 80;
+          targetFov = 82;
           camRoll = 0;
           curAltitudeM = Math.max(0, Math.round(curY - 1.8));
-        }
 
-        if (actT >= ACT_DURATIONS.TRAMPOLINE_LAUNCH) {
-          outdoor.trampoline.root.visible = false;
-          transitionToAct('SKY_TIGHTROPE', 0);
+          if (trampMegaT >= megaDur) {
+            outdoor.trampoline.root.visible = false;
+            transitionToAct('SKY_TIGHTROPE', 0);
+          }
         }
       }
 
@@ -2993,7 +3180,9 @@ export function CircusRun3DGame({
         const actFrac =
           actRef.current === 'BOSS_PIE_BATTLE'
             ? (100 - bossHpRef.current) / 100
-            : Math.min(1, actTimeRef.current / ACT_DURATIONS[actRef.current]);
+            : actRef.current === 'TRAMPOLINE_LAUNCH'
+              ? Math.min(1, trampCharge * 0.85 + Math.min(1, trampMegaT / 2.25) * 0.15)
+              : Math.min(1, actTimeRef.current / ACT_DURATIONS[actRef.current]);
         const mNow = Math.min(
           CIRCUS_TOTAL_METERS,
           Math.round(THREE.MathUtils.lerp(bandStart, bandEnd, actFrac)),
@@ -3077,11 +3266,11 @@ export function CircusRun3DGame({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     handlePointerMove(e);
-    if (
-      (actRef.current === 'BOSS_PIE_BATTLE' || actRef.current === 'OUTDOOR_MENAGERIE') &&
-      phaseRef.current === 'PLAYING'
-    ) {
+    if (phaseRef.current !== 'PLAYING') return;
+    if (actRef.current === 'BOSS_PIE_BATTLE' || actRef.current === 'OUTDOOR_MENAGERIE') {
       manualQueueRef.current.push('THROW_PIE');
+    } else if (actRef.current === 'TRAMPOLINE_LAUNCH') {
+      manualQueueRef.current.push('JUMP');
     }
   };
 
@@ -3287,6 +3476,39 @@ export function CircusRun3DGame({
               <div className="text-xs sm:text-sm text-slate-200 mt-1">
                 Apunta con ← / → o ratón y dispara con Espacio o clic para derribar las tazas
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ACT 5: TRAMPOLINE MULTI-JUMP CHARGE PROGRESS BAR */}
+      {phase === 'PLAYING' && currentAct === 'TRAMPOLINE_LAUNCH' && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-8 sm:bottom-10 z-20 flex flex-col items-center gap-2.5 px-4">
+          <div className="w-full max-w-md rounded-2xl bg-slate-950/90 border-2 border-cyan-300 px-5 py-3.5 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <div className="flex items-center gap-2.5">
+                <ArrowUp className="w-6 h-6 text-yellow-300 shrink-0 animate-bounce" />
+                <span className="font-display text-base sm:text-xl font-black text-yellow-300 leading-none">
+                  {trampolineChargePct >= 100
+                    ? '¡IMPULSO MÁXIMO AL CIELO!'
+                    : '¡SALTA SIN PARAR!'}
+                </span>
+              </div>
+              <span className="font-mono tabular-nums text-base sm:text-xl font-black text-cyan-300">
+                {trampolineChargePct}%
+              </span>
+            </div>
+            <div className="w-full h-5 rounded-full bg-slate-800 border-2 border-white/25 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-yellow-300 to-fuchsia-400 transition-[width] duration-150"
+                style={{ width: `${Math.min(100, trampolineChargePct)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs sm:text-sm text-slate-200 mt-1.5">
+              <span>Salta (↑ / Espacio / clic) para subir más alto</span>
+              <span className="font-mono tabular-nums font-bold text-yellow-300">
+                Saltos: {trampolineJumps} / 9
+              </span>
             </div>
           </div>
         </div>

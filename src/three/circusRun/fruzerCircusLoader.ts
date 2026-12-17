@@ -12,6 +12,19 @@ export interface FruzerCircusEnvRig {
     curvature: number;
     distMeters: number;
   };
+  getTourPoseAt: (travelFrac: number) => {
+    x: number;
+    z: number;
+    headingYaw: number;
+    curvature: number;
+    distMeters: number;
+  };
+  worldToCameraSpace: (
+    worldX: number,
+    worldZ: number,
+    worldYaw: number,
+    outPos: THREE.Vector3,
+  ) => number;
   updateAnimations: (timeSec: number) => void;
   dispose: () => void;
 }
@@ -73,9 +86,12 @@ const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: 0.8, z: -164.5 },
   { x: -11.0, z: -165.0 },
   ...SWINGING_OUTER_STREET_LOOP,
-  { x: -10.5, z: -167.5 },
-  { x: -0.9, z: -168.0 },
-  { x: -0.9, z: -173.0 },
+  { x: -10.5, z: -165.5 },
+  { x: -3.2, z: -164.0 },
+  { x: -2.6, z: -165.5 },
+  { x: -2.6, z: -167.2 },
+  { x: 1.4, z: -171.8 },
+  { x: -0.9, z: -179.0 },
   { x: -0.9, z: -186.0 },
   { x: -0.9, z: -220.0 },
 ];
@@ -683,9 +699,24 @@ export async function loadFruzerCircusEnvironment(options: {
   freezeStaticHierarchy(batchedModel, true);
   root.add(batchedModel);
 
+  let activePose = tour.sampleAt(0);
+
+  const getTourPoseAt = (travelFrac: number) => {
+    const distMeters = THREE.MathUtils.clamp(travelFrac, 0, 1) * tour.totalLength;
+    const pose = tour.sampleAt(distMeters);
+    return {
+      x: pose.x,
+      z: pose.z,
+      headingYaw: pose.headingYaw,
+      curvature: pose.curvature,
+      distMeters,
+    };
+  };
+
   const applyTourProgress = (travelFrac: number) => {
     const distMeters = THREE.MathUtils.clamp(travelFrac, 0, 1) * tour.totalLength;
     const pose = tour.sampleAt(distMeters);
+    activePose = pose;
     batchedModel.position.set(-pose.x, 0, -pose.z);
     batchedModel.updateMatrix();
     root.rotation.set(0, pose.headingYaw, 0);
@@ -695,6 +726,20 @@ export async function loadFruzerCircusEnvironment(options: {
       curvature: pose.curvature,
       distMeters,
     };
+  };
+
+  const worldToCameraSpace = (
+    worldX: number,
+    worldZ: number,
+    worldYaw: number,
+    outPos: THREE.Vector3,
+  ) => {
+    const dx = worldX - activePose.x;
+    const dz = worldZ - activePose.z;
+    const c = Math.cos(activePose.headingYaw);
+    const s = Math.sin(activePose.headingYaw);
+    outPos.set(dx * c + dz * s, 0, -dx * s + dz * c);
+    return worldYaw + activePose.headingYaw;
   };
 
   // Initialize at t=0 start gate
@@ -722,6 +767,8 @@ export async function loadFruzerCircusEnvironment(options: {
     modelRoot: batchedModel,
     tourLengthMeters: tour.totalLength,
     applyTourProgress,
+    getTourPoseAt,
+    worldToCameraSpace,
     updateAnimations,
     dispose: () => {
       disposeTree(root);
