@@ -9,7 +9,17 @@ export interface RollerCoasterRig {
     outPos: THREE.Vector3,
     outLookTarget: THREE.Vector3,
     outUp: THREE.Vector3,
+    leanX?: number,
+    duckY?: number,
   ) => void;
+  updateClimbBird: (
+    index: number,
+    visible: boolean,
+    progress01: number,
+    cmd: 'LEFT' | 'DUCK' | 'RIGHT',
+    flapTimeSec: number,
+  ) => void;
+  hideClimbBirds: () => void;
   dispose: () => void;
 }
 
@@ -28,6 +38,116 @@ const _upWorld = new THREE.Vector3();
 const _rootInvQuat = new THREE.Quaternion();
 const _railEuler = new THREE.Euler(0, Math.PI, 0, 'YXZ');
 const _railQuat = new THREE.Quaternion();
+
+interface CoasterBirdInstance {
+  root: THREE.Group;
+  leftWingPivot: THREE.Group;
+  rightWingPivot: THREE.Group;
+  phaseOffset: number;
+}
+
+function createCircusBird(
+  bodyHex: number,
+  wingHex: number,
+  crestHex: number,
+  phaseOffset: number,
+): CoasterBirdInstance {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: bodyHex,
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+  const bellyMat = new THREE.MeshStandardMaterial({
+    color: 0xfef9c3,
+    roughness: 0.55,
+    metalness: 0.04,
+  });
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: wingHex,
+    roughness: 0.4,
+    metalness: 0.1,
+  });
+  const crestMat = new THREE.MeshStandardMaterial({
+    color: crestHex,
+    roughness: 0.35,
+    metalness: 0.08,
+  });
+  const beakMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.32,
+    metalness: 0.12,
+  });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), bodyMat);
+  body.scale.set(0.92, 0.85, 1.55);
+  root.add(body);
+
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), bellyMat);
+  belly.scale.set(0.88, 0.72, 1.25);
+  belly.position.set(0, -0.05, 0.04);
+  root.add(belly);
+
+  // Bird faces +Z (flying straight toward camera at +Z inside Vehiculo_5)
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), bodyMat);
+  head.position.set(0, 0.12, 0.3);
+  root.add(head);
+
+  const crest = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 8), crestMat);
+  crest.position.set(0, 0.27, 0.27);
+  crest.rotation.x = -0.38;
+  root.add(crest);
+
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.22, 10), beakMat);
+  beak.rotation.x = Math.PI * 0.5;
+  beak.position.set(0, 0.09, 0.49);
+  root.add(beak);
+
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat);
+    eye.position.set(side * 0.095, 0.155, 0.39);
+    root.add(eye);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 6), glintMat);
+    glint.position.set(side * 0.105, 0.168, 0.415);
+    root.add(glint);
+  }
+
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.34), wingMat);
+  tail.position.set(0, 0.04, -0.4);
+  tail.rotation.x = 0.24;
+  root.add(tail);
+
+  const makeWing = (side: -1 | 1) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.14, 0.08, 0.04);
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.045, 0.28), wingMat);
+    inner.position.set(side * 0.23, 0, -0.02);
+    pivot.add(inner);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.038, 0.2), crestMat);
+    tip.position.set(side * 0.56, 0.01, -0.06);
+    tip.rotation.y = side * -0.22;
+    pivot.add(tip);
+    return pivot;
+  };
+
+  const leftWingPivot = makeWing(-1);
+  const rightWingPivot = makeWing(1);
+  root.add(leftWingPivot, rightWingPivot);
+
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+      o.userData.__noOutline = true;
+    }
+  });
+
+  return { root, leftWingPivot, rightWingPivot, phaseOffset };
+}
 
 function smoothstepRange(e0: number, e1: number, x: number): number {
   const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1);
@@ -169,6 +289,58 @@ export async function loadRollerCoasterRig(
   const pivotNode = model.getObjectByName('Pivot_4') || model;
   const seatNode = model.getObjectByName('Vehiculo_5') || pivotNode;
 
+  // 3 colorful circus birds diving down the track rails toward Vehiculo_5 during the climb
+  const birds: CoasterBirdInstance[] = [
+    createCircusBird(0xef4444, 0xfacc15, 0x38bdf8, 0.0),
+    createCircusBird(0x0284c7, 0xfde047, 0xf97316, 1.9),
+    createCircusBird(0x9333ea, 0x22d3ee, 0xfacc15, 3.7),
+  ];
+  for (const b of birds) {
+    seatNode.add(b.root);
+  }
+
+  const hideClimbBirds = () => {
+    for (const b of birds) {
+      b.root.visible = false;
+    }
+  };
+
+  const updateClimbBird = (
+    index: number,
+    visible: boolean,
+    progress01: number,
+    cmd: 'LEFT' | 'DUCK' | 'RIGHT',
+    flapTimeSec: number,
+  ) => {
+    const b = birds[index];
+    if (!b) return;
+    b.root.visible = visible;
+    if (!visible) return;
+
+    const p = THREE.MathUtils.clamp(progress01, 0, 1);
+    const startX = cmd === 'LEFT' ? 1.5 : cmd === 'RIGHT' ? -1.5 : 0.0;
+    const passX = cmd === 'LEFT' ? 0.25 : cmd === 'RIGHT' ? -0.25 : 0.0;
+    const startY = cmd === 'DUCK' ? 3.2 : 2.6;
+    const passY = cmd === 'DUCK' ? 0.72 : 0.64;
+
+    const swoop = smoothstepRange(0, 0.78, p);
+    const curX = THREE.MathUtils.lerp(startX, passX, swoop);
+    const curY = THREE.MathUtils.lerp(startY, passY, swoop) + Math.sin(flapTimeSec * 12 + b.phaseOffset) * 0.045;
+    const curZ = THREE.MathUtils.lerp(-23.0, 2.2, p);
+
+    b.root.position.set(curX, curY, curZ);
+    b.root.scale.setScalar(0.92 + swoop * 0.14);
+    b.root.rotation.set(
+      THREE.MathUtils.lerp(0.28, 0.04, swoop),
+      0,
+      (startX - passX) * 0.22 * (1 - swoop),
+    );
+
+    const flap = Math.sin(flapTimeSec * 22 + b.phaseOffset) * 0.74;
+    b.leftWingPivot.rotation.z = flap;
+    b.rightWingPivot.rotation.z = -flap;
+  };
+
   const setRideAnimTime = (animSec: number) => {
     if (!action) return;
     const wrapped =
@@ -205,17 +377,23 @@ export async function loadRollerCoasterRig(
     outPos: THREE.Vector3,
     outLookTarget: THREE.Vector3,
     outUp: THREE.Vector3,
+    leanX = 0,
+    duckY = 0,
   ) => {
     root.updateMatrixWorld(true);
     seatNode.getWorldPosition(_vehWorldPos);
     seatNode.getWorldQuaternion(_vehWorldQuat);
 
     _seatOffsetWorld
-      .copy(SEAT_EYE_LOCAL)
+      .set(SEAT_EYE_LOCAL.x + leanX, SEAT_EYE_LOCAL.y - duckY, SEAT_EYE_LOCAL.z)
       .multiplyScalar(0.78)
       .applyQuaternion(_vehWorldQuat);
     _lookOffsetWorld
-      .copy(SEAT_LOOK_LOCAL)
+      .set(
+        SEAT_LOOK_LOCAL.x + leanX * 0.55,
+        SEAT_LOOK_LOCAL.y - duckY * 0.65,
+        SEAT_LOOK_LOCAL.z,
+      )
       .multiplyScalar(0.78)
       .applyQuaternion(_vehWorldQuat);
 
@@ -255,6 +433,8 @@ export async function loadRollerCoasterRig(
     animDuration,
     setRideAnimTime,
     getSeatPoseInRoot,
+    updateClimbBird,
+    hideClimbBirds,
     dispose,
   };
 }

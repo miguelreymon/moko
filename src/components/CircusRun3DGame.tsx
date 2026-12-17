@@ -137,7 +137,7 @@ const ACT_DURATIONS: Record<CircusAct, number> = {
   BOSS_EXPLODE: 3.2,
   CANNON_LOAD: 4.2,
   CANNON_FLY: 10.6, // Extended aerial sky-ring flight!
-  OUTDOOR_MENAGERIE: 80.5, // Fairground tour + Knife Duel + Shooting Booth + Roller Coaster -> Trampoline!
+  OUTDOOR_MENAGERIE: 82.3, // Fairground tour + Knife Duel + Shooting Booth + Coaster Climb Birds -> Trampoline!
   TRAMPOLINE_LAUNCH: 35.0, // Completes early as soon as multi-jump bar hits 100% + mega-leap!
   SKY_TIGHTROPE: 16.5,
   ZIPLINE_FIREWORKS: 13.2,
@@ -251,6 +251,28 @@ const KNIFE_THROW_SEQUENCE: Array<{
     aimWorldX: 0.32,
     aimWorldY: 1.48,
     banner: '🗡️ ¡ÚLTIMO CUCHILLO! · ¡DERECHA!',
+    voice: '¡Derecha!',
+  },
+];
+
+const COASTER_BIRD_SEQUENCE: Array<{
+  cmd: 'LEFT' | 'DUCK' | 'RIGHT';
+  banner: string;
+  voice: string;
+}> = [
+  {
+    cmd: 'LEFT',
+    banner: '🐦 ¡PÁJARO DE FRENTE! · ¡IZQUIERDA!',
+    voice: '¡Cuidado, pájaro! ¡Izquierda!',
+  },
+  {
+    cmd: 'DUCK',
+    banner: '🐦 ¡PÁJARO BAJO! · ¡AGÁCHATE!',
+    voice: '¡Agáchate!',
+  },
+  {
+    cmd: 'RIGHT',
+    banner: '🐦 ¡OTRO PÁJARO! · ¡DERECHA!',
     voice: '¡Derecha!',
   },
 ];
@@ -1150,6 +1172,7 @@ export function CircusRun3DGame({
       canBoothRig.root.visible = false;
       canBoothRig.reset();
       if (rollerCoasterRig) {
+        rollerCoasterRig.hideClimbBirds();
         rollerCoasterRig.root.visible = false;
       }
       if (fruzerRig) {
@@ -2181,7 +2204,7 @@ export function CircusRun3DGame({
         const T_CAM_RESUME = 29.15;
         const T_BOOTH_START = 39.65; // Approach South-Central Plaza!
         const RUN_TO_COASTER_SEC = 8.2; // South-Central Booth -> Rear of Coaster Station (~94m)
-        const COASTER_RIDE_SEC = 15.8; // 1 full rail-locked circuit: fast climb, crest, 1.0x real plunge, hill & station return
+        const COASTER_RIDE_SEC = 17.6; // 1 full rail-locked circuit: 6.6s climb + 3 birds, crest, 1.0x real plunge, hill & station return
         const RUN_TO_TRAMP_SEC = 9.8; // Exit beside Coaster -> Clown Mouth -> Trampoline (~120m)
         const STOP_KNIFE_FRAC = 0.2305; // East Plaza (heading ~0°, total route 423.82m)
         const EXIT_ADVANCE_FRAC = 0.0139;
@@ -2352,9 +2375,11 @@ export function CircusRun3DGame({
             rollerCoasterRig.root.position.copy(_coasterScenePos);
             rollerCoasterRig.root.rotation.set(0, sceneCoasterYaw, 0);
             if (!isCoasterRide) {
+              rollerCoasterRig.hideClimbBirds();
               rollerCoasterRig.setRideAnimTime(8.85);
             }
           } else {
+            rollerCoasterRig.hideClimbBirds();
             rollerCoasterRig.root.visible = false;
           }
         }
@@ -2911,42 +2936,139 @@ export function CircusRun3DGame({
           }
 
           // Scrub continuously along the complete Vehiculo_5 rail circuit (8.85 -> 160.82 -> wraps seamlessly -> 8.85):
-          // smooth fast climb (4.8s), crest U-turn (1.8s), 1.0x gravity vertical drop (2.4s),
+          // steady climb with 3 bird-dodge events (6.6s), crest U-turn (1.8s), 1.0x gravity vertical drop (2.4s),
           // rail-locked bunny hill & braking (3.7s), and gentle station U-turn (1.8s) back facing North (-Z)!
           const dur = rollerCoasterRig.animDuration || 160.816;
           let animSec = 8.85;
           if (rideT < 0.65) {
             animSec = 8.85;
-          } else if (rideT < 5.45) {
-            const k = (rideT - 0.65) / 4.8;
-            const easeStart = k < 0.12 ? (k * k) / 0.12 : k;
-            animSec = THREE.MathUtils.lerp(8.85, 114.6, easeStart);
           } else if (rideT < 7.25) {
-            const k = (rideT - 5.45) / 1.8;
+            const k = (rideT - 0.65) / 6.6;
+            const easeStart = k < 0.10 ? (k * k) / 0.10 : k;
+            animSec = THREE.MathUtils.lerp(8.85, 114.6, easeStart);
+          } else if (rideT < 9.05) {
+            const k = (rideT - 7.25) / 1.8;
             animSec = THREE.MathUtils.lerp(114.6, 126.0, k);
-          } else if (rideT < 9.65) {
+          } else if (rideT < 11.45) {
             // Exact 1.0x natural gravity plunge (126.0 -> 128.4 in 2.4s)
-            const k = (rideT - 7.25) / 2.4;
+            const k = (rideT - 9.05) / 2.4;
             animSec = THREE.MathUtils.lerp(126.0, 128.4, k);
-          } else if (rideT < 13.35) {
+          } else if (rideT < 15.15) {
             // Smooth rail-locked glide over bunny hill into station entry (~10 m/s -> 5 m/s)
-            const k = (rideT - 9.65) / 3.7;
+            const k = (rideT - 11.45) / 3.7;
             const decel = k + 0.18 * k * (1 - k);
             animSec = THREE.MathUtils.lerp(128.4, dur, THREE.MathUtils.clamp(decel, 0, 1));
-          } else if (rideT < 15.15) {
+          } else if (rideT < 16.95) {
             // Gentle station turnaround curve back to the North-facing boarding dock (0.0 -> 8.85)
-            const k = (rideT - 13.35) / 1.8;
-            const smoothStop = k < 0.8 ? k + 0.12 * k * (1 - k) : THREE.MathUtils.lerp(0.8 + 0.12 * 0.16, 1.0, THREE.MathUtils.smoothstep(k, 0.8, 1.0));
+            const k = (rideT - 15.15) / 1.8;
+            const smoothStop =
+              k < 0.8
+                ? k + 0.12 * k * (1 - k)
+                : THREE.MathUtils.lerp(
+                    0.8 + 0.12 * 0.16,
+                    1.0,
+                    THREE.MathUtils.smoothstep(k, 0.8, 1.0),
+                  );
             animSec = dur + THREE.MathUtils.lerp(0, 8.85, THREE.MathUtils.clamp(smoothStop, 0, 1));
           } else {
             animSec = 8.85;
           }
 
-          if (rideT >= 5.45 && !triggeredEventsRef.current.has('fruzer-coaster-crest')) {
+          // 3 Bird-dodge events during the lift climb: LEFT -> DUCK -> RIGHT (2.10s per bird)
+          const BIRD_START_T = 0.85;
+          const BIRD_SLOT_SEC = 2.1;
+          const BIRD_END_T = BIRD_START_T + COASTER_BIRD_SEQUENCE.length * BIRD_SLOT_SEC; // 7.15s
+          let birdCue: CircusCue = 'NONE';
+          let cockpitLeanX = 0;
+          let cockpitDuckY = 0;
+          let cockpitRoll = 0;
+
+          if (rideT >= BIRD_START_T && rideT < BIRD_END_T) {
+            const climbElapsed = rideT - BIRD_START_T;
+            const bIdx = Math.min(
+              COASTER_BIRD_SEQUENCE.length - 1,
+              Math.floor(climbElapsed / BIRD_SLOT_SEC),
+            );
+            const slotT = climbElapsed - bIdx * BIRD_SLOT_SEC;
+            const slotFrac = THREE.MathUtils.clamp(slotT / BIRD_SLOT_SEC, 0, 1);
+            const step = COASTER_BIRD_SEQUENCE[bIdx];
+
+            const birdCueId = `coaster-bird-cue-${bIdx}`;
+            if (!triggeredEventsRef.current.has(birdCueId)) {
+              triggeredEventsRef.current.add(birdCueId);
+              laneIdx = 1;
+              duckTimer = 0;
+              setSpecialBanner(step.banner);
+              audioRef.current?.speak(step.voice, true);
+            }
+
+            if (isAuto && slotFrac >= 0.16 && slotFrac < 0.84) {
+              if (step.cmd === 'LEFT') {
+                laneIdx = 0;
+                duckTimer = 0;
+              } else if (step.cmd === 'RIGHT') {
+                laneIdx = 2;
+                duckTimer = 0;
+              } else {
+                laneIdx = 1;
+                duckTimer = Math.max(duckTimer, 0.9);
+              }
+            } else if (isAuto && slotFrac >= 0.86) {
+              laneIdx = 1;
+              duckTimer = 0;
+            }
+
+            for (let i = 0; i < COASTER_BIRD_SEQUENCE.length; i++) {
+              const showBird = i === bIdx && slotFrac >= 0.04 && slotFrac < 0.96;
+              const birdProg = showBird ? THREE.MathUtils.clamp((slotFrac - 0.04) / 0.92, 0, 1) : 0;
+              rollerCoasterRig.updateClimbBird(
+                i,
+                showBird,
+                birdProg,
+                COASTER_BIRD_SEQUENCE[i].cmd,
+                actT,
+              );
+            }
+
+            if (slotFrac >= 0.82) {
+              const resId = `coaster-bird-res-${bIdx}`;
+              if (!triggeredEventsRef.current.has(resId)) {
+                triggeredEventsRef.current.add(resId);
+                const dodged =
+                  isAuto ||
+                  (step.cmd === 'LEFT'
+                    ? laneIdx === 0
+                    : step.cmd === 'RIGHT'
+                      ? laneIdx === 2
+                      : duckTimer > 0);
+                registerResult(
+                  dodged,
+                  _coasterSeatWorld.x,
+                  _coasterSeatWorld.y + 0.2,
+                  _coasterSeatWorld.z - 0.6,
+                );
+              }
+            }
+
+            birdCue = slotFrac < 0.84 ? step.cmd : 'NONE';
+            cockpitLeanX = THREE.MathUtils.clamp(laneX / 2.5, -1, 1) * 0.32;
+            cockpitDuckY = duckTimer > 0 ? 0.3 : 0;
+            cockpitRoll = -cockpitLeanX * 0.26;
+          } else {
+            rollerCoasterRig.hideClimbBirds();
+            if (rideT >= BIRD_END_T && !triggeredEventsRef.current.has('fruzer-coaster-birds-done')) {
+              triggeredEventsRef.current.add('fruzer-coaster-birds-done');
+              laneIdx = 1;
+              duckTimer = 0;
+              setSpecialBanner(null);
+            }
+          }
+
+          if (rideT >= 7.25 && !triggeredEventsRef.current.has('fruzer-coaster-crest')) {
             triggeredEventsRef.current.add('fruzer-coaster-crest');
             setSpecialBanner('🎡 ¡ARRIBA DEL TODO! · ¡PREPÁRATE!');
           }
-          if (rideT >= 7.55 && !triggeredEventsRef.current.has('fruzer-coaster-drop')) {
+          if (rideT >= 9.35 && !triggeredEventsRef.current.has('fruzer-coaster-drop')) {
             triggeredEventsRef.current.add('fruzer-coaster-drop');
             triggerFlash('good', 220);
             cameraShake = 0.22;
@@ -2958,7 +3080,13 @@ export function CircusRun3DGame({
           }
 
           rollerCoasterRig.setRideAnimTime(animSec);
-          rollerCoasterRig.getSeatPoseInRoot(_coasterSeatLocal, _coasterLookLocal, _coasterUpLocal);
+          rollerCoasterRig.getSeatPoseInRoot(
+            _coasterSeatLocal,
+            _coasterLookLocal,
+            _coasterUpLocal,
+            cockpitLeanX,
+            cockpitDuckY,
+          );
           _coasterSeatWorld.copy(_coasterSeatLocal);
           rollerCoasterRig.root.localToWorld(_coasterSeatWorld);
           _coasterLookWorld.copy(_coasterLookLocal);
@@ -2991,7 +3119,7 @@ export function CircusRun3DGame({
             camTargetY = _coasterSeatWorld.y;
             camTargetZ = _coasterSeatWorld.z;
             _customLookTarget.copy(_coasterLookWorld);
-            if (rideT >= 7.55 && rideT < 9.95) {
+            if (rideT >= 9.35 && rideT < 11.75) {
               cameraShake = Math.max(cameraShake, 0.07);
             }
           }
@@ -3000,10 +3128,10 @@ export function CircusRun3DGame({
           useCustomCamUp = true;
           customLookTarget = _customLookTarget;
           wantCamYaw = 0;
-          targetFov = rideT >= 7.3 && rideT < 10.6 ? 78 : 74;
-          camRoll = 0;
+          targetFov = rideT >= 9.1 && rideT < 12.4 ? 78 : 74;
+          camRoll = cockpitRoll;
           curAltitudeM = Math.max(0, Math.round(_coasterSeatWorld.y - 1.2));
-          nextCue = 'NONE';
+          nextCue = birdCue;
         }
 
         // 2 Jumpable Circus Barrel Obstacles per stretch:
