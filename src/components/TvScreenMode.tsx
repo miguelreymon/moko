@@ -1353,6 +1353,18 @@ export function TvScreenMode({
                 playerCount={playerCount}
                 onPlayerCountChange={setPlayerCount}
                 onGameStateChange={handleGameStateChange}
+                initialCircusVariant="classic"
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'circus-bizarre-3d' ? (
+              <CircusRun3DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                initialCircusVariant="bizarre-corridor"
                 externalPaused={effectivePaused}
                 fullscreenLayout
               />

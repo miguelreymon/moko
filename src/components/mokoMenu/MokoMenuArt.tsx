@@ -261,6 +261,47 @@ export function MokoCardIllustration({ gameId }: { gameId: GameId }) {
     );
   }
 
+  if (gameId === 'circus-bizarre-3d') {
+    return (
+      <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">
+        <defs>
+          <linearGradient id="bizarreBg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#160D2B" />
+            <stop offset="65%" stopColor="#3B0764" />
+            <stop offset="100%" stopColor="#581C87" />
+          </linearGradient>
+        </defs>
+        <rect width="320" height="180" fill="url(#bizarreBg)" />
+        {/* Glowing Bizarre Transition Arches */}
+        <path d="M36,165 A124,124 0 0,1 284,165" fill="none" stroke="#A855F7" strokeWidth="10" />
+        <path d="M72,155 A88,88 0 0,1 248,155" fill="none" stroke="#FACC15" strokeWidth="6" strokeDasharray="8 10" />
+        {/* 3-Lane Velvet Carpet */}
+        <polygon points="56,180 124,96 196,96 264,180" fill="#7E1037" stroke="#FACC15" strokeWidth="4" />
+        <line x1="146" y1="96" x2="122" y2="180" stroke="#FDE047" strokeWidth="3" strokeDasharray="8 6" />
+        <line x1="174" y1="96" x2="198" y2="180" stroke="#FDE047" strokeWidth="3" strokeDasharray="8 6" />
+        {/* Blinking Marquee Bulbs */}
+        <circle cx="48" cy="128" r="5" fill="#FDE047" />
+        <circle cx="72" cy="82" r="5" fill="#F472B6" />
+        <circle cx="114" cy="52" r="5" fill="#22D3EE" />
+        <circle cx="206" cy="52" r="5" fill="#22D3EE" />
+        <circle cx="248" cy="82" r="5" fill="#F472B6" />
+        <circle cx="272" cy="128" r="5" fill="#FDE047" />
+        {/* Pomni Jester Silhouette */}
+        <g transform="translate(160, 74)">
+          <path d="M-24,-10 L-8,-32 L0,-16 L8,-32 L24,-10 Z" fill="#EF4444" stroke="#FACC15" strokeWidth="2" />
+          <circle cx="0" cy="0" r="17" fill="#FFFFFF" stroke="#0F172A" strokeWidth="2" />
+          <circle cx="-6" cy="-2" r="3" fill="#2563EB" />
+          <circle cx="6" cy="-2" r="3" fill="#EF4444" />
+          <path d="M-6,7 Q0,13 6,7" fill="none" stroke="#EF4444" strokeWidth="2.5" strokeLinecap="round" />
+        </g>
+        <rect x="12" y="12" width="124" height="22" rx="6" fill="#C026D3" stroke="#FACC15" strokeWidth="2" />
+        <text x="74" y="27" textAnchor="middle" fill="#FFFFFF" fontSize="10.5" fontWeight="900">
+          CIRCO BIZARRO 3D
+        </text>
+      </svg>
+    );
+  }
+
   if (gameId === 'action-fit-city') {
     return (
       <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">

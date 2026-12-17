@@ -94,6 +94,7 @@ export interface CircusOutdoorExtensions {
   outdoorObstacles: OutdoorObstacle[];
   trampoline: GiantTrampolineRig;
   skyTightrope: SkyTightropeRig;
+  setProceduralSceneryVisible: (show: boolean) => void;
   dispose: () => void;
 }
 
@@ -652,7 +653,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
   // ===========================================================================
   const skyRoot = new THREE.Group();
   skyRoot.visible = false;
-  const heightY = 28;
+  const heightY = 36;
   const farTowerZ = -62;
 
   const makeSkyTower = (zPos: number, isFinish: boolean): THREE.Group => {
@@ -840,6 +841,15 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     clouds,
   };
 
+  const setProceduralSceneryVisible = (show: boolean) => {
+    vastMeadow.visible = show;
+    exitTent.visible = show;
+    miniVista.visible = show;
+    for (const chunk of outdoorChunks) {
+      chunk.visible = show;
+    }
+  };
+
   return {
     pieBattle,
     outdoorRoot,
@@ -849,6 +859,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     outdoorObstacles,
     trampoline,
     skyTightrope,
+    setProceduralSceneryVisible,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

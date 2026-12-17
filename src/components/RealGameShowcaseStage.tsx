@@ -268,6 +268,18 @@ export function RealGameShowcaseStage({
             telemetryP2={null}
             playerCount={playerCount}
             onPlayerCountChange={setPlayerCount}
+            initialCircusVariant="classic"
+            fullscreenLayout
+          />
+        );
+      case 'circus-bizarre-3d':
+        return (
+          <CircusRun3DGame
+            telemetryP1={demoTelemetry}
+            telemetryP2={null}
+            playerCount={playerCount}
+            onPlayerCountChange={setPlayerCount}
+            initialCircusVariant="bizarre-corridor"
             fullscreenLayout
           />
         );

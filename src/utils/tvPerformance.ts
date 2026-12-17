@@ -22,6 +22,14 @@ const SOFTWARE_GL_RE = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
 const LOW_END_TV_GPU_RE =
   /Mali-4|Mali-T|Mali-G31|Mali-G51|Mali-G52|Mali-G57|Mali-G610|PowerVR|VideoCore|Vivante|Imagination|IMG |BXS-|MediaTek|Realtek|Adreno \(TM\) [345]/i;
 
+export function getAutoDefaultGraphicsQuality(): GraphicsQualityMode {
+  const { isSoftwareGl, isLowEndGpu } = probeWebGlRenderer();
+  if (isSmartTvBrowser() || isSoftwareGl || isLowEndGpu) {
+    return 'toon-ink';
+  }
+  return 'ultra-pbr';
+}
+
 export function getGraphicsQuality(): GraphicsQualityMode {
   try {
     const raw =
@@ -29,11 +37,11 @@ export function getGraphicsQuality(): GraphicsQualityMode {
         ? localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY)
         : null;
     if (raw === 'ultra-pbr') return 'ultra-pbr';
+    if (raw === 'toon-ink') return 'toon-ink';
   } catch {
     // Ignore storage access errors on locked-down TV browsers
   }
-  // Default across all games: fast cartoon Toon + Ink mode for smooth Smart TV performance
-  return 'toon-ink';
+  return getAutoDefaultGraphicsQuality();
 }
 
 export function setGraphicsQuality(mode: GraphicsQualityMode): void {
@@ -166,6 +174,9 @@ export interface ThreeRenderConfig {
   shadows: boolean;
   useEnvMap: boolean;
   useACES: boolean;
+  bloom: boolean;
+  msaaSamples: number;
+  anisotropy: number;
   maxInternalWidth: number;
   maxInternalHeight: number;
 }
@@ -183,10 +194,13 @@ export function getThreeRenderConfig(): ThreeRenderConfig {
     isSoftwareGl,
     isTv,
     antialias: !useLightGpuProfile,
-    pixelRatio: useLightGpuProfile ? 1 : Math.min(rawDpr, 2),
+    pixelRatio: useLightGpuProfile ? 1 : Math.min(Math.max(rawDpr, 1.25), 1.5),
     shadows: !useLightGpuProfile,
     useEnvMap: !useLightGpuProfile,
     useACES: !useLightGpuProfile,
+    bloom: !useLightGpuProfile,
+    msaaSamples: useLightGpuProfile ? 0 : 2,
+    anisotropy: useLightGpuProfile ? 2 : 16,
     maxInternalWidth: isTv || isSoftwareGl || isLowEndGpu ? 1280 : useLightGpuProfile ? 1920 : 3840,
     maxInternalHeight: isTv || isSoftwareGl || isLowEndGpu ? 720 : useLightGpuProfile ? 1080 : 2160,
   };
@@ -195,7 +209,7 @@ export function getThreeRenderConfig(): ThreeRenderConfig {
 export function getMaxTextureAnisotropy(renderer: THREE.WebGLRenderer): number {
   return getPerformanceTier() === 'tv-low'
     ? 1
-    : Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    : Math.min(16, renderer.capabilities.getMaxAnisotropy());
 }
 
 /**

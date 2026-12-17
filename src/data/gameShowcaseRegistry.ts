@@ -76,6 +76,17 @@ const ARCHETYPE_BY_GAME: Partial<Record<GameId, Omit<ShowcaseGamePreset, 'id' | 
     secondaryActionLabel: '⬇️ Trapecio',
     summary: 'Carrera en 1ª persona por el Gran Circo con Payaso Gigante delante y giros 180° sorpresa atrás.',
   },
+  'circus-bizarre-3d': {
+    archetype: 'runner-clouds',
+    primaryHex: '#C026D3',
+    secondaryHex: '#FACC15',
+    skyHex: '#160D2B',
+    floorHex: '#7E1037',
+    accentHex: '#22D3EE',
+    actionLabel: '⬆️ ¡Saltar Aro!',
+    secondaryActionLabel: '🌀 Recorrido 3D',
+    summary: 'Recorrido de 1:30 por dentro del Circo Bizarro clonado con bombillas parpadeantes, Pomni gigante y cañón.',
+  },
   'huida-jurasica-jungla': {
     archetype: 'runner-jungle-trex',
     primaryHex: '#0EA5E9',

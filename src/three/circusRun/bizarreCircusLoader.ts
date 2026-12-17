@@ -1,25 +1,335 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { freezeStaticHierarchy } from '../../utils/tvPerformance';
+
+export interface BizarreCorridorRig {
+  root: THREE.Group;
+  chunks: THREE.Group[];
+  chunkLength: number;
+  updateBulbs: (timeSec: number) => void;
+}
 
 export interface BizarreCircusEnvRig {
   root: THREE.Group;
   modelRoot: THREE.Object3D;
+  corridor: BizarreCorridorRig;
   eyeHeight: number;
   arenaRadius: number;
+  updateBulbs: (timeSec: number) => void;
   dispose: () => void;
+}
+
+interface BulbAnimEntry {
+  mat: THREE.MeshBasicMaterial;
+  baseColor: THREE.Color;
+  phaseOffset: number;
+  speed: number;
+}
+
+function configureEnvMaterial(
+  m: THREE.Material,
+  lowMemoryMode: boolean,
+  anisotropy: number,
+  bulbEntries: BulbAnimEntry[],
+  seenMats: Set<THREE.Material>,
+): void {
+  if (seenMats.has(m)) return;
+  seenMats.add(m);
+
+  const basic = m as THREE.MeshBasicMaterial;
+  if (basic.map) {
+    basic.map.colorSpace = THREE.SRGBColorSpace;
+    basic.map.generateMipmaps = true;
+    basic.map.minFilter = THREE.LinearMipmapLinearFilter;
+    basic.map.magFilter = THREE.LinearFilter;
+    basic.map.anisotropy = lowMemoryMode ? Math.min(2, anisotropy) : anisotropy;
+    basic.map.needsUpdate = true;
+  }
+
+  // Ensure double-sided visibility where thin tent drapes/planes might be viewed from inside
+  const lowerName = (m.name || '').toLowerCase();
+  if (lowerName.includes('plane') || lowerName.includes('diffuse')) {
+    m.side = THREE.DoubleSide;
+  }
+
+  // Register flashing bulb & lit materials for cinematic Bloom glow & blinking animation
+  if (
+    lowerName.includes('flashing_bulb') ||
+    lowerName.includes('bizarre_flicker') ||
+    lowerName === 'lit' ||
+    lowerName.endsWith('_lit')
+  ) {
+    if ('color' in basic && basic.color) {
+      // Allow HDR brightness above 1.0 in Ultra mode so UnrealBloomPass catches the bulbs
+      if (!lowMemoryMode) {
+        basic.toneMapped = false;
+      }
+      bulbEntries.push({
+        mat: basic,
+        baseColor: basic.color.clone(),
+        phaseOffset: lowerName.includes('2') ? Math.PI : 0,
+        speed: lowerName.includes('flicker') ? 7.5 : 4.2,
+      });
+    }
+  }
+}
+
+/**
+ * Slices a static mesh's BufferGeometry in normalized arena space so that:
+ * 1) Anything outside [-halfLen, +halfLen] along Z is trimmed off (seamless corridor tiling).
+ * 2) Anything inside the central running tunnel (|x| < tunnelHalfW, 0.35 < y < tunnelHeight)
+ *    is opened up so the camera & player can run straight through the Bizarre Circus!
+ */
+function openCorridorMeshGeometry(
+  geometry: THREE.BufferGeometry,
+  worldMatrix: THREE.Matrix4,
+  halfLen: number,
+  tunnelHalfW: number,
+  tunnelHeight: number,
+): THREE.BufferGeometry | null {
+  const posAttr = geometry.getAttribute('position');
+  if (!posAttr) return geometry;
+
+  const index = geometry.getIndex();
+  const triCount = index ? Math.floor(index.count / 3) : Math.floor(posAttr.count / 3);
+  if (triCount === 0) return null;
+
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+
+  const keptIndices: number[] = [];
+  let droppedAny = false;
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+
+    v0.fromBufferAttribute(posAttr, i0).applyMatrix4(worldMatrix);
+    v1.fromBufferAttribute(posAttr, i1).applyMatrix4(worldMatrix);
+    v2.fromBufferAttribute(posAttr, i2).applyMatrix4(worldMatrix);
+
+    const cx = (v0.x + v1.x + v2.x) / 3;
+    const cy = (v0.y + v1.y + v2.y) / 3;
+    const cz = (v0.z + v1.z + v2.z) / 3;
+
+    // 1. Trim ends outside [-halfLen, +halfLen] unless it's a huge ground base quad centered inside
+    const allOutPosZ = v0.z > halfLen + 0.5 && v1.z > halfLen + 0.5 && v2.z > halfLen + 0.5;
+    const allOutNegZ = v0.z < -halfLen - 0.5 && v1.z < -halfLen - 0.5 && v2.z < -halfLen - 0.5;
+    const isGroundPlane = cy <= 0.35 && Math.max(v0.y, v1.y, v2.y) <= 0.55;
+
+    if (!isGroundPlane && (allOutPosZ || allOutNegZ || Math.abs(cz) > halfLen + 0.8)) {
+      droppedAny = true;
+      continue;
+    }
+
+    // 2. Open front & back doors + keep central running lane clear of walls/booths/props
+    const insideTunnelX =
+      Math.abs(cx) < tunnelHalfW ||
+      (Math.min(v0.x, v1.x, v2.x) < 1.8 && Math.max(v0.x, v1.x, v2.x) > -1.8);
+    const insideTunnelY = cy > 0.35 && cy < tunnelHeight;
+    if (!isGroundPlane && insideTunnelX && insideTunnelY) {
+      droppedAny = true;
+      continue;
+    }
+
+    keptIndices.push(i0, i1, i2);
+  }
+
+  if (keptIndices.length === 0) return null;
+  if (!droppedAny) return geometry;
+
+  const cloned = geometry.clone();
+  cloned.setIndex(keptIndices);
+  cloned.computeBoundingBox();
+  cloned.computeBoundingSphere();
+  return cloned;
+}
+
+function buildCorridorRunnerDecor(
+  chunkLength: number,
+  lowMemoryMode: boolean,
+  ownedGeos: THREE.BufferGeometry[],
+  ownedMats: THREE.Material[],
+): {
+  decorRoot: THREE.Group;
+  archBulbMats: Array<{ mat: THREE.MeshBasicMaterial; phase: number; baseHex: number }>;
+} {
+  const decorRoot = new THREE.Group();
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    ownedGeos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    ownedMats.push(m);
+    return m;
+  };
+
+  // 1. Alfombra de 3 carriles (velvet crimson + gold edges + glowing lane lines)
+  const carpetMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7e1037,
+      roughness: 0.72,
+      metalness: 0.08,
+    }),
+  );
+  const carpetBorderMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.35,
+      metalness: 0.45,
+      emissive: new THREE.Color(0x92400e),
+      emissiveIntensity: 0.35,
+    }),
+  );
+  const laneStripeMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      toneMapped: lowMemoryMode,
+    }),
+  );
+
+  const carpetMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(8.4, 0.06, chunkLength)),
+    carpetMat,
+  );
+  carpetMesh.position.set(0, 0.03, 0);
+  carpetMesh.userData.__noOutline = true;
+  decorRoot.add(carpetMesh);
+
+  const borderGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.08, chunkLength));
+  for (const sx of [-4.22, 4.22]) {
+    const border = new THREE.Mesh(borderGeo, carpetBorderMat);
+    border.position.set(sx, 0.04, 0);
+    border.userData.__noOutline = true;
+    decorRoot.add(border);
+  }
+
+  // 3-lane dashed golden dividers at x = -1.35 & +1.35
+  const dashGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.04, 3.6));
+  const dashCount = Math.max(4, Math.floor(chunkLength / 7));
+  for (let d = 0; d < dashCount; d++) {
+    const zPos = -chunkLength * 0.5 + (d + 0.5) * (chunkLength / dashCount);
+    for (const lx of [-1.35, 1.35]) {
+      const dash = new THREE.Mesh(dashGeo, laneStripeMat);
+      dash.position.set(lx, 0.065, zPos);
+      dash.userData.__noOutline = true;
+      decorRoot.add(dash);
+    }
+  }
+
+  // Side blinking carpet guide bulbs
+  const archBulbMats: Array<{ mat: THREE.MeshBasicMaterial; phase: number; baseHex: number }> = [];
+  const bulbPalette = [0xfef08a, 0xf472b6, 0x22d3ee, 0xfb923c];
+  for (let i = 0; i < bulbPalette.length; i++) {
+    const bMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: bulbPalette[i],
+        toneMapped: lowMemoryMode,
+      }),
+    );
+    archBulbMats.push({ mat: bMat, phase: i * (Math.PI * 0.5), baseHex: bulbPalette[i] });
+  }
+
+  const sideBulbGeo = trackGeo(new THREE.SphereGeometry(0.18, lowMemoryMode ? 6 : 10, lowMemoryMode ? 5 : 8));
+  const sideBulbCount = lowMemoryMode ? 6 : 10;
+  for (let i = 0; i < sideBulbCount; i++) {
+    const bz = -chunkLength * 0.5 + (i + 0.5) * (chunkLength / sideBulbCount);
+    for (const sx of [-4.45, 4.45]) {
+      const bulb = new THREE.Mesh(sideBulbGeo, archBulbMats[(i + (sx > 0 ? 1 : 0)) % archBulbMats.length].mat);
+      bulb.position.set(sx, 0.24, bz);
+      bulb.userData.__noOutline = true;
+      decorRoot.add(bulb);
+    }
+  }
+
+  // 2. Arco de transición al final del chunk (z = -chunkLength * 0.5)
+  const archGroup = new THREE.Group();
+  archGroup.position.set(0, 0, -chunkLength * 0.5);
+
+  const pillarMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b0764,
+      roughness: 0.4,
+      metalness: 0.35,
+    }),
+  );
+  const goldTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.28,
+      metalness: 0.65,
+    }),
+  );
+
+  const pillarGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.54, 9.2, lowMemoryMode ? 8 : 14));
+  const ringCollarGeo = trackGeo(new THREE.TorusGeometry(0.58, 0.14, 6, 14));
+
+  for (const sx of [-5.2, 5.2]) {
+    const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+    pillar.position.set(sx, 4.6, 0);
+    pillar.userData.__noOutline = true;
+    archGroup.add(pillar);
+
+    for (const py of [1.2, 5.0, 8.6]) {
+      const collar = new THREE.Mesh(ringCollarGeo, goldTrimMat);
+      collar.rotation.x = Math.PI * 0.5;
+      collar.position.set(sx, py, 0);
+      collar.userData.__noOutline = true;
+      archGroup.add(collar);
+    }
+  }
+
+  // Overhead curved marquee arch spanning across the 3-lane corridor
+  const archSpanGeo = trackGeo(
+    new THREE.TorusGeometry(5.35, 0.45, lowMemoryMode ? 8 : 12, lowMemoryMode ? 18 : 28, Math.PI),
+  );
+  const archSpan = new THREE.Mesh(archSpanGeo, pillarMat);
+  archSpan.position.set(0, 8.5, 0);
+  archSpan.userData.__noOutline = true;
+  archGroup.add(archSpan);
+
+  const archInnerTrimGeo = trackGeo(
+    new THREE.TorusGeometry(4.88, 0.14, 6, lowMemoryMode ? 18 : 28, Math.PI),
+  );
+  const archInnerTrim = new THREE.Mesh(archInnerTrimGeo, goldTrimMat);
+  archInnerTrim.position.set(0, 8.5, 0.25);
+  archInnerTrim.userData.__noOutline = true;
+  archGroup.add(archInnerTrim);
+
+  // Blinking marquee bulbs lining the transition arch
+  const archBulbGeo = trackGeo(new THREE.SphereGeometry(0.24, lowMemoryMode ? 6 : 10, lowMemoryMode ? 5 : 8));
+  const archBulbCount = lowMemoryMode ? 9 : 13;
+  for (let b = 0; b < archBulbCount; b++) {
+    const theta = (b / (archBulbCount - 1)) * Math.PI;
+    const bx = Math.cos(theta) * 5.35;
+    const by = 8.5 + Math.sin(theta) * 5.35;
+    const bMesh = new THREE.Mesh(archBulbGeo, archBulbMats[b % archBulbMats.length].mat);
+    bMesh.position.set(bx, by, 0.48);
+    bMesh.userData.__noOutline = true;
+    archGroup.add(bMesh);
+  }
+
+  decorRoot.add(archGroup);
+  return { decorRoot, archBulbMats };
 }
 
 /**
  * Loads public/bizzare_circus_environment.glb, preserves its stylized KHR_materials_unlit look,
  * normalizes its Sketchfab FBX coordinate scale so the arena floor center sits cleanly at (0, 0, 0),
- * and disables frustum culling on skinned meshes so giant animated circus hands never pop out.
+ * and also builds a cloned, front/back-opened looping corridor with blinking bulbs,
+ * transition arches & 3-lane carpet for the dedicated "Circo Bizarro 3D · Recorrido" mode.
  */
 export async function loadBizarreCircusEnvironment(options: {
   lowMemoryMode: boolean;
   targetArenaSpan?: number;
+  anisotropy?: number;
   signal?: AbortSignal;
 }): Promise<BizarreCircusEnvRig> {
   const targetSpan = options.targetArenaSpan ?? 68;
+  const targetAnisotropy = options.lowMemoryMode ? 1 : Math.max(1, options.anisotropy ?? 16);
   const loader = new GLTFLoader();
   const gltf = await loader.loadAsync('/bizzare_circus_environment.glb');
 
@@ -30,6 +340,8 @@ export async function loadBizarreCircusEnvironment(options: {
 
   const root = new THREE.Group();
   const model = gltf.scene;
+  const bulbEntries: BulbAnimEntry[] = [];
+  const seenMats = new Set<THREE.Material>();
 
   model.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
@@ -43,20 +355,7 @@ export async function loadBizarreCircusEnvironment(options: {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (!m) continue;
-        const basic = m as THREE.MeshBasicMaterial;
-        if (basic.map) {
-          basic.map.colorSpace = THREE.SRGBColorSpace;
-          if (options.lowMemoryMode) {
-            basic.map.generateMipmaps = false;
-            basic.map.minFilter = THREE.LinearFilter;
-            basic.map.magFilter = THREE.LinearFilter;
-          }
-          basic.map.needsUpdate = true;
-        }
-        // Ensure double-sided visibility where thin tent drapes/planes might be viewed from inside
-        if (m.name?.toLowerCase().includes('plane') || m.name?.toLowerCase().includes('diffuse')) {
-          m.side = THREE.DoubleSide;
-        }
+        configureEnvMaterial(m, options.lowMemoryMode, targetAnisotropy, bulbEntries, seenMats);
       }
     }
   });
@@ -99,12 +398,143 @@ export async function loadBizarreCircusEnvironment(options: {
   root.add(model);
   root.visible = false;
 
+  // ---------------------------------------------------------------------------
+  // Build Cloned Bizarre Circus Corridor ("Circo Bizarro 3D · Recorrido")
+  // Opens front & back along Z, clones into looping chunks with transition arches,
+  // blinking bulbs & a crisp 3-lane circus carpet!
+  // ---------------------------------------------------------------------------
+  const corridorRoot = new THREE.Group();
+  corridorRoot.visible = false;
+
+  const corridorOwnedGeos: THREE.BufferGeometry[] = [];
+  const corridorOwnedMats: THREE.Material[] = [];
+
+  const corridorChunkLength = 46;
+  const halfLen = corridorChunkLength * 0.5;
+  const tunnelHalfW = 4.9;
+  const tunnelHeight = 9.0;
+
+  // Clone template once using SkeletonUtils so SkinnedMeshes (giant circus hands) remain valid
+  model.updateMatrixWorld(true);
+  const corridorTemplate = SkeletonUtils.clone(model);
+  corridorTemplate.updateMatrixWorld(true);
+
+  const toRemove: THREE.Object3D[] = [];
+  corridorTemplate.traverse((obj) => {
+    if (obj instanceof THREE.SkinnedMesh) {
+      obj.frustumCulled = false;
+      obj.userData.__noOutline = true;
+      // Keep giant circus hands off the center running lanes so you run right between them
+      const box = new THREE.Box3().setFromObject(obj);
+      if (!box.isEmpty()) {
+        const c = new THREE.Vector3();
+        box.getCenter(c);
+        if (Math.abs(c.z) > halfLen + 2) {
+          toRemove.push(obj);
+        } else if (box.min.x < tunnelHalfW && box.max.x > -tunnelHalfW) {
+          // Shift side-ways if overlapping the 3-lane carpet
+          obj.position.x += c.x >= 0 ? 5.8 : -5.8;
+        }
+      }
+      return;
+    }
+
+    if (obj instanceof THREE.Mesh) {
+      obj.userData.__noOutline = true;
+      const sliced = openCorridorMeshGeometry(
+        obj.geometry,
+        obj.matrixWorld,
+        halfLen,
+        tunnelHalfW,
+        tunnelHeight,
+      );
+      if (!sliced) {
+        toRemove.push(obj);
+      } else if (sliced !== obj.geometry) {
+        corridorOwnedGeos.push(sliced);
+        obj.geometry = sliced;
+      }
+    }
+  });
+  for (const r of toRemove) {
+    r.parent?.remove(r);
+  }
+
+  const { decorRoot: sharedDecorTemplate, archBulbMats } = buildCorridorRunnerDecor(
+    corridorChunkLength,
+    options.lowMemoryMode,
+    corridorOwnedGeos,
+    corridorOwnedMats,
+  );
+
+  const numChunks = options.lowMemoryMode ? 3 : 4;
+  const corridorChunks: THREE.Group[] = [];
+
+  for (let i = 0; i < numChunks; i++) {
+    const chunk = new THREE.Group();
+    chunk.position.set(0, 0, -i * corridorChunkLength);
+
+    const envClone = i === 0 ? corridorTemplate : SkeletonUtils.clone(corridorTemplate);
+    chunk.add(envClone);
+
+    const decorClone = i === 0 ? sharedDecorTemplate : sharedDecorTemplate.clone();
+    chunk.add(decorClone);
+
+    // Freeze static non-skinned meshes for optimal Smart TV + 4K CPU efficiency
+    chunk.traverse((child) => {
+      if (child instanceof THREE.Mesh && !(child instanceof THREE.SkinnedMesh)) {
+        child.userData.__noOutline = true;
+      }
+    });
+    freezeStaticHierarchy(chunk, true);
+    // Keep skinned meshes dynamic
+    chunk.traverse((child) => {
+      if (child instanceof THREE.SkinnedMesh || child instanceof THREE.Bone) {
+        child.matrixAutoUpdate = true;
+      }
+    });
+
+    corridorRoot.add(chunk);
+    corridorChunks.push(chunk);
+  }
+
+  const tmpColor = new THREE.Color();
+  const updateBulbs = (timeSec: number) => {
+    const ultraBoost = options.lowMemoryMode ? 1.0 : 1.45;
+    for (let i = 0; i < bulbEntries.length; i++) {
+      const entry = bulbEntries[i];
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * entry.speed + entry.phaseOffset);
+      const gain = THREE.MathUtils.lerp(0.32, 1.15 * ultraBoost, pulse);
+      tmpColor.copy(entry.baseColor).multiplyScalar(gain);
+      entry.mat.color.copy(tmpColor);
+    }
+    for (let i = 0; i < archBulbMats.length; i++) {
+      const ab = archBulbMats[i];
+      const wave = 0.5 + 0.5 * Math.sin(timeSec * 5.2 + ab.phase);
+      const gain = THREE.MathUtils.lerp(0.35, 1.25 * ultraBoost, wave > 0.45 ? 1 : 0.25);
+      tmpColor.setHex(ab.baseHex).multiplyScalar(gain);
+      ab.mat.color.copy(tmpColor);
+    }
+  };
+
   return {
     root,
     modelRoot: model,
+    corridor: {
+      root: corridorRoot,
+      chunks: corridorChunks,
+      chunkLength: corridorChunkLength,
+      updateBulbs,
+    },
     eyeHeight: 4.2,
     arenaRadius,
-    dispose: () => disposeTree(root),
+    updateBulbs,
+    dispose: () => {
+      corridorOwnedGeos.forEach((g) => g.dispose());
+      corridorOwnedMats.forEach((m) => m.dispose());
+      disposeTree(corridorRoot);
+      disposeTree(root);
+    },
   };
 }
 

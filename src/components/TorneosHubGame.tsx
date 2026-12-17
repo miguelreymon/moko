@@ -259,6 +259,8 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'jump-contest', label: 'Concurso Saltos' },
   ],
   aventuras: [
+    { id: 'circus-bizarre-3d', label: 'Circo Bizarro 3D' },
+    { id: 'circus-run-3d', label: 'Gran Circo 3D' },
     { id: 'moko-remo', label: 'Moko Remo Canoas' },
     { id: 'moko-laberinto', label: 'Laberinto Moko 3D' },
     { id: 'huida-jurasica-jungla', label: 'Templo Jungla' },

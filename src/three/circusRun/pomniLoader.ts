@@ -78,12 +78,15 @@ function downscaleTextureIfNeeded(
 export async function loadPomniBossModel(options: {
   lowMemoryMode: boolean;
   targetHeight?: number;
+  anisotropy?: number;
   signal?: AbortSignal;
 }): Promise<PomniBossRig> {
   const targetHeight = options.targetHeight ?? 11.5;
-  const maxTexDim = options.lowMemoryMode ? 512 : 1024;
-  const disableMipmaps = options.lowMemoryMode || isToonInkQuality();
   const useToon = isToonInkQuality();
+  const isUltraQuality = !options.lowMemoryMode && !useToon;
+  const maxTexDim = options.lowMemoryMode ? 512 : isUltraQuality ? Infinity : 1024;
+  const disableMipmaps = options.lowMemoryMode || useToon;
+  const targetAnisotropy = isUltraQuality ? Math.max(1, options.anisotropy ?? 16) : 1;
 
   const loader = new GLTFLoader();
   const gltf = await loader.loadAsync('/pomni.glb');
@@ -96,9 +99,20 @@ export async function loadPomniBossModel(options: {
   const root = new THREE.Group();
   const model = gltf.scene;
 
-  // Optimize materials & downscale oversized embedded PNGs (e.g. 2900x2800 ojos) for Smart TV safety
+  // Optimize materials & downscale oversized embedded PNGs only on Smart TV / Toon mode;
+  // in YouTube Ultra 4K mode keep 100% original textures, mipmaps & max anisotropic filtering.
   const processedMats = new Map<THREE.Material, THREE.Material>();
   const bonesByName = new Map<string, THREE.Bone>();
+
+  const configureUltraTexture = (tex: THREE.Texture | null | undefined, isColor: boolean) => {
+    if (!tex) return;
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = targetAnisotropy;
+    tex.needsUpdate = true;
+  };
 
   model.traverse((obj) => {
     if (obj instanceof THREE.Bone) {
@@ -107,8 +121,8 @@ export async function loadPomniBossModel(options: {
 
     if (obj instanceof THREE.Mesh) {
       obj.frustumCulled = false; // Prevent SkinnedMesh culling pops when animated
-      obj.castShadow = false;
-      obj.receiveShadow = false;
+      obj.castShadow = isUltraQuality;
+      obj.receiveShadow = isUltraQuality;
       obj.userData.__noOutline = true;
 
       const convertMat = (m: THREE.Material): THREE.Material => {
@@ -118,12 +132,23 @@ export async function loadPomniBossModel(options: {
         const std = m as THREE.MeshStandardMaterial;
         let nextMap = std.map ?? null;
         if (nextMap) {
-          nextMap = downscaleTextureIfNeeded(nextMap, maxTexDim, disableMipmaps);
-          nextMap.colorSpace = THREE.SRGBColorSpace;
+          if (isUltraQuality) {
+            configureUltraTexture(nextMap, true);
+          } else {
+            nextMap = downscaleTextureIfNeeded(nextMap, maxTexDim, disableMipmaps);
+            nextMap.colorSpace = THREE.SRGBColorSpace;
+          }
         }
 
-        // Release heavy extra PBR maps on TV / Toon mode
-        if (options.lowMemoryMode || useToon) {
+        // Keep full PBR maps with 16x anisotropy in Ultra 4K; release extra PBR maps on TV / Toon mode
+        if (isUltraQuality) {
+          configureUltraTexture(std.normalMap, false);
+          configureUltraTexture(std.roughnessMap, false);
+          configureUltraTexture(std.metalnessMap, false);
+          configureUltraTexture(std.aoMap, false);
+          configureUltraTexture(std.bumpMap, false);
+          configureUltraTexture(std.emissiveMap, true);
+        } else {
           const extraKeys: Array<keyof THREE.MeshStandardMaterial> = [
             'normalMap',
             'roughnessMap',

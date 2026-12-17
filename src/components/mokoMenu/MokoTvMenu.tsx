@@ -903,8 +903,8 @@ export function MokoTvMenu({
                   }`}
                 />
                 {graphicsQuality === 'toon-ink'
-                  ? 'Calidad 3D: Toon + Ink (TV Fluido)'
-                  : 'Calidad 3D: Ultra PBR (PC)'}
+                  ? 'Calidad 3D: Modo Smart TV (Ligero)'
+                  : 'Calidad 3D: YouTube Ultra 4K (Máxima Calidad)'}
               </button>
             </div>
 
@@ -1454,7 +1454,7 @@ export function MokoTvMenu({
                 className="text-left rounded-3xl border-4 border-[#EF4444] bg-gradient-to-b from-red-100 to-amber-100 hover:brightness-105 p-5 shadow-[0_6px_0_#991B1B] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
               >
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EF4444] text-white text-[11px] font-extrabold">
-                  NUEVO MVP · 1.ª PERSONA + GIRO 180°
+                  CARPA CLÁSICA · 1.ª PERSONA + GIRO 180°
                 </span>
                 <div className="font-display text-xl font-extrabold text-slate-900">
                   🎪 El Gran Circo Loco 3D
@@ -1464,6 +1464,28 @@ export function MokoTvMenu({
                 </p>
                 <div className="pt-1 font-display font-extrabold text-sm text-[#B91C1C]">
                   ¡Entrar al Gran Circo! →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('circus-bizarre-3d');
+                }}
+                className="text-left rounded-3xl border-4 border-[#A855F7] bg-gradient-to-b from-purple-950 via-fuchsia-950 to-slate-900 hover:brightness-110 p-5 shadow-[0_6px_0_#581C87] transition-transform hover:scale-[1.02] cursor-pointer space-y-2 text-white"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-fuchsia-500 text-white text-[11px] font-extrabold">
+                  NUEVO MODO · RECORRIDO CLONADO
+                </span>
+                <div className="font-display text-xl font-extrabold text-white">
+                  🌀 Circo Bizarro 3D · Recorrido
+                </div>
+                <p className="text-xs text-purple-100 leading-relaxed">
+                  Corre 1:30 por dentro del Circo Bizarro clonado con bombillas parpadeantes, arcos y alfombra de 3 carriles.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-yellow-300">
+                  ¡Correr por el Circo Bizarro! →
                 </div>
               </button>
 

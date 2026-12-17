@@ -555,6 +555,17 @@ export function SingleScreenMode({
             </button>
             <button
               type="button"
+              onClick={() => switchGameClean('circus-bizarre-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'circus-bizarre-3d'
+                  ? 'bg-fuchsia-500 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🌀 Circo Bizarro 3D
+            </button>
+            <button
+              type="button"
               onClick={() => switchGameClean('huida-jurasica')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeGame === 'huida-jurasica'
@@ -1210,6 +1221,16 @@ export function SingleScreenMode({
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}
                   onGameStateChange={handleGameStateChange}
+                  initialCircusVariant="classic"
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'circus-bizarre-3d' ? (
+                <CircusRun3DGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
+                  initialCircusVariant="bizarre-corridor"
                   fullscreenLayout={isFullscreenPlay}
                 />
               ) : activeGame === 'huida-jurasica' ? (
