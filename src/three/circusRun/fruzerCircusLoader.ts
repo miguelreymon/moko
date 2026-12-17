@@ -209,7 +209,8 @@ const TRANSLUCENT_RE = /(glass_01|crystalball|water)/i;
 const TINY_CLUTTER_RE =
   /(milk_bottle|can_toss_can|baseball|tennis_ball|ring_toss_ring|ticket_0|cobwebs|spiderweb)/i;
 const LANDMARK_KEEP_RE =
-  /(ferris_wheel|merry_go_round|swinging|tent_large|tent_01|background_card|ground|road|entrance|bouncy_castle|truck_food|bumper_car|teacup|wagon_|carnival_train|lamp_post)/i;
+  /(ferris_wheel|merry_go_round|swinging|tent_large|tent_01|ground|road|entrance|bouncy_castle|truck_food|bumper_car|teacup|wagon_|carnival_train|lamp_post)/i;
+const SKY_CARD_RE = /(background_card|trees?_background)/i;
 
 function resolveFruzerTextureUrl(rawUrl: string): string {
   if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
@@ -217,7 +218,7 @@ function resolveFruzerTextureUrl(rawUrl: string): string {
   }
   const normalized = rawUrl.replace(/\\/g, '/');
   const fileName = normalized.split('/').pop() || normalized;
-  return `/chicken-gun-fruzer-circus/textures/${encodeURIComponent(fileName)}`;
+  return `/chicken-gun-fruzer-circus/textures/${encodeURIComponent(fileName)}?v=moko4`;
 }
 
 function downscaleOversizedTextureIfNeeded(tex: THREE.Texture, maxDim: number): void {
@@ -242,13 +243,110 @@ function downscaleOversizedTextureIfNeeded(tex: THREE.Texture, maxDim: number): 
   tex.image = canvas;
 }
 
+function patchCarnivalSignsOnTexture(tex: THREE.Texture, lowMemoryMode: boolean): void {
+  const img = tex.image as
+    | (CanvasImageSource & {
+        width?: number;
+        height?: number;
+        naturalWidth?: number;
+        naturalHeight?: number;
+        src?: string;
+      })
+    | undefined;
+  if (!img || typeof document === 'undefined') return;
+
+  const texLabel = `${tex.name || ''} ${img.src || ''}`.toLowerCase();
+  if (!texLabel.includes('polygonhorrorcarnival_texture')) return;
+
+  const srcW = img.naturalWidth || img.width || 256;
+  const srcH = img.naturalHeight || img.height || 256;
+  if (srcW <= 0 || srcH <= 0) return;
+
+  // Render at 512px in non-lowMemory mode so the MOKO lettering stays razor-sharp
+  const targetDim = lowMemoryMode ? Math.min(512, Math.max(srcW, srcH)) : Math.max(512, srcW, srcH);
+  const w = targetDim;
+  const h = targetDim;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+
+  // 1. Replace "WELCOME TO THE CARNIVAL" marquee banner -> "MOKO"
+  {
+    const bx = w * 0.5;
+    const by = h * 0.5;
+    const bw = w * 0.5;
+    const bh = h * 0.049;
+
+    ctx.fillStyle = '#944a3a';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#5c2b20';
+    ctx.fillRect(bx, by, bw, Math.max(1, h * 0.004));
+    ctx.fillRect(bx, by + bh - Math.max(1, h * 0.004), bw, Math.max(1, h * 0.004));
+
+    const fontSize = Math.round(bh * 0.72);
+    ctx.font = `900 ${fontSize}px Fredoka, Outfit, Impact, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(2, fontSize * 0.22);
+    ctx.strokeStyle = '#2a110a';
+    ctx.strokeText('★ MOKO ★', bx + bw * 0.5, by + bh * 0.54);
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('★ MOKO ★', bx + bw * 0.5, by + bh * 0.54);
+  }
+
+  // 2. Replace "DEATH" sign across all carnival texture colorways -> "MOKO"
+  {
+    const dx = w * 0.5;
+    const dy = h * 0.822;
+    const dw = w * 0.114;
+    const dh = h * 0.041;
+
+    ctx.fillStyle = '#eef2f6';
+    ctx.fillRect(dx, dy, dw, dh);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = Math.max(1, h * 0.003);
+    ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+
+    const fontSize = Math.round(dh * 0.62);
+    ctx.font = `900 ${fontSize}px Outfit, Impact, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#111827';
+    ctx.fillText('MOKO', dx + dw * 0.5, dy + dh * 0.54);
+  }
+
+  tex.image = canvas;
+}
+
+function isTextureImageLoaded(
+  img: unknown,
+): img is CanvasImageSource & { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number } {
+  if (!img || typeof img !== 'object') return false;
+  const candidate = img as { complete?: boolean; naturalWidth?: number; width?: number; height?: number };
+  if ('complete' in candidate) {
+    return Boolean(candidate.complete && (candidate.naturalWidth ?? 0) > 0);
+  }
+  return (candidate.width ?? 0) > 0 && (candidate.height ?? 0) > 0;
+}
+
 function configureFruzerTexture(
   tex: THREE.Texture | null | undefined,
   lowMemoryMode: boolean,
   anisotropy: number,
 ): void {
   if (!tex) return;
+  let applied = false;
   const applySettings = () => {
+    if (applied) return;
+    applied = true;
+    patchCarnivalSignsOnTexture(tex, lowMemoryMode);
     // Only cap textures > 512px (e.g. 2048px Tree_Background_01) in TV mode;
     // keep all 256px/512px carnival atlases 100% intact so every texture looks crisp!
     if (lowMemoryMode) {
@@ -262,11 +360,22 @@ function configureFruzerTexture(
     tex.needsUpdate = true;
   };
 
-  if (tex.image) {
+  if (isTextureImageLoaded(tex.image)) {
     applySettings();
   } else {
+    const imgEl = tex.image as HTMLImageElement | undefined;
+    if (imgEl && typeof imgEl.addEventListener === 'function') {
+      imgEl.addEventListener(
+        'load',
+        () => {
+          if (isTextureImageLoaded(tex.image)) applySettings();
+        },
+        { once: true },
+      );
+    }
     const checkReady = () => {
-      if (tex.image) {
+      if (applied) return;
+      if (isTextureImageLoaded(tex.image)) {
         applySettings();
       } else {
         setTimeout(checkReady, 80);
@@ -350,6 +459,19 @@ export async function loadFruzerCircusEnvironment(options: {
   const anisotropy = Math.max(lowMemoryMode ? 2 : 4, options.anisotropy ?? 16);
 
   const manager = new THREE.LoadingManager();
+  let texturesSettled = false;
+  let resolveTextures!: () => void;
+  const texturesLoadedPromise = new Promise<void>((res) => {
+    resolveTextures = () => {
+      if (texturesSettled) return;
+      texturesSettled = true;
+      res();
+    };
+  });
+  manager.onLoad = resolveTextures;
+  manager.onError = () => {
+    // Allow fallback timeout to complete even if any optional texture fails
+  };
   manager.setURLModifier((url) => {
     if (url.endsWith('.fbx')) return url;
     return resolveFruzerTextureUrl(url);
@@ -362,6 +484,12 @@ export async function loadFruzerCircusEnvironment(options: {
     disposeTree(fbxGroup);
     throw new Error('Aborted');
   }
+
+  // Wait for PNG textures to finish downloading before configuring/uploading to WebGL
+  await Promise.race([
+    texturesLoadedPromise,
+    new Promise<void>((res) => setTimeout(res, 4500)),
+  ]);
 
   for (const strayName of ['Cube', 'boat_speed', 'TheMap']) {
     const stray = fbxGroup.getObjectByName(strayName);
@@ -404,6 +532,15 @@ export async function loadFruzerCircusEnvironment(options: {
     }
 
     const lowerObjName = (obj.name || '').toLowerCase();
+    const rawMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+
+    // Hide flat square backdrop cards standing between the fairground perimeter and the sky
+    if (
+      SKY_CARD_RE.test(lowerObjName) ||
+      rawMats.some((m) => m && SKY_CARD_RE.test((m.name || '').toLowerCase()))
+    ) {
+      return;
+    }
 
     tmpBox.setFromObject(obj);
     if (tmpBox.isEmpty()) return;

@@ -148,11 +148,112 @@ function openCorridorMeshGeometry(
   return cloned;
 }
 
+function createColorfulTentCanopyTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Cheerful striped Big Top circus tent palette
+  const stripes = [
+    '#f43f5e', // coral rose
+    '#fef3c7', // warm circus cream
+    '#06b6d4', // bright turquoise
+    '#fbbf24', // sunny gold
+    '#a855f7', // vibrant violet
+    '#fef3c7', // warm circus cream
+  ];
+  const stripeW = canvas.width / stripes.length;
+  for (let i = 0; i < stripes.length; i++) {
+    const x = i * stripeW;
+    const grad = ctx.createLinearGradient(x, 0, x + stripeW, 0);
+    grad.addColorStop(0, stripes[i]);
+    grad.addColorStop(0.5, stripes[i]);
+    grad.addColorStop(1, stripes[i]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, stripeW + 1, canvas.height);
+
+    // Subtle golden seam piping between tent fabric panels
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.fillRect(x, 0, 3, canvas.height);
+  }
+
+  // Soft overhead tent skylight warmth toward the center peak (vertical middle of U/V or across canvas)
+  const roofShade = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  roofShade.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+  roofShade.addColorStop(0.5, 'rgba(255, 248, 220, 0.06)');
+  roofShade.addColorStop(1, 'rgba(30, 16, 56, 0.18)');
+  ctx.fillStyle = roofShade;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Decorative circus star & diamond accents along fabric bands
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  for (let sy = 28; sy < canvas.height; sy += 56) {
+    for (let sx = stripeW * 0.5; sx < canvas.width; sx += stripeW) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildTentVaultGeometry(chunkLength: number, radialSegs: number): THREE.BufferGeometry {
+  // Perimeter walls & pillars of bizzare_circus_environment sit within |x| <= 29.7m, y <= 15.0m;
+  // place tent vault outside |x| = 31.2m so sides always stay cleanly behind the circus walls.
+  const halfW = 31.2;
+  const baseSideY = 4.8;
+  const peakRise = 15.8;
+  const halfZ = chunkLength * 0.5;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let iz = 0; iz <= 1; iz++) {
+    const z = iz === 0 ? -halfZ : halfZ;
+    const v = iz;
+    for (let ix = 0; ix <= radialSegs; ix++) {
+      const u = ix / radialSegs;
+      const x = -halfW + u * (halfW * 2);
+      const y = baseSideY + Math.sin(u * Math.PI) * peakRise;
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  const rowStride = radialSegs + 1;
+  for (let ix = 0; ix < radialSegs; ix++) {
+    const a = ix;
+    const b = ix + 1;
+    const c = rowStride + ix;
+    const d = rowStride + ix + 1;
+    indices.push(a, c, b, b, c, d);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildCorridorRunnerDecor(
   chunkLength: number,
   lowMemoryMode: boolean,
   ownedGeos: THREE.BufferGeometry[],
   ownedMats: THREE.Material[],
+  ownedTexs: THREE.Texture[],
 ): {
   decorRoot: THREE.Group;
   archBulbMats: Array<{ mat: THREE.MeshBasicMaterial; phase: number; baseHex: number }>;
@@ -315,6 +416,70 @@ function buildCorridorRunnerDecor(
   }
 
   decorRoot.add(archGroup);
+
+  // 3. Colorful Striped Big Top Tent Canopy overhead (eliminates scary dark sky above the corridor)
+  const canopyTex = createColorfulTentCanopyTexture();
+  if (canopyTex) {
+    ownedTexs.push(canopyTex);
+  }
+  const canopyMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: canopyTex ?? undefined,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const canopyGeo = trackGeo(buildTentVaultGeometry(chunkLength, lowMemoryMode ? 14 : 22));
+  const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
+  canopyMesh.userData.__noOutline = true;
+  decorRoot.add(canopyMesh);
+
+  // Outer tent walls positioned behind all interior circus walls/pillars (|x| = 31.0m)
+  const sideCurtainGeo = trackGeo(new THREE.PlaneGeometry(chunkLength, 5.6));
+  const sideCurtainMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: canopyTex ?? undefined,
+      side: THREE.DoubleSide,
+    }),
+  );
+  for (const sx of [-31.0, 31.0]) {
+    const curtain = new THREE.Mesh(sideCurtainGeo, sideCurtainMat);
+    curtain.position.set(sx, 2.5, 0);
+    curtain.rotation.y = sx < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    curtain.userData.__noOutline = true;
+    decorRoot.add(curtain);
+  }
+
+  // Cheerful festive pennant garlands & warm ceiling bulbs hanging inside the Big Top roof
+  const pennantColors = [0xfef08a, 0x22d3ee, 0xf472b6, 0x4ade80, 0xfb923c];
+  const pennantMats = pennantColors.map((hex) =>
+    trackMat(new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide })),
+  );
+  const flagGeo = trackGeo(new THREE.ConeGeometry(0.46, 0.92, 3));
+  const garlandRows = [-chunkLength * 0.25, 0, chunkLength * 0.25];
+  for (let r = 0; r < garlandRows.length; r++) {
+    const gz = garlandRows[r];
+    for (let f = -6; f <= 6; f++) {
+      const sag = (1 - (f * f) / 40) * 1.3;
+      const flag = new THREE.Mesh(flagGeo, pennantMats[Math.abs(f + r) % pennantMats.length]);
+      flag.position.set(f * 1.85, 17.8 - sag, gz);
+      flag.rotation.x = Math.PI;
+      flag.userData.__noOutline = true;
+      decorRoot.add(flag);
+    }
+  }
+
+  // Ridge string of warm ceiling bulbs along the center peak
+  const ceilingBulbCount = lowMemoryMode ? 5 : 8;
+  for (let i = 0; i < ceilingBulbCount; i++) {
+    const bz = -chunkLength * 0.5 + (i + 0.5) * (chunkLength / ceilingBulbCount);
+    const cBulb = new THREE.Mesh(archBulbGeo, archBulbMats[i % archBulbMats.length].mat);
+    cBulb.position.set(0, 20.0, bz);
+    cBulb.userData.__noOutline = true;
+    decorRoot.add(cBulb);
+  }
+
   return { decorRoot, archBulbMats };
 }
 
@@ -410,6 +575,7 @@ export async function loadBizarreCircusEnvironment(options: {
 
   const corridorOwnedGeos: THREE.BufferGeometry[] = [];
   const corridorOwnedMats: THREE.Material[] = [];
+  const corridorOwnedTexs: THREE.Texture[] = [];
 
   const corridorChunkLength = 46;
   const halfLen = corridorChunkLength * 0.5;
@@ -467,6 +633,7 @@ export async function loadBizarreCircusEnvironment(options: {
     options.lowMemoryMode,
     corridorOwnedGeos,
     corridorOwnedMats,
+    corridorOwnedTexs,
   );
 
   const numChunks = options.lowMemoryMode ? 3 : 4;
@@ -532,6 +699,7 @@ export async function loadBizarreCircusEnvironment(options: {
     arenaRadius,
     updateBulbs,
     dispose: () => {
+      corridorOwnedTexs.forEach((t) => t.dispose());
       corridorOwnedGeos.forEach((g) => g.dispose());
       corridorOwnedMats.forEach((m) => m.dispose());
       disposeTree(corridorRoot);

@@ -3,27 +3,77 @@
  * Zero external MP3s — instant load on Smart TVs and browsers.
  */
 
+const CIRCUS_MUSIC_TRACKS = [
+  '/assets/aistudio/Ringmaster_Dash_1bfb03ff.mp3',
+  '/assets/aistudio/Circus_Dash_15fb640f.mp3',
+] as const;
+
+const MUSIC_BASE_VOLUME = 0.44;
+const MUSIC_DUCK_VOLUME = 0.22;
+const CROSSFADE_SEC = 1.85;
+// Start crossfading slightly earlier to skip trailing silence (~0.65s on track 1)
+const CROSSFADE_LEAD_SEC = [2.6, 2.2] as const;
+
 export class CircusAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
-  private voiceEnabled = true;
+  private voiceEnabled = false;
   private musicTimer: number | null = null;
+  private mixTickTimer: number | null = null;
   private stepIdx = 0;
   private playing = false;
   private lastVoiceMs = 0;
 
+  private trackAudios: [HTMLAudioElement | null, HTMLAudioElement | null] = [null, null];
+  private activeTrackIdx: 0 | 1 = 0;
+  private crossfading = false;
+  private crossfadeStartMs = 0;
+  private duckUntilMs = 0;
+  private useSynthFallback = false;
+
+  constructor() {
+    if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+      this.initTrackAudios();
+    }
+  }
+
+  private initTrackAudios(): void {
+    for (let i = 0; i < 2; i++) {
+      if (this.trackAudios[i]) continue;
+      const audio = new Audio(CIRCUS_MUSIC_TRACKS[i]);
+      audio.preload = 'auto';
+      audio.loop = false;
+      audio.volume = 0;
+      audio.addEventListener('error', () => {
+        if (!this.useSynthFallback && this.playing && this.activeTrackIdx === i) {
+          this.startSynthFallback();
+        }
+      });
+      this.trackAudios[i] = audio;
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted) this.cancelSpeech();
+    if (muted) {
+      this.cancelSpeech();
+      this.pauseTrackAudios();
+    } else if (this.playing && !this.useSynthFallback) {
+      this.resumeActiveTracks();
+    }
   }
 
   public setVoiceEnabled(enabled: boolean): void {
     this.voiceEnabled = enabled;
-    if (!enabled) this.cancelSpeech();
+    if (!enabled) {
+      this.cancelSpeech();
+      this.duckUntilMs = 0;
+    }
   }
 
   public unlock(): void {
     this.getCtx();
+    this.initTrackAudios();
   }
 
   private getCtx(): AudioContext | null {
@@ -41,22 +91,169 @@ export class CircusAudioEngine {
     return this.ctx;
   }
 
+  private pauseTrackAudios(): void {
+    for (const a of this.trackAudios) {
+      if (a && !a.paused) {
+        a.pause();
+      }
+    }
+  }
+
+  private resumeActiveTracks(): void {
+    const targetVol = this.getTargetVolume();
+    const cur = this.trackAudios[this.activeTrackIdx];
+    if (cur) {
+      cur.volume = targetVol;
+      cur.play().catch(() => {});
+    }
+  }
+
+  private getTargetVolume(): number {
+    if (this.muted || !this.playing) return 0;
+    return performance.now() < this.duckUntilMs ? MUSIC_DUCK_VOLUME : MUSIC_BASE_VOLUME;
+  }
+
+  private startSynthFallback(): void {
+    if (this.useSynthFallback) return;
+    this.useSynthFallback = true;
+    this.pauseTrackAudios();
+    if (this.musicTimer === null && typeof window !== 'undefined') {
+      this.stepIdx = 0;
+      this.musicTimer = window.setInterval(() => {
+        if (this.muted || !this.playing) return;
+        this.playCircusStep(this.stepIdx++);
+      }, 215);
+    }
+  }
+
   public startMusic(): void {
     if (this.playing || typeof window === 'undefined') return;
     this.playing = true;
-    this.stepIdx = 0;
-    // Bouncy upbeat oom-pah circus march at ~136 BPM (eighth notes = 220ms)
-    this.musicTimer = window.setInterval(() => {
-      if (this.muted || !this.playing) return;
-      this.playCircusStep(this.stepIdx++);
-    }, 215);
+    this.useSynthFallback = false;
+    this.initTrackAudios();
+
+    const first = this.trackAudios[0];
+    const second = this.trackAudios[1];
+    if (!first || !second) {
+      this.startSynthFallback();
+      return;
+    }
+
+    this.activeTrackIdx = 0;
+    this.crossfading = false;
+    try {
+      first.currentTime = 0;
+      second.currentTime = 0;
+    } catch {
+      // Ignore seek before metadata ready
+    }
+    second.pause();
+    second.volume = 0;
+    first.volume = this.muted ? 0 : this.getTargetVolume();
+
+    if (!this.muted) {
+      first.play().catch(() => {
+        // Autoplay or decode issue -> fallback only if play actually rejected due to unsupported source
+        if (first.error) {
+          this.startSynthFallback();
+        }
+      });
+    }
+
+    if (this.mixTickTimer !== null) {
+      window.clearInterval(this.mixTickTimer);
+    }
+    this.mixTickTimer = window.setInterval(() => this.updateMusicMix(), 50);
+  }
+
+  private updateMusicMix(): void {
+    if (!this.playing || this.useSynthFallback) return;
+
+    const curIdx = this.activeTrackIdx;
+    const nextIdx: 0 | 1 = curIdx === 0 ? 1 : 0;
+    const cur = this.trackAudios[curIdx];
+    const next = this.trackAudios[nextIdx];
+    if (!cur || !next) return;
+
+    const masterVol = this.getTargetVolume();
+
+    if (this.muted) {
+      cur.volume = 0;
+      next.volume = 0;
+      return;
+    }
+
+    if (cur.paused && !this.crossfading) {
+      cur.play().catch(() => {});
+    }
+
+    const dur = cur.duration;
+    const leadSec = CROSSFADE_LEAD_SEC[curIdx];
+
+    // Begin crossfading into the next track slightly before the current track finishes
+    if (!this.crossfading && Number.isFinite(dur) && dur > leadSec + 1) {
+      const remaining = dur - cur.currentTime;
+      if (remaining <= leadSec || cur.ended) {
+        this.crossfading = true;
+        this.crossfadeStartMs = performance.now();
+        try {
+          next.currentTime = 0;
+        } catch {
+          // Ignore if not seekable yet
+        }
+        next.volume = 0;
+        next.play().catch(() => {});
+      }
+    }
+
+    if (this.crossfading) {
+      const elapsedSec = (performance.now() - this.crossfadeStartMs) / 1000;
+      const t = Math.min(1, Math.max(0, elapsedSec / CROSSFADE_SEC));
+      // Equal-power crossfade curve for seamless blend without volume dip
+      const fadeOut = Math.cos(t * Math.PI * 0.5);
+      const fadeIn = Math.sin(t * Math.PI * 0.5);
+
+      cur.volume = Math.max(0, Math.min(1, masterVol * fadeOut));
+      next.volume = Math.max(0, Math.min(1, masterVol * fadeIn));
+
+      if (t >= 1 || cur.ended) {
+        cur.pause();
+        try {
+          cur.currentTime = 0;
+        } catch {
+          // Ignore
+        }
+        cur.volume = 0;
+        next.volume = masterVol;
+        this.activeTrackIdx = nextIdx;
+        this.crossfading = false;
+      }
+    } else {
+      cur.volume = masterVol;
+      next.volume = 0;
+    }
   }
 
   public stopMusic(): void {
     this.playing = false;
+    this.crossfading = false;
+    if (this.mixTickTimer !== null) {
+      window.clearInterval(this.mixTickTimer);
+      this.mixTickTimer = null;
+    }
     if (this.musicTimer !== null) {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
+    }
+    for (const a of this.trackAudios) {
+      if (!a) continue;
+      a.pause();
+      a.volume = 0;
+      try {
+        a.currentTime = 0;
+      } catch {
+        // Ignore
+      }
     }
   }
 
@@ -594,24 +791,9 @@ export class CircusAudioEngine {
     });
   }
 
-  public speak(text: string, priority = false): void {
-    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
-    const synth = window.speechSynthesis;
-    if (!synth) return;
-    const now = performance.now();
-    if (!priority && now - this.lastVoiceMs < 1100) return;
-    this.lastVoiceMs = now;
-    try {
-      if (priority) synth.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'es-ES';
-      u.rate = 1.12;
-      u.pitch = 1.15;
-      u.volume = 0.92;
-      synth.speak(u);
-    } catch {
-      // Ignore speech synthesis errors on restricted TVs
-    }
+  public speak(_text: string, _priority = false): void {
+    // Narrator voice disabled so circus soundtrack and SFX stay clear
+    return;
   }
 
   public cancelSpeech(): void {
@@ -627,6 +809,13 @@ export class CircusAudioEngine {
   public dispose(): void {
     this.stopMusic();
     this.cancelSpeech();
+    for (let i = 0; i < this.trackAudios.length; i++) {
+      const a = this.trackAudios[i];
+      if (a) {
+        a.src = '';
+        this.trackAudios[i] = null;
+      }
+    }
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

@@ -619,11 +619,13 @@ export function CircusRun3DGame({
     const tentBgColor = new THREE.Color(0x38bdf8);
     const outdoorSkyColor = new THREE.Color(0x60a5fa);
     const fruzerSkyColor = new THREE.Color(0x74b9f7);
-    const bizarreSkyColor = new THREE.Color(0x160d2b);
+    const bizarreSkyColor = new THREE.Color(0x2e1065);
+    const corridorSkyColor = new THREE.Color(0x5b21b6);
     const tentFogColor = new THREE.Color(0xfef3c7);
     const outdoorFogColor = new THREE.Color(0xbae6fd);
     const fruzerFogColor = new THREE.Color(0xa8d8fc);
-    const bizarreFogColor = new THREE.Color(0x1e1138);
+    const bizarreFogColor = new THREE.Color(0x4c1d95);
+    const corridorFogColor = new THREE.Color(0x7c3aed);
     scene.background = tentBgColor.clone();
     const sceneFog = new THREE.Fog(tentFogColor.getHex(), 52, 165);
     scene.fog = sceneFog;
@@ -911,6 +913,7 @@ export function CircusRun3DGame({
     // Pre-allocated math helpers (zero GC inside render loop)
     const _lookDir = new THREE.Vector3();
     const _lookTarget = new THREE.Vector3();
+    const _customLookTarget = new THREE.Vector3();
     const _poleOffset = new THREE.Vector3();
 
     const clearTentObstacles = () => {
@@ -996,6 +999,14 @@ export function CircusRun3DGame({
         sunLight.position.set(28, 48, 30);
         fillLight.color.setHex(0xe0f2fe);
         fillLight.intensity = isUltra4k ? 0.72 : 0.85;
+      } else if (useCorridor) {
+        hemiLight.color.setHex(0xfffbeb);
+        hemiLight.groundColor.setHex(0xfde68a);
+        hemiLight.intensity = isUltra4k ? 1.25 : 1.55;
+        sunLight.color.setHex(0xffffff);
+        sunLight.intensity = isUltra4k ? 1.35 : 1.75;
+        sunLight.position.set(14, 34, 16);
+        fillLight.intensity = 0;
       } else {
         hemiLight.color.setHex(0xfffbeb);
         hemiLight.groundColor.setHex(0xf59e0b);
@@ -1007,10 +1018,10 @@ export function CircusRun3DGame({
       }
 
       if (useCorridor) {
-        (scene.background as THREE.Color).copy(bizarreSkyColor);
-        sceneFog.color.copy(bizarreFogColor);
-        sceneFog.near = 68;
-        sceneFog.far = 175;
+        (scene.background as THREE.Color).copy(corridorSkyColor);
+        sceneFog.color.copy(corridorFogColor);
+        sceneFog.near = 75;
+        sceneFog.far = 195;
       } else if (showTent) {
         (scene.background as THREE.Color).copy(tentBgColor);
         sceneFog.color.copy(tentFogColor);
@@ -1301,6 +1312,7 @@ export function CircusRun3DGame({
       let camRoll = -(laneX - LANE_X[laneIdx]) * 0.055;
       let wantCamYaw = 0;
       let curAltitudeM = Math.round(jumpY);
+      let customLookTarget: THREE.Vector3 | null = null;
 
       // =========================================================================
       // ACT 1: BIG TOP TENT / BIZARRE CORRIDOR RUN (~90s) + 3 REAR 180° SURPRISES
@@ -1974,7 +1986,7 @@ export function CircusRun3DGame({
         const T_BOOTH_START = 57.95; // 17.0s fairground cruise after wheel exit turn!
         const RUN3_DURATION_SEC = 5.8;
         const STOP_KNIFE_FRAC = 0.51729;
-        const EXIT_ADVANCE_FRAC = 0.0045;
+        const EXIT_ADVANCE_FRAC = 0.015;
         const STOP_BOOTH_FRAC = 0.88936;
 
         if (justEntered) {
@@ -2033,7 +2045,8 @@ export function CircusRun3DGame({
             0,
             1,
           );
-          travelFrac = STOP_KNIFE_FRAC + ex * ex * EXIT_ADVANCE_FRAC;
+          const smoothEx = ex * ex * (3 - 2 * ex);
+          travelFrac = STOP_KNIFE_FRAC + smoothEx * EXIT_ADVANCE_FRAC;
         } else if (isRunningPart2) {
           const u2 = THREE.MathUtils.clamp(
             (actT - T_CAM_RESUME) / (T_BOOTH_START - T_CAM_RESUME),
@@ -2147,14 +2160,14 @@ export function CircusRun3DGame({
             }
           }
 
-          // Slide circus_wheel.glb naturally past on the open LEFT plaza side (never crossing the camera!)
+          // Keep circus_wheel.glb anchored in its exact spot while sliding cleanly behind the camera in Part 2
           if (knifeShowRig) {
             knifeShowRig.throwerStage.visible = false;
             if (isRunningPart2 && knifeShowRig.wheelStage.visible) {
               const distPast = (travelFrac - STOP_KNIFE_FRAC) * (fruzerRig?.tourLengthMeters ?? 410);
-              knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35 + distPast);
-              knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
-              if (distPast > 13) {
+              knifeShowRig.wheelStage.position.set(0, 0, -0.5 + distPast);
+              knifeShowRig.wheelStage.rotation.y = 0;
+              if (distPast > 14) {
                 knifeShowRig.wheelStage.visible = false;
               }
             } else {
@@ -2331,7 +2344,7 @@ export function CircusRun3DGame({
           targetFov = 62;
           nextCue = step.cmd;
         }
-        // Phase 3A: Camera Spin 2 (~94° turn onto the open left plaza with circus_wheel.glb!)
+        // Phase 3A: Camera orbits smoothly around to frame the Wheel at the character's exact center spot!
         else if (isSpin2) {
           if (!triggeredEventsRef.current.has('fruzer-spin2')) {
             triggeredEventsRef.current.add('fruzer-spin2');
@@ -2342,30 +2355,38 @@ export function CircusRun3DGame({
           }
 
           const spinFrac = THREE.MathUtils.smoothstep(actT, T_SPIN2_START, T_WHEEL_REVEAL);
-          wantCamYaw = THREE.MathUtils.lerp(Math.PI, Math.PI * 1.52, spinFrac);
-          camTargetX = THREE.MathUtils.lerp(0, 0.35, spinFrac);
+          const orbitTheta = spinFrac * Math.PI;
+          wantCamYaw = Math.PI * (1 + spinFrac);
+          currentCamYaw = wantCamYaw;
+          camTargetX = Math.sin(orbitTheta) * 3.4;
           camTargetY = THREE.MathUtils.lerp(1.66, 1.88, spinFrac);
-          camTargetZ = 0;
+          camTargetZ = THREE.MathUtils.lerp(0, 5.1, spinFrac);
           lookPitchY = 1.72;
-          camRoll = Math.sin(spinFrac * Math.PI) * -0.06;
+          camRoll = Math.sin(orbitTheta) * -0.04;
           targetFov = THREE.MathUtils.lerp(62, 58, spinFrac);
 
+          const lookSweep = THREE.MathUtils.smoothstep(spinFrac, 0.08, 0.88);
+          _customLookTarget.set(
+            0,
+            THREE.MathUtils.lerp(1.64, 1.72, lookSweep),
+            THREE.MathUtils.lerp(10.8, -0.5, lookSweep),
+          );
+          customLookTarget = _customLookTarget;
+
           if (knifeShowRig) {
-            if (spinFrac > 0.45) {
-              knifeShowRig.throwerStage.visible = false;
-            }
+            knifeShowRig.throwerStage.visible = spinFrac < 0.45;
             knifeShowRig.wheelStage.visible = true;
-            knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35);
-            knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+            knifeShowRig.wheelStage.position.set(0, 0, -0.5);
+            knifeShowRig.wheelStage.rotation.y = 0;
             knifeShowRig.animateWheel(actT, 0);
           }
         }
-        // Phase 3B: Circus Wheel Reveal — Blue Protagonist in Cross Pose + 5 Knives Pinned Around Without Touching!
+        // Phase 3B: Circus Wheel Reveal — Blue Protagonist centered in place in Cross Pose + 5 Knives Pinned!
         else if (isWheelReveal) {
           if (!triggeredEventsRef.current.has('fruzer-wheel-reveal')) {
             triggeredEventsRef.current.add('fruzer-wheel-reveal');
             audioRef.current?.playWheelReveal();
-            world.spawnConfetti(-4.6, 2.5, -0.35, 28);
+            world.spawnConfetti(0, 2.5, -0.3, 28);
             triggerFlash('good', 240);
             setSpecialBanner('🎯 ¡NUESTRO HÉROE EN CRUZ CON LOS CUCHILLOS SIN TOCARLO!');
             audioRef.current?.speak(
@@ -2375,23 +2396,26 @@ export function CircusRun3DGame({
           }
 
           const revealT = actT - T_WHEEL_REVEAL;
-          wantCamYaw = Math.PI * 1.52;
-          camTargetX = 0.35;
+          wantCamYaw = Math.PI * 2;
+          currentCamYaw = wantCamYaw;
+          camTargetX = Math.sin(revealT * 0.75) * 0.48;
           camTargetY = 1.88;
-          camTargetZ = Math.sin(revealT * 0.85) * 0.36;
+          camTargetZ = 5.1;
           lookPitchY = 1.72;
           camRoll = 0;
           targetFov = 58;
+          _customLookTarget.set(0, 1.72, -0.5);
+          customLookTarget = _customLookTarget;
 
           if (knifeShowRig) {
             knifeShowRig.throwerStage.visible = false;
             knifeShowRig.wheelStage.visible = true;
-            knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35);
-            knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+            knifeShowRig.wheelStage.position.set(0, 0, -0.5);
+            knifeShowRig.wheelStage.rotation.y = 0;
             knifeShowRig.animateWheel(actT, revealT);
           }
         }
-        // Phase 3C: Realistic Camera Exit Turn away from the Wheel onto the open fairground road!
+        // Phase 3C: Realistic Camera Bypass — turns away & takes an alternate left path without passing through the character!
         else if (isWheelExit) {
           if (!triggeredEventsRef.current.has('fruzer-wheel-exit')) {
             triggeredEventsRef.current.add('fruzer-wheel-exit');
@@ -2400,19 +2424,27 @@ export function CircusRun3DGame({
 
           const exitFrac = THREE.MathUtils.smoothstep(actT, T_WHEEL_EXIT, T_CAM_RESUME);
           const distPast = (travelFrac - STOP_KNIFE_FRAC) * (fruzerRig?.tourLengthMeters ?? 410);
-          wantCamYaw = THREE.MathUtils.lerp(Math.PI * 1.52, Math.PI * 2.0, exitFrac);
-          camTargetX = THREE.MathUtils.lerp(0.35, 0.95, Math.sin(exitFrac * Math.PI * 0.5)) * (1 - exitFrac * 0.45);
+          wantCamYaw = Math.PI * 2;
+          currentCamYaw = wantCamYaw;
+          camTargetX = -Math.sin(exitFrac * Math.PI) * 4.6;
           camTargetY = THREE.MathUtils.lerp(1.88, 1.74, exitFrac) + Math.abs(Math.sin(runCycle)) * 0.06;
-          camTargetZ = 0;
-          lookPitchY = THREE.MathUtils.lerp(1.72, 2.8, exitFrac);
+          camTargetZ = THREE.MathUtils.lerp(5.1, 0, exitFrac);
+          lookPitchY = THREE.MathUtils.lerp(1.72, 2.9, exitFrac);
           camRoll = Math.sin(exitFrac * Math.PI) * 0.06;
           targetFov = THREE.MathUtils.lerp(58, camera.aspect < 1 ? 76 : 68, exitFrac);
+
+          _customLookTarget.set(
+            -Math.sin(exitFrac * Math.PI) * 4.8,
+            THREE.MathUtils.lerp(1.72, 2.9, exitFrac),
+            THREE.MathUtils.lerp(-0.5, -24.0, THREE.MathUtils.smoothstep(exitFrac, 0.12, 1.0)),
+          );
+          customLookTarget = _customLookTarget;
 
           if (knifeShowRig) {
             knifeShowRig.throwerStage.visible = false;
             knifeShowRig.wheelStage.visible = true;
-            knifeShowRig.wheelStage.position.set(-5.8, 0, -0.35 + distPast);
-            knifeShowRig.wheelStage.rotation.y = Math.PI * 0.47;
+            knifeShowRig.wheelStage.position.set(0, 0, -0.5 + distPast);
+            knifeShowRig.wheelStage.rotation.y = 0;
             knifeShowRig.animateWheel(actT, actT - T_WHEEL_REVEAL);
           }
         }
@@ -2907,12 +2939,16 @@ export function CircusRun3DGame({
         camera.position.y += (Math.random() - 0.5) * cameraShake * 0.35;
       }
 
-      _lookDir.set(Math.sin(currentCamYaw), 0, -Math.cos(currentCamYaw));
-      _lookTarget.set(
-        camera.position.x * 0.45 + _lookDir.x * 24,
-        lookPitchY,
-        camera.position.z + _lookDir.z * 24,
-      );
+      if (customLookTarget) {
+        _lookTarget.copy(customLookTarget);
+      } else {
+        _lookDir.set(Math.sin(currentCamYaw), 0, -Math.cos(currentCamYaw));
+        _lookTarget.set(
+          camera.position.x * 0.45 + _lookDir.x * 24,
+          lookPitchY,
+          camera.position.z + _lookDir.z * 24,
+        );
+      }
       camera.lookAt(_lookTarget);
 
       currentCamRoll = THREE.MathUtils.damp(currentCamRoll, camRoll, 10, dt);
@@ -3184,16 +3220,7 @@ export function CircusRun3DGame({
         </>
       )}
 
-      {/* SPECIAL SCENE BANNER (Rear 180° / Boss Explode / Cannon / Animal Cages / Trampoline / Sky Tightrope) */}
-      {phase === 'PLAYING' && specialBanner && currentAct !== 'BOSS_PIE_BATTLE' && (
-        <div className="pointer-events-none absolute inset-x-0 top-20 sm:top-24 z-30 flex justify-center px-4">
-          <div className="flex items-center gap-3 px-6 py-2.5 rounded-2xl bg-red-600 border-4 border-yellow-300 shadow-[0_7px_0_#7f1d1d]">
-            <span className="font-display text-base sm:text-2xl font-black tracking-tight text-white">
-              {specialBanner}
-            </span>
-          </div>
-        </div>
-      )}
+      {/* Red top special banners intentionally hidden */}
 
       {/* ACT 6: SKY-HIGH TIGHTROPE LIVE BALANCE HUD (28M HEIGHT · BRAZOS EN CRUZ) */}
       {phase === 'PLAYING' && activeCue === 'SKY_TIGHTROPE' && (
