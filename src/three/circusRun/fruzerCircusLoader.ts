@@ -79,9 +79,10 @@ const FRUZER_TOUR_WAYPOINTS: TourWaypoint[] = [
   { x: 45.5, z: -146.5 },
   { x: 49.0, z: -141.5 },
   { x: 52.32, z: -141.5 },
-  { x: 52.32, z: -145.5 },
-  { x: 52.32, z: -147.2 },
-  { x: 46.2, z: -150.0 },
+  { x: 52.32, z: -144.6 },
+  { x: 52.32, z: -147.6 },
+  { x: 46.8, z: -150.2 },
+  { x: 46.2, z: -154.0 },
   { x: 46.2, z: -190.5 },
   { x: 4.0, z: -190.5 },
   { x: -0.9, z: -190.5 },
@@ -563,6 +564,7 @@ export async function loadFruzerCircusEnvironment(options: {
       lowerObjName === 'sm_prop_hay_bale_square_01__27_' ||
       lowerObjName === 'sm_prop_hay_bale_square_01__28_' ||
       lowerObjName === 'sm_prop_hay_bale_square_01__48_' ||
+      lowerObjName === 'sm_prop_barrel_01__7_' ||
       rawMats.some((m) => m && SKY_CARD_RE.test((m.name || '').toLowerCase()))
     ) {
       return;
