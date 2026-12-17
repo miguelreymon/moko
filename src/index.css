@@ -479,7 +479,11 @@ button[data-hand-hover="true"]:not(.moko-item) {
   .circus-smoke-puff,
   .circus-smoke-burst,
   .circus-salta-pop,
-  .circus-salta-arrow {
+  .circus-salta-arrow,
+  .circus-intro-logo,
+  .circus-intro-left,
+  .circus-intro-right,
+  .circus-intro-ready-text {
     animation: none !important;
   }
 }
@@ -579,6 +583,74 @@ button[data-hand-hover="true"]:not(.moko-item) {
   }
 }
 
+@keyframes circus-intro-logo {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -28px, 0) scale(0.68) rotate(-3deg);
+  }
+  26% {
+    opacity: 1;
+    transform: translate3d(0, 4px, 0) scale(1.06) rotate(1deg);
+  }
+  45%, 100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.01) rotate(0deg);
+  }
+}
+
+@keyframes circus-intro-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 24px, 0) scale(0.84) rotate(-6deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(4px, -6px, 0) scale(1.03) rotate(2deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) scale(1.02) rotate(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(1deg);
+  }
+}
+
+@keyframes circus-intro-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(44px, 24px, 0) scale(0.84) rotate(6deg);
+  }
+  30% {
+    opacity: 1;
+    transform: translate3d(-4px, -8px, 0) scale(1.04) rotate(-2deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -12px, 0) scale(1.02) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(-1deg);
+  }
+}
+
+@keyframes circus-intro-ready-text {
+  0% {
+    opacity: 0;
+    transform: scale(0.68) skewX(-10deg);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.05) skewX(-10deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.13) skewX(-10deg);
+  }
+}
+
 .circus-smoke-puff {
   will-change: transform, opacity;
   pointer-events: none;
@@ -614,3 +686,22 @@ button[data-hand-hover="true"]:not(.moko-item) {
   animation: circus-salta-arrow 0.65s ease-in-out infinite;
 }
 
+.circus-intro-logo {
+  will-change: transform, opacity;
+  animation: circus-intro-logo 1.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.circus-intro-left {
+  will-change: transform, opacity;
+  animation: circus-intro-left 1.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.circus-intro-right {
+  will-change: transform, opacity;
+  animation: circus-intro-right 1.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.circus-intro-ready-text {
+  will-change: transform, opacity;
+  animation: circus-intro-ready-text 2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}

@@ -92,7 +92,7 @@ interface CircusRun3DGameProps {
   fullscreenLayout?: boolean;
 }
 
-type CircusPhase = 'READY' | 'COUNTDOWN' | 'PLAYING' | 'FINISHED';
+type CircusPhase = 'READY' | 'INTRO_SHOWCASE' | 'INTRO_READY_Q' | 'COUNTDOWN' | 'PLAYING' | 'FINISHED';
 type PlayMode = 'interactive' | 'youtube-auto';
 
 export type CircusAct =
@@ -346,6 +346,7 @@ export function CircusRun3DGame({
 
   const bossHpRef = useRef(100);
   const piesHitRef = useRef(0);
+  const introStartRef = useRef(0);
   const countdownStartRef = useRef(0);
   const lastCountdownBeepRef = useRef(4);
   const dodgesRef = useRef(0);
@@ -417,10 +418,15 @@ export function CircusRun3DGame({
   useEffect(() => {
     if (externalPaused) {
       audioRef.current?.stopMusic();
-    } else if (phase === 'PLAYING') {
+    } else if (
+      phase === 'PLAYING' ||
+      phase === 'INTRO_SHOWCASE' ||
+      phase === 'INTRO_READY_Q' ||
+      (phase === 'COUNTDOWN' && playMode === 'youtube-auto')
+    ) {
       audioRef.current?.startMusic();
     }
-  }, [externalPaused, phase]);
+  }, [externalPaused, phase, playMode]);
 
   // Subscribe to live mobile motion telemetry
   useEffect(() => {
@@ -476,15 +482,24 @@ export function CircusRun3DGame({
     setArmsCrossOk(false);
     setCannonCountdown(null);
 
-    countdownStartRef.current = performance.now();
-    lastCountdownBeepRef.current = 4;
-    setCountdownNum(3);
-    phaseRef.current = 'COUNTDOWN';
-    setPhase('COUNTDOWN');
-    audioRef.current?.speak(
-      '¡Bienvenidos al Gran Circo Loco! Tres, dos, uno.',
-      true,
-    );
+    if (playModeRef.current === 'youtube-auto' && startAct === 'TENT_RUN' && startSec === 0) {
+      introStartRef.current = performance.now();
+      lastCountdownBeepRef.current = 4;
+      setCountdownNum(3);
+      phaseRef.current = 'INTRO_SHOWCASE';
+      setPhase('INTRO_SHOWCASE');
+      audioRef.current?.startMusic();
+    } else {
+      countdownStartRef.current = performance.now();
+      lastCountdownBeepRef.current = 4;
+      setCountdownNum(3);
+      phaseRef.current = 'COUNTDOWN';
+      setPhase('COUNTDOWN');
+      audioRef.current?.speak(
+        '¡Bienvenidos al Gran Circo Loco! Tres, dos, uno.',
+        true,
+      );
+    }
   }, []);
 
   useRemoteGameCommands({
@@ -540,9 +555,11 @@ export function CircusRun3DGame({
 
   // Publish state snapshot to TV & Mobile controller
   useEffect(() => {
+    const mappedStatus: GameStateSnapshot['status'] =
+      phase === 'INTRO_SHOWCASE' || phase === 'INTRO_READY_Q' ? 'COUNTDOWN' : phase;
     onGameStateRef.current?.({
       game: circusVariant === 'bizarre-corridor' ? 'circus-bizarre-3d' : 'circus-run-3d',
-      status: phase,
+      status: mappedStatus,
       countdownSec: phase === 'COUNTDOWN' ? countdownNum : undefined,
       jumps: dodges,
       remainingSec: Math.max(0, Math.round((1 - meters / CIRCUS_TOTAL_METERS) * 180)),
@@ -927,10 +944,35 @@ export function CircusRun3DGame({
     const _zipLookWorld = new THREE.Vector3();
     const _zipConfettiWorld = new THREE.Vector3();
 
+    let introObstaclesActive = false;
+
     const clearTentObstacles = () => {
+      introObstaclesActive = false;
       for (const o of world.obstacles) {
         o.active = false;
         o.root.visible = false;
+      }
+    };
+
+    const seedIntroObstacles = () => {
+      clearTentObstacles();
+      introObstaclesActive = true;
+      const sampleKinds: Array<{ kind: CircusObstacleKind; z: number; lane: -1 | 0 | 1 }> = [
+        { kind: 'cream-pie', z: -12, lane: 1 },
+        { kind: 'fire-ring', z: -23, lane: 0 },
+        { kind: 'circus-ball', z: -34, lane: -1 },
+      ];
+      for (const spec of sampleKinds) {
+        const slot = world.obstacles.find((o) => !o.active && o.kind === spec.kind);
+        if (!slot) continue;
+        slot.active = true;
+        slot.resolved = true;
+        slot.z = spec.z;
+        slot.startZ = -36;
+        slot.speed = 23.0;
+        slot.lane = spec.lane;
+        slot.root.position.set(LANE_X[spec.lane + 1], 0, spec.z);
+        slot.root.visible = true;
       }
     };
 
@@ -1193,6 +1235,27 @@ export function CircusRun3DGame({
       const dt = Math.min(Math.max((now - prevPerf) / 1000, 0.001), 0.05);
       prevPerf = now;
 
+      // YouTube intro sequence (2s MOKO showcase -> 2s "¿ESTÁS PREPARADO?!" -> Countdown)
+      if (
+        (phaseRef.current === 'INTRO_SHOWCASE' || phaseRef.current === 'INTRO_READY_Q') &&
+        !externalPausedRef.current
+      ) {
+        const introElapsed = (now - introStartRef.current) / 1000;
+        if (phaseRef.current === 'INTRO_SHOWCASE' && introElapsed >= 2.0) {
+          phaseRef.current = 'INTRO_READY_Q';
+          setPhase('INTRO_READY_Q');
+          audioRef.current?.speak('¿Estás preparado?', true);
+        } else if (phaseRef.current === 'INTRO_READY_Q' && introElapsed >= 4.0) {
+          clearTentObstacles();
+          countdownStartRef.current = now;
+          lastCountdownBeepRef.current = 4;
+          setCountdownNum(3);
+          phaseRef.current = 'COUNTDOWN';
+          setPhase('COUNTDOWN');
+          audioRef.current?.speak('¡Tres, dos, uno!', true);
+        }
+      }
+
       // Countdown tick
       if (phaseRef.current === 'COUNTDOWN' && !externalPausedRef.current) {
         const cdElapsed = (now - countdownStartRef.current) / 1000;
@@ -1222,7 +1285,7 @@ export function CircusRun3DGame({
         }
       }
 
-      // Idle preview before starting OR living Podium + Fireworks finale behind FINISHED overlay!
+      // Idle preview / YouTube pre-game intro / Podium + Fireworks finale behind FINISHED overlay
       if (phaseRef.current !== 'PLAYING') {
         if (phaseRef.current === 'FINISHED' && actRef.current === 'ZIPLINE_FIREWORKS') {
           heroVictorySec += dt;
@@ -1259,26 +1322,86 @@ export function CircusRun3DGame({
           return;
         }
 
+        const isIntroActive =
+          phaseRef.current === 'INTRO_SHOWCASE' || phaseRef.current === 'INTRO_READY_Q';
         const previewBizarre = circusVariantRef.current === 'bizarre-corridor';
         setEnvironmentMode(previewBizarre ? 'bizarre-corridor' : 'tent');
-        runCycle += dt * 2.8;
-        if (previewBizarre && bizarreRig) {
-          const totalSpan = bizarreRig.corridor.chunks.length * bizarreRig.corridor.chunkLength;
-          for (const chunk of bizarreRig.corridor.chunks) {
-            chunk.position.z += 8.5 * dt;
-            if (chunk.position.z > bizarreRig.corridor.chunkLength) chunk.position.z -= totalSpan;
+
+        if (isIntroActive) {
+          if (!introObstaclesActive) {
+            seedIntroObstacles();
           }
-          bizarreRig.updateBulbs(runCycle * 0.6);
+          const introSpeed = phaseRef.current === 'INTRO_READY_Q' ? 25.0 : 22.0;
+          runCycle += dt * 11.5;
+          if (previewBizarre && bizarreRig) {
+            const totalSpan = bizarreRig.corridor.chunks.length * bizarreRig.corridor.chunkLength;
+            for (const chunk of bizarreRig.corridor.chunks) {
+              chunk.position.z += introSpeed * dt;
+              if (chunk.position.z > bizarreRig.corridor.chunkLength) chunk.position.z -= totalSpan;
+            }
+            bizarreRig.updateBulbs(runCycle * 0.45);
+          } else {
+            const totalSpan = world.tentChunks.length * world.chunkLength;
+            for (const chunk of world.tentChunks) {
+              chunk.position.z += introSpeed * dt;
+              if (chunk.position.z > world.chunkLength) chunk.position.z -= totalSpan;
+            }
+          }
+          for (const o of world.obstacles) {
+            if (!o.active) continue;
+            o.z += introSpeed * dt;
+            if (o.z > 2.5) o.z -= 38;
+            o.root.position.z = o.z;
+            if (o.kind === 'fire-ring') o.spinPart.rotation.x += dt * 7.5;
+            else if (o.kind === 'circus-ball') {
+              o.spinPart.rotation.x += dt * 6.5;
+              o.spinPart.position.y = 1.18 + Math.abs(Math.sin(o.z * 0.24)) * 0.7;
+            } else if (o.kind === 'cream-pie') {
+              o.spinPart.rotation.z += dt * 8;
+            }
+          }
+          animateFrontBoss(runCycle, false, -38);
+          const wantIntroFov = phaseRef.current === 'INTRO_READY_Q' ? 75 : 70;
+          if (Math.abs(camera.fov - wantIntroFov) > 0.05) {
+            camera.fov = THREE.MathUtils.damp(camera.fov, wantIntroFov, 10, dt);
+            camera.updateProjectionMatrix();
+          }
+          camera.position.set(
+            Math.sin(runCycle * 0.16) * 0.48,
+            1.78 + Math.abs(Math.sin(runCycle)) * 0.11,
+            0,
+          );
+          camera.lookAt(0, 2.35, -35);
+          camera.rotation.z = Math.sin(runCycle * 0.16) * -0.018;
         } else {
-          const totalSpan = world.tentChunks.length * world.chunkLength;
-          for (const chunk of world.tentChunks) {
-            chunk.position.z += 8.5 * dt;
-            if (chunk.position.z > world.chunkLength) chunk.position.z -= totalSpan;
+          if (introObstaclesActive) {
+            clearTentObstacles();
           }
+          runCycle += dt * 2.8;
+          if (previewBizarre && bizarreRig) {
+            const totalSpan = bizarreRig.corridor.chunks.length * bizarreRig.corridor.chunkLength;
+            for (const chunk of bizarreRig.corridor.chunks) {
+              chunk.position.z += 8.5 * dt;
+              if (chunk.position.z > bizarreRig.corridor.chunkLength) chunk.position.z -= totalSpan;
+            }
+            bizarreRig.updateBulbs(runCycle * 0.6);
+          } else {
+            const totalSpan = world.tentChunks.length * world.chunkLength;
+            for (const chunk of world.tentChunks) {
+              chunk.position.z += 8.5 * dt;
+              if (chunk.position.z > world.chunkLength) chunk.position.z -= totalSpan;
+            }
+          }
+          animateFrontBoss(runCycle, false, -38);
+          if (Math.abs(camera.fov - 66) > 0.05) {
+            camera.fov = THREE.MathUtils.damp(camera.fov, 66, 10, dt);
+            camera.updateProjectionMatrix();
+          }
+          camera.position.set(Math.sin(runCycle * 0.5) * 0.4, 1.9, 0);
+          camera.lookAt(0, 2.2, -35);
+          camera.rotation.z = 0;
         }
-        animateFrontBoss(runCycle, false, -38);
-        camera.position.set(Math.sin(runCycle * 0.5) * 0.4, 1.9, 0);
-        camera.lookAt(0, 2.2, -35);
+
         renderFrame();
         rafId = requestAnimationFrame(tick);
         return;
@@ -2337,48 +2460,28 @@ export function CircusRun3DGame({
           camPosDamp = 18;
           camFovDamp = 18;
         }
-        // Phase 2A-2: Dramatic Close-up on the Knife Thrower's Throw + Super-Fast Zoom Back to Player!
+        // Phase 2A-2: Close-up on the Knife Thrower + Super-Fast Zoom Back to Player BEFORE first throw!
         else if (isKnifeCloseup) {
           const cFrac = THREE.MathUtils.clamp(
             (actT - T_CLOSEUP_START) / (T_KNIVES_START - T_CLOSEUP_START),
             0,
             1,
           );
-          const throwAnimPhase = THREE.MathUtils.clamp(cFrac * 0.88, 0, 0.72);
-          const introThrown = cFrac >= 0.38;
-
-          if (introThrown && !triggeredEventsRef.current.has('fruzer-intro-knife')) {
-            triggeredEventsRef.current.add('fruzer-intro-knife');
-            audioRef.current?.playKnifeThrow();
-            cameraShake = 0.16;
-          }
 
           if (knifeShowRig) {
             knifeShowRig.throwerStage.visible = true;
             knifeShowRig.throwerStage.position.set(0, 0, 10.8);
             knifeShowRig.throwerStage.rotation.y = Math.PI;
-            knifeShowRig.animateThrower(actT, throwAnimPhase, introThrown);
-
-            for (let i = 0; i < knifeShowRig.flyingKnives.length; i++) {
-              const kMesh = knifeShowRig.flyingKnives[i];
-              if (i === 4 && introThrown && cFrac < 0.94) {
-                const flight = THREE.MathUtils.clamp((cFrac - 0.38) / 0.56, 0, 1);
-                kMesh.visible = true;
-                kMesh.position.set(
-                  THREE.MathUtils.lerp(-0.35, 0.95, flight),
-                  THREE.MathUtils.lerp(1.62, 1.54, flight),
-                  THREE.MathUtils.lerp(0.6, 12.2, flight),
-                );
-                kMesh.rotation.set(actT * 24, 0, 0);
-              } else {
-                kMesh.visible = false;
-              }
+            // Hold knife ready in hand without releasing until camera returns to player's position
+            knifeShowRig.animateThrower(actT, Math.min(0.14, cFrac * 0.22), false);
+            for (const kMesh of knifeShowRig.flyingKnives) {
+              kMesh.visible = false;
             }
           }
 
-          // Hold tight portrait close-up during wind-up & release, then whip super-fast back to player at z=0!
-          const pullRaw = THREE.MathUtils.clamp((cFrac - 0.66) / 0.34, 0, 1);
-          const fastZoom = 1 - Math.pow(1 - pullRaw, 2.5);
+          // Hold tight portrait close-up briefly, then whip super-fast back to player at z=0!
+          const pullRaw = THREE.MathUtils.clamp((cFrac - 0.56) / 0.44, 0, 1);
+          const fastZoom = 1 - Math.pow(1 - pullRaw, 2.6);
           if (pullRaw > 0 && !triggeredEventsRef.current.has('fruzer-knife-zoomback')) {
             triggeredEventsRef.current.add('fruzer-knife-zoomback');
             audioRef.current?.playCameraWhip();
@@ -2398,8 +2501,8 @@ export function CircusRun3DGame({
             10.8,
           );
           customLookTarget = _customLookTarget;
-          camPosDamp = pullRaw > 0 ? 36 : 22;
-          camFovDamp = pullRaw > 0 ? 32 : 20;
+          camPosDamp = pullRaw > 0 ? 38 : 22;
+          camFovDamp = pullRaw > 0 ? 34 : 20;
         }
         // Phase 2B: First-Person 5-Knife Dodge Sequence (IZQUIERDA, DERECHA, IZQUIERDA, AGÁCHATE, DERECHA)
         else if (isKnifeDuel) {
@@ -3403,28 +3506,31 @@ export function CircusRun3DGame({
       {/* 3D WebGL Viewport */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Speed lines around edges during fast running, falling, zipline & cannon flight */}
-      {phase === 'PLAYING' &&
-        activeCue !== 'SKY_TIGHTROPE' &&
-        activeCue !== 'PIE_BATTLE' &&
-        activeCue !== 'PODIUM' && (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 z-10 ${
-              activeCue === 'CANNON_FLY' ||
-              activeCue === 'TRAMPOLINE' ||
-              activeCue === 'ZIPLINE'
+      {/* Speed lines around edges during fast running, YouTube intro, falling, zipline & cannon flight */}
+      {((phase === 'INTRO_SHOWCASE' || phase === 'INTRO_READY_Q') ||
+        (phase === 'PLAYING' &&
+          activeCue !== 'SKY_TIGHTROPE' &&
+          activeCue !== 'PIE_BATTLE' &&
+          activeCue !== 'PODIUM')) && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 z-10 ${
+            phase === 'INTRO_SHOWCASE' || phase === 'INTRO_READY_Q'
+              ? 'opacity-50'
+              : activeCue === 'CANNON_FLY' ||
+                  activeCue === 'TRAMPOLINE' ||
+                  activeCue === 'ZIPLINE'
                 ? 'opacity-55'
                 : 'opacity-26'
-            }`}
-            style={{
-              background:
-                'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.45) 0deg 1.1deg, transparent 1.1deg 13deg)',
-              maskImage: 'radial-gradient(circle at center, transparent 54%, black 92%)',
-              WebkitMaskImage: 'radial-gradient(circle at center, transparent 54%, black 92%)',
-            }}
-          />
-        )}
+          }`}
+          style={{
+            background:
+              'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.45) 0deg 1.1deg, transparent 1.1deg 13deg)',
+            maskImage: 'radial-gradient(circle at center, transparent 54%, black 92%)',
+            WebkitMaskImage: 'radial-gradient(circle at center, transparent 54%, black 92%)',
+          }}
+        />
+      )}
 
       {/* Subtle feedback vignette / cream splat / explosion flash */}
       {flashKind !== 'none' && (
@@ -3892,6 +3998,55 @@ export function CircusRun3DGame({
             </div>
           </div>
         )}
+
+      {/* YOUTUBE INTRO SCENE 1: MOKO LOGO TOP + CHARACTERS FLANKING LEFT & RIGHT (2s) */}
+      {phase === 'INTRO_SHOWCASE' && (
+        <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
+          <div className="absolute inset-x-0 top-3 sm:top-6 flex justify-center px-4">
+            <img
+              src="/assets/moko/moko-logo.png"
+              alt="MOKO"
+              className="circus-intro-logo w-[clamp(220px,38vw,520px)] h-auto object-contain select-none"
+              style={{
+                filter: 'drop-shadow(0 10px 24px rgba(0,0,0,0.55))',
+              }}
+            />
+          </div>
+
+          <img
+            src="/assets/moko/moko-left.png"
+            alt="Personaje azul de MOKO"
+            className="circus-intro-left absolute left-2 sm:left-8 bottom-0 h-[clamp(170px,46vh,430px)] w-auto object-contain select-none"
+            style={{
+              filter: 'drop-shadow(0 14px 26px rgba(0,0,0,0.6))',
+            }}
+          />
+
+          <img
+            src="/assets/moko/moko-right.png"
+            alt="Personaje amarillo de MOKO"
+            className="circus-intro-right absolute right-2 sm:right-8 bottom-0 h-[clamp(145px,38vh,340px)] w-auto object-contain select-none"
+            style={{
+              filter: 'drop-shadow(0 14px 26px rgba(0,0,0,0.6))',
+            }}
+          />
+        </div>
+      )}
+
+      {/* YOUTUBE INTRO SCENE 2: BIG "¿ESTÁS PREPARADO?!" OVER LIVE ACT 1 GAMEPLAY (2s) */}
+      {phase === 'INTRO_READY_Q' && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center px-4">
+          <div
+            className="circus-intro-ready-text font-display font-black uppercase italic text-center text-white select-none leading-none tracking-tight text-[clamp(2.4rem,7.2vw,6.2rem)]"
+            style={{
+              textShadow:
+                '0 0 18px rgba(45, 212, 191, 0.95), 0 0 38px rgba(34, 211, 238, 0.7), 0 6px 0 rgba(15, 23, 42, 0.75)',
+            }}
+          >
+            ¿ESTÁS PREPARADO?!
+          </div>
+        </div>
+      )}
 
       {/* COUNTDOWN OVERLAY */}
       {phase === 'COUNTDOWN' && (
