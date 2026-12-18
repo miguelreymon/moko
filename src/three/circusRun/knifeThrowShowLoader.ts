@@ -365,10 +365,12 @@ export async function loadKnifeThrowShowAssets(options: {
     flyingKnives.push(k);
   }
 
-  // Spotlight so the thrower stands out sharply against the fairground street
-  const throwerSpot = new THREE.PointLight(0xffe9b5, isUltra ? 2.8 : 2.0, 22, 1.5);
-  throwerSpot.position.set(0, 3.2, -2.5);
-  throwerStage.add(throwerSpot);
+  // Spotlight so the thrower stands out sharply against the fairground street (desktop/Ultra only)
+  if (!options.lowMemoryMode) {
+    const throwerSpot = new THREE.PointLight(0xffe9b5, isUltra ? 2.8 : 2.0, 22, 1.5);
+    throwerSpot.position.set(0, 3.2, -2.5);
+    throwerStage.add(throwerSpot);
+  }
 
   // Collect geometries/materials retained by flying knives and propCluster before pruning unused props
   const keepGeos = new Set<THREE.BufferGeometry>([knifeProto.geometry]);
@@ -467,10 +469,12 @@ export async function loadKnifeThrowShowAssets(options: {
     crossHolder.add(k);
   }
 
-  // Dedicated dramatic stage light illuminating the Wheel, Cross-Posed Character & Pinned Knives
-  const wheelLight = new THREE.PointLight(0xfff1cc, isUltra ? 3.4 : 2.4, 24, 1.4);
-  wheelLight.position.set(0, 3.0, 3.2);
-  wheelStage.add(wheelLight);
+  // Dedicated dramatic stage light illuminating the Wheel, Cross-Posed Character & Pinned Knives (desktop/Ultra only)
+  if (!options.lowMemoryMode) {
+    const wheelLight = new THREE.PointLight(0xfff1cc, isUltra ? 3.4 : 2.4, 24, 1.4);
+    wheelLight.position.set(0, 3.0, 3.2);
+    wheelStage.add(wheelLight);
+  }
 
   const animateThrower = (timeSec: number, throwPhase: number, hideHandKnife: boolean) => {
     handKnife.visible = !hideHandKnife;

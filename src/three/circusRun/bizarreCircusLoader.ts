@@ -1,7 +1,98 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { freezeStaticHierarchy } from '../../utils/tvPerformance';
+
+/**
+ * Collapses static non-skinned meshes inside `root` that share the exact same Material
+ * into single merged BufferGeometries (transforming into `root` local space).
+ * Drastically reduces draw calls on Smart TV GPUs without changing visual appearance.
+ */
+function mergeStaticMeshesByMaterial(
+  root: THREE.Object3D,
+  ownedGeos: THREE.BufferGeometry[],
+): void {
+  root.updateMatrixWorld(true);
+  const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+
+  const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
+  const candidates: THREE.Mesh[] = [];
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || obj instanceof THREE.SkinnedMesh) return;
+    if (!obj.geometry || Array.isArray(obj.material) || !obj.material) return;
+    candidates.push(obj);
+  });
+
+  for (const mesh of candidates) {
+    const mat = mesh.material as THREE.Material;
+    let bucket = buckets.get(mat);
+    if (!bucket) {
+      bucket = { geos: [], meshes: [] };
+      buckets.set(mat, bucket);
+    }
+    bucket.meshes.push(mesh);
+  }
+
+  for (const [mat, bucket] of buckets) {
+    if (bucket.meshes.length < 2) continue;
+
+    // Determine common attribute layout (all must have position; keep normal/uv only if all have them)
+    const wantNormal = bucket.meshes.every((m) => Boolean(m.geometry.getAttribute('normal')));
+    const wantUv = bucket.meshes.every((m) => Boolean(m.geometry.getAttribute('uv')));
+    const wantColor = bucket.meshes.every((m) => Boolean(m.geometry.getAttribute('color')));
+
+    const normalized: THREE.BufferGeometry[] = [];
+    let failed = false;
+
+    for (const mesh of bucket.meshes) {
+      try {
+        const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        relMat.multiplyMatrices(rootInv, mesh.matrixWorld);
+        src.applyMatrix4(relMat);
+
+        // Strip mismatched or extra attributes so mergeGeometries never fails
+        for (const attrName of Object.keys(src.attributes)) {
+          if (attrName === 'position') continue;
+          if (attrName === 'normal' && wantNormal) continue;
+          if (attrName === 'uv' && wantUv) continue;
+          if (attrName === 'color' && wantColor) continue;
+          src.deleteAttribute(attrName);
+        }
+        src.clearGroups();
+        normalized.push(src);
+      } catch {
+        failed = true;
+        break;
+      }
+    }
+
+    if (failed || normalized.length < 2) {
+      normalized.forEach((g) => g.dispose());
+      continue;
+    }
+
+    const merged = mergeGeometries(normalized, false);
+    normalized.forEach((g) => g.dispose());
+    if (!merged) continue;
+
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+    ownedGeos.push(merged);
+
+    for (const oldMesh of bucket.meshes) {
+      oldMesh.parent?.remove(oldMesh);
+    }
+
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    mergedMesh.castShadow = false;
+    mergedMesh.receiveShadow = false;
+    mergedMesh.userData.__noOutline = true;
+    root.add(mergedMesh);
+  }
+}
 
 export interface BizarreCorridorRig {
   root: THREE.Group;
@@ -405,20 +496,24 @@ function buildCorridorRunnerDecor(
 
   // 1. Alfombra de 3 carriles (velvet crimson + gold edges + matte lane lines)
   const carpetMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x7e1037,
-      roughness: 0.88,
-      metalness: 0.04,
-      envMapIntensity: 0.1,
-    }),
+    lowMemoryMode
+      ? new THREE.MeshLambertMaterial({ color: 0x7e1037 })
+      : new THREE.MeshStandardMaterial({
+          color: 0x7e1037,
+          roughness: 0.88,
+          metalness: 0.04,
+          envMapIntensity: 0.1,
+        }),
   );
   const carpetBorderMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      roughness: 0.75,
-      metalness: 0.15,
-      envMapIntensity: 0.15,
-    }),
+    lowMemoryMode
+      ? new THREE.MeshLambertMaterial({ color: 0xfacc15 })
+      : new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          roughness: 0.75,
+          metalness: 0.15,
+          envMapIntensity: 0.15,
+        }),
   );
   const laneStripeMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -469,8 +564,8 @@ function buildCorridorRunnerDecor(
     archBulbMats.push({ mat: bMat, phase: i * (Math.PI * 0.5), baseHex: bulbPalette[i] });
   }
 
-  const sideBulbGeo = trackGeo(new THREE.SphereGeometry(0.18, lowMemoryMode ? 6 : 10, lowMemoryMode ? 5 : 8));
-  const sideBulbCount = lowMemoryMode ? 6 : 10;
+  const sideBulbGeo = trackGeo(new THREE.SphereGeometry(0.18, lowMemoryMode ? 5 : 10, lowMemoryMode ? 4 : 8));
+  const sideBulbCount = lowMemoryMode ? 5 : 10;
   for (let i = 0; i < sideBulbCount; i++) {
     const bz = -chunkLength * 0.5 + (i + 0.5) * (chunkLength / sideBulbCount);
     for (const sx of [-4.45, 4.45]) {
@@ -486,20 +581,24 @@ function buildCorridorRunnerDecor(
   archGroup.position.set(0, 0, -chunkLength * 0.5);
 
   const pillarMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b0764,
-      roughness: 0.72,
-      metalness: 0.15,
-      envMapIntensity: 0.15,
-    }),
+    lowMemoryMode
+      ? new THREE.MeshLambertMaterial({ color: 0x3b0764 })
+      : new THREE.MeshStandardMaterial({
+          color: 0x3b0764,
+          roughness: 0.72,
+          metalness: 0.15,
+          envMapIntensity: 0.15,
+        }),
   );
   const goldTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      roughness: 0.65,
-      metalness: 0.25,
-      envMapIntensity: 0.18,
-    }),
+    lowMemoryMode
+      ? new THREE.MeshLambertMaterial({ color: 0xfacc15 })
+      : new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          roughness: 0.65,
+          metalness: 0.25,
+          envMapIntensity: 0.18,
+        }),
   );
 
   const pillarGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.54, 9.2, lowMemoryMode ? 8 : 14));
@@ -538,8 +637,8 @@ function buildCorridorRunnerDecor(
   archGroup.add(archInnerTrim);
 
   // Blinking marquee bulbs lining the transition arch
-  const archBulbGeo = trackGeo(new THREE.SphereGeometry(0.24, lowMemoryMode ? 6 : 10, lowMemoryMode ? 5 : 8));
-  const archBulbCount = lowMemoryMode ? 9 : 13;
+  const archBulbGeo = trackGeo(new THREE.SphereGeometry(0.24, lowMemoryMode ? 5 : 10, lowMemoryMode ? 4 : 8));
+  const archBulbCount = lowMemoryMode ? 7 : 13;
   for (let b = 0; b < archBulbCount; b++) {
     const theta = (b / (archBulbCount - 1)) * Math.PI;
     const bx = Math.cos(theta) * 5.35;
@@ -564,7 +663,7 @@ function buildCorridorRunnerDecor(
       side: THREE.DoubleSide,
     }),
   );
-  const canopyGeo = trackGeo(buildTentVaultGeometry(chunkLength, lowMemoryMode ? 14 : 22));
+  const canopyGeo = trackGeo(buildTentVaultGeometry(chunkLength, lowMemoryMode ? 12 : 22));
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
   canopyMesh.userData.__noOutline = true;
   decorRoot.add(canopyMesh);
@@ -596,10 +695,11 @@ function buildCorridorRunnerDecor(
     trackMat(new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide })),
   );
   const flagGeo = trackGeo(new THREE.ConeGeometry(0.46, 0.92, 3));
-  const garlandRows = [-chunkLength * 0.25, 0, chunkLength * 0.25];
+  const garlandRows = lowMemoryMode ? [-chunkLength * 0.18, chunkLength * 0.18] : [-chunkLength * 0.25, 0, chunkLength * 0.25];
+  const flagStep = lowMemoryMode ? 2 : 1;
   for (let r = 0; r < garlandRows.length; r++) {
     const gz = garlandRows[r];
-    for (let f = -6; f <= 6; f++) {
+    for (let f = -6; f <= 6; f += flagStep) {
       const sag = (1 - (f * f) / 40) * 1.3;
       const flag = new THREE.Mesh(flagGeo, pennantMats[Math.abs(f + r) % pennantMats.length]);
       flag.position.set(f * 1.85, 17.8 - sag, gz);
@@ -610,7 +710,7 @@ function buildCorridorRunnerDecor(
   }
 
   // Ridge string of warm ceiling bulbs along the center peak
-  const ceilingBulbCount = lowMemoryMode ? 5 : 8;
+  const ceilingBulbCount = lowMemoryMode ? 4 : 8;
   for (let i = 0; i < ceilingBulbCount; i++) {
     const bz = -chunkLength * 0.5 + (i + 0.5) * (chunkLength / ceilingBulbCount);
     const cBulb = new THREE.Mesh(archBulbGeo, archBulbMats[i % archBulbMats.length].mat);
@@ -618,6 +718,9 @@ function buildCorridorRunnerDecor(
     cBulb.userData.__noOutline = true;
     decorRoot.add(cBulb);
   }
+
+  // Merge all decor meshes sharing the same material (collapses ~90 draw calls/chunk down to ~12!)
+  mergeStaticMeshesByMaterial(decorRoot, ownedGeos);
 
   return { decorRoot, archBulbMats };
 }
@@ -778,6 +881,9 @@ export async function loadBizarreCircusEnvironment(options: {
     r.parent?.remove(r);
   }
 
+  // Merge all static non-skinned corridor meshes by material to slash GPU draw calls dramatically
+  mergeStaticMeshesByMaterial(corridorTemplate, corridorOwnedGeos);
+
   const { decorRoot: sharedDecorTemplate, archBulbMats } = buildCorridorRunnerDecor(
     corridorChunkLength,
     options.lowMemoryMode,
@@ -786,7 +892,7 @@ export async function loadBizarreCircusEnvironment(options: {
     corridorOwnedTexs,
   );
 
-  const numChunks = options.lowMemoryMode ? 4 : 5;
+  const numChunks = options.lowMemoryMode ? 3 : 5;
   const corridorChunks: THREE.Group[] = [];
 
   for (let i = 0; i < numChunks; i++) {

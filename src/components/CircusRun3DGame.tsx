@@ -24,11 +24,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import type { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { soundFx } from '../audio/soundEffects';
 import { BlueHudHead } from '../assets/jumpContest';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
@@ -73,15 +70,16 @@ import {
 import { createBlueSpiky3D, type Character3DRig } from '../three/speedRun/characters3d';
 import { createSpeedRunMaterials } from '../three/speedRun/materials';
 import type { GameStateSnapshot, TelemetryPacket } from '../types/game';
-import {
+import type {
+  CircusHudSnapshot,
   CircusVideoCompositor,
-  type CircusHudSnapshot,
 } from '../utils/circusVideoCompositor';
 import { StabilizedHandChannel } from '../utils/handSkeleton';
 import { registerMemoryCleanup } from '../utils/memoryCleanup';
 import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import {
+  AdaptiveResolutionScaler,
   computeCappedRenderSize,
   createSafeWebGLRenderer,
   getGraphicsQuality,
@@ -322,8 +320,11 @@ export function CircusRun3DGame({
 }: CircusRun3DGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
+  const isAutoTvDevice = isSmartTvBrowser();
   const [phase, setPhase] = useState<CircusPhase>('READY');
-  const [playMode, setPlayMode] = useState<PlayMode>('youtube-auto');
+  const [playMode, setPlayMode] = useState<PlayMode>(() =>
+    isAutoTvDevice ? 'interactive' : 'youtube-auto',
+  );
   const [circusVariant, setCircusVariant] = useState<CircusVariant>(initialCircusVariant);
   const [graphicsQuality, setGraphicsQualityState] = useState<GraphicsQualityMode>(() =>
     getGraphicsQuality(),
@@ -334,7 +335,6 @@ export function CircusRun3DGame({
   const [fruzerReady, setFruzerReady] = useState(false);
   const [allAssetsSettled, setAllAssetsSettled] = useState(false);
   const [isPreparingExport, setIsPreparingExport] = useState(false);
-  const isAutoTvDevice = isSmartTvBrowser();
 
   const [currentAct, setCurrentAct] = useState<CircusAct>('TENT_RUN');
   const [meters, setMeters] = useState(0);
@@ -431,6 +431,10 @@ export function CircusRun3DGame({
   const autoExportOnFinishRef = useRef(false);
   const exportedVideoUrlRef = useRef<string | null>(null);
   const deferMusicForRecordRef = useRef(false);
+  const tvStageHooksRef = useRef<{
+    ensureBizarreLoaded: () => void;
+    ensureOutdoorLoaded: () => void;
+  } | null>(null);
 
   phaseRef.current = phase;
   playModeRef.current = playMode;
@@ -557,6 +561,9 @@ export function CircusRun3DGame({
 
   const startYoutubeVideoRecording = useCallback(
     async (onPrepareScene?: () => void): Promise<boolean> => {
+      if (isSmartTvBrowser()) {
+        return false;
+      }
       setRecordingError(null);
       const webglCanvas = canvasElemRef.current;
       if (!webglCanvas || typeof MediaRecorder === 'undefined') {
@@ -599,7 +606,10 @@ export function CircusRun3DGame({
 
       let compositor: CircusVideoCompositor;
       try {
-        compositor = new CircusVideoCompositor(outW, outH);
+        const { CircusVideoCompositor: CompositorCtor } = await import(
+          '../utils/circusVideoCompositor'
+        );
+        compositor = new CompositorCtor(outW, outH);
       } catch {
         setRecordingError('No se pudo inicializar el compositor de vídeo HD.');
         return false;
@@ -805,6 +815,11 @@ export function CircusRun3DGame({
 
   const startCircusRun = useCallback((startAct: CircusAct = 'TENT_RUN', startSec = 0) => {
     audioRef.current?.unlock();
+    if (circusVariantRef.current === 'bizarre-corridor' && (startAct === 'TENT_RUN' || startAct === 'BOSS_PIE_BATTLE')) {
+      tvStageHooksRef.current?.ensureBizarreLoaded();
+    }
+    // Kick off staged outdoor loading once the player actually starts playing (never during TV READY screen)
+    tvStageHooksRef.current?.ensureOutdoorLoaded();
     pendingStartActRef.current = startAct;
     pendingStartTimeRef.current = startSec;
     actRef.current = startAct;
@@ -882,6 +897,7 @@ export function CircusRun3DGame({
   }, [graphicsQuality, allAssetsSettled, startYoutubeVideoRecording, startCircusRun]);
 
   const startYoutubeRecordAndPlay = useCallback(() => {
+    if (isAutoTvDevice) return;
     setRecordingError(null);
     playModeRef.current = 'youtube-auto';
     setPlayMode('youtube-auto');
@@ -1048,17 +1064,15 @@ export function CircusRun3DGame({
     const sceneFog = new THREE.Fog(tentFogColor.getHex(), 52, 165);
     scene.fog = sceneFog;
 
-    let envTexture: THREE.Texture | null = null;
-    if (isUltra4k && cfg.useEnvMap) {
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTexture;
-      scene.environmentIntensity = 0.16;
-      pmrem.dispose();
-    }
-
-    const camera = new THREE.PerspectiveCamera(rawW / rawH < 1 ? 76 : 66, rawW / rawH, 0.12, 560);
+    const camera = new THREE.PerspectiveCamera(
+      rawW / rawH < 1 ? 76 : 66,
+      rawW / rawH,
+      0.12,
+      lowMemoryTv ? 195 : 560,
+    );
     camera.position.set(0, 1.72, 0);
+
+    const tvResScaler = new AdaptiveResolutionScaler(renderer, cfg.pixelRatio, 0.78);
 
     const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0xf59e0b, isUltra4k ? 0.88 : 1.35);
     scene.add(hemiLight);
@@ -1071,33 +1085,67 @@ export function CircusRun3DGame({
     fillLight.position.set(-32, 26, -24);
     scene.add(fillLight);
 
-    // Optional Post-Processing Composer (MSAA + UnrealBloomPass + ACES OutputPass) in YouTube Ultra 4K
-    // High bloom threshold (>1.05) ensures ONLY stage bulbs & neons bloom, never obstacles or main characters.
+    // Dynamically load RoomEnvironment & Post-Processing Composer ONLY on Desktop Ultra 4K.
+    // On Smart TVs none of these modules are downloaded, parsed, or allocated.
+    let envTexture: THREE.Texture | null = null;
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let composerTarget: THREE.WebGLRenderTarget | null = null;
-    if (isUltra4k && cfg.bloom) {
-      const samples = renderer.capabilities.isWebGL2 ? cfg.msaaSamples : 0;
-      composerTarget = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.round(sized.width * cfg.pixelRatio)),
-        Math.max(1, Math.round(sized.height * cfg.pixelRatio)),
-        {
-          type: THREE.HalfFloatType,
-          samples,
-        },
-      );
-      composer = new EffectComposer(renderer, composerTarget);
-      composer.setPixelRatio(cfg.pixelRatio);
-      composer.setSize(sized.width, sized.height);
-      composer.addPass(new RenderPass(scene, camera));
-      bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(sized.width, sized.height),
-        0.24,
-        0.32,
-        1.08,
-      );
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
+    if (isUltra4k && (cfg.useEnvMap || cfg.bloom)) {
+      void Promise.all([
+        cfg.useEnvMap
+          ? import('three/addons/environments/RoomEnvironment.js')
+          : Promise.resolve(null),
+        cfg.bloom
+          ? import('three/addons/postprocessing/EffectComposer.js')
+          : Promise.resolve(null),
+        cfg.bloom
+          ? import('three/addons/postprocessing/RenderPass.js')
+          : Promise.resolve(null),
+        cfg.bloom
+          ? import('three/addons/postprocessing/UnrealBloomPass.js')
+          : Promise.resolve(null),
+        cfg.bloom
+          ? import('three/addons/postprocessing/OutputPass.js')
+          : Promise.resolve(null),
+      ])
+        .then(([roomMod, compMod, renderMod, bloomMod, outMod]) => {
+          if (disposed) return;
+          if (roomMod && cfg.useEnvMap) {
+            const pmrem = new THREE.PMREMGenerator(renderer);
+            envTexture = pmrem.fromScene(new roomMod.RoomEnvironment(), 0.04).texture;
+            scene.environment = envTexture;
+            scene.environmentIntensity = 0.16;
+            pmrem.dispose();
+          }
+          if (compMod && renderMod && bloomMod && outMod && cfg.bloom) {
+            const curSize = renderer.getSize(new THREE.Vector2());
+            const samples = renderer.capabilities.isWebGL2 ? cfg.msaaSamples : 0;
+            composerTarget = new THREE.WebGLRenderTarget(
+              Math.max(1, Math.round(curSize.x * cfg.pixelRatio)),
+              Math.max(1, Math.round(curSize.y * cfg.pixelRatio)),
+              {
+                type: THREE.HalfFloatType,
+                samples,
+              },
+            );
+            composer = new compMod.EffectComposer(renderer, composerTarget);
+            composer.setPixelRatio(cfg.pixelRatio);
+            composer.setSize(curSize.x, curSize.y);
+            composer.addPass(new renderMod.RenderPass(scene, camera));
+            bloomPass = new bloomMod.UnrealBloomPass(
+              new THREE.Vector2(curSize.x, curSize.y),
+              0.24,
+              0.32,
+              1.08,
+            );
+            composer.addPass(bloomPass);
+            composer.addPass(new outMod.OutputPass());
+          }
+        })
+        .catch(() => {
+          // Graceful fallback to direct renderer.render(scene, camera)
+        });
     }
 
     const world: CircusWorld = buildCircusWorld(lowMemoryTv);
@@ -1155,141 +1203,214 @@ export function CircusRun3DGame({
       });
     };
 
-    const coasterPromise = loadRollerCoasterRig(lowMemoryTv)
-      .then((coaster) => {
-        if (disposed || assetsAbort.signal.aborted) {
-          coaster.dispose();
-          return;
-        }
-        rollerCoasterRig = coaster;
-        scene.add(rollerCoasterRig.root);
-        initObjectTextures(rollerCoasterRig.root);
-      })
-      .catch(() => {
-        // Skip roller coaster if GLB fails to load
-      });
+    let bizarreLoading = false;
+    let outdoorLoading = false;
 
-    const knifePromise = loadKnifeThrowShowAssets({
-      lowMemoryMode: lowMemoryTv,
-      anisotropy: maxAnisotropy,
-      signal: assetsAbort.signal,
-    })
-      .then((rig) => {
-        if (disposed || assetsAbort.signal.aborted) {
-          rig.dispose();
-          return;
-        }
-        knifeShowRig = rig;
-        scene.add(knifeShowRig.throwerStage);
-        scene.add(knifeShowRig.wheelStage);
-        initObjectTextures(knifeShowRig.throwerStage);
-        initObjectTextures(knifeShowRig.wheelStage);
-      })
-      .catch(() => {
-        // Graceful fallback if knife-show GLBs fail
-      });
+    const releaseBizarreVram = () => {
+      if (!bizarreRig) return;
+      scene.remove(bizarreRig.root);
+      scene.remove(bizarreRig.corridor.root);
+      bizarreRig.dispose();
+      bizarreRig = null;
+      bizarreLoading = false;
+      setBizarreReady(false);
+    };
 
-    const bizarrePromise = loadBizarreCircusEnvironment({
-      lowMemoryMode: lowMemoryTv,
-      targetArenaSpan: 68,
-      anisotropy: maxAnisotropy,
-      signal: assetsAbort.signal,
-    })
-      .then((env) => {
-        if (disposed || assetsAbort.signal.aborted) {
-          env.dispose();
-          return;
-        }
-        bizarreRig = env;
-        scene.add(bizarreRig.root);
-        scene.add(bizarreRig.corridor.root);
-        initObjectTextures(bizarreRig.root);
-        initObjectTextures(bizarreRig.corridor.root);
-        setBizarreReady(true);
+    const loadBizarreStage = (): Promise<void> => {
+      if (bizarreRig || bizarreLoading || disposed || assetsAbort.signal.aborted) {
+        return Promise.resolve();
+      }
+      bizarreLoading = true;
+      return loadBizarreCircusEnvironment({
+        lowMemoryMode: lowMemoryTv,
+        targetArenaSpan: 68,
+        anisotropy: maxAnisotropy,
+        signal: assetsAbort.signal,
       })
-      .catch(() => {
-        // Graceful fallback if bizarre GLB fails
-      });
+        .then((env) => {
+          if (disposed || assetsAbort.signal.aborted) {
+            env.dispose();
+            return;
+          }
+          bizarreRig = env;
+          scene.add(bizarreRig.root);
+          scene.add(bizarreRig.corridor.root);
+          initObjectTextures(bizarreRig.root);
+          initObjectTextures(bizarreRig.corridor.root);
+          if (currentEnvMode === 'bizarre-corridor') {
+            setEnvironmentMode('bizarre-corridor');
+          }
+          setBizarreReady(true);
+        })
+        .catch(() => {
+          bizarreLoading = false;
+          // Graceful fallback if bizarre GLB fails
+        });
+    };
 
-    const fruzerPromise = loadFruzerCircusEnvironment({
-      lowMemoryMode: lowMemoryTv,
-      anisotropy: maxAnisotropy,
-      signal: assetsAbort.signal,
-    })
-      .then((env) => {
-        if (disposed || assetsAbort.signal.aborted) {
-          env.dispose();
-          return;
+    const loadCoasterStage = (): Promise<void> =>
+      loadRollerCoasterRig(lowMemoryTv)
+        .then((coaster) => {
+          if (disposed || assetsAbort.signal.aborted) {
+            coaster.dispose();
+            return;
+          }
+          rollerCoasterRig = coaster;
+          scene.add(rollerCoasterRig.root);
+          initObjectTextures(rollerCoasterRig.root);
+        })
+        .catch(() => {
+          // Skip roller coaster if GLB fails to load
+        });
+
+    const loadKnifeStage = (): Promise<void> =>
+      loadKnifeThrowShowAssets({
+        lowMemoryMode: lowMemoryTv,
+        anisotropy: maxAnisotropy,
+        signal: assetsAbort.signal,
+      })
+        .then((rig) => {
+          if (disposed || assetsAbort.signal.aborted) {
+            rig.dispose();
+            return;
+          }
+          knifeShowRig = rig;
+          scene.add(knifeShowRig.throwerStage);
+          scene.add(knifeShowRig.wheelStage);
+          initObjectTextures(knifeShowRig.throwerStage);
+          initObjectTextures(knifeShowRig.wheelStage);
+        })
+        .catch(() => {
+          // Graceful fallback if knife-show GLBs fail
+        });
+
+    const loadSkyStage = (): Promise<void> =>
+      loadSkyDomeEnvironment({
+        lowMemoryMode: lowMemoryTv,
+        anisotropy: maxAnisotropy,
+        signal: assetsAbort.signal,
+      })
+        .then((sky) => {
+          if (disposed || assetsAbort.signal.aborted) {
+            sky.dispose();
+            return;
+          }
+          skyDomeRig = sky;
+          scene.add(skyDomeRig.root);
+          initObjectTextures(skyDomeRig.root);
+          skyDomeRig.root.visible =
+            currentEnvMode === 'outdoor' ||
+            currentEnvMode === 'bizarre-corridor' ||
+            currentEnvMode === 'tent';
+        })
+        .catch(() => {
+          // Keep solid sky color fallback if sky GLB fails
+        });
+
+    const loadFruzerStage = (): Promise<void> =>
+      loadFruzerCircusEnvironment({
+        lowMemoryMode: lowMemoryTv,
+        anisotropy: maxAnisotropy,
+        signal: assetsAbort.signal,
+      })
+        .then((env) => {
+          if (disposed || assetsAbort.signal.aborted) {
+            env.dispose();
+            return;
+          }
+          fruzerRig = env;
+          scene.add(fruzerRig.root);
+          const prevBg = scene.background;
+          const prevFogNear = sceneFog.near;
+          const prevFogFar = sceneFog.far;
+          initObjectTextures(fruzerRig.root);
+          fruzerRig.root.visible = true;
+          fruzerRig.root.position.set(0, 0, 0);
+          if (!lowMemoryTv) {
+            try {
+              renderer.compile(scene, camera);
+            } catch {
+              // Ignore compile warning on older WebGL drivers
+            }
+          }
+          if (currentEnvMode === 'outdoor') {
+            setEnvironmentMode('outdoor');
+          } else {
+            fruzerRig.root.visible = false;
+            scene.background = prevBg;
+            sceneFog.near = prevFogNear;
+            sceneFog.far = prevFogFar;
+          }
+          setFruzerReady(true);
+        })
+        .catch(() => {
+          // Graceful procedural fallback if Fruzer FBX fails
+        });
+
+    const ensureOutdoorLoaded = () => {
+      if (outdoorLoading || disposed || assetsAbort.signal.aborted) return;
+      outdoorLoading = true;
+      const pauseMs = (ms: number) =>
+        new Promise<void>((res) => window.setTimeout(res, ms));
+      void (async () => {
+        if (!skyDomeRig) {
+          await loadSkyStage();
+          if (disposed || assetsAbort.signal.aborted) return;
+          await pauseMs(160);
         }
-        fruzerRig = env;
-        scene.add(fruzerRig.root);
-        // Pre-upload all textures & compile GPU shaders ahead of time so Act 3 -> Act 4 transition never stalls/blacks out!
-        const prevBg = scene.background;
-        const prevFogNear = sceneFog.near;
-        const prevFogFar = sceneFog.far;
-        initObjectTextures(fruzerRig.root);
-        fruzerRig.root.visible = true;
-        fruzerRig.root.position.set(0, 0, 0);
+        if (!knifeShowRig) {
+          await loadKnifeStage();
+          if (disposed || assetsAbort.signal.aborted) return;
+          await pauseMs(220);
+        }
+        if (!rollerCoasterRig) {
+          await loadCoasterStage();
+          if (disposed || assetsAbort.signal.aborted) return;
+          await pauseMs(240);
+        }
+        if (!fruzerRig) {
+          await loadFruzerStage();
+        }
+      })();
+    };
+
+    tvStageHooksRef.current = {
+      ensureBizarreLoaded: () => {
+        void loadBizarreStage();
+      },
+      ensureOutdoorLoaded,
+    };
+
+    if (lowMemoryTv) {
+      // Smart TV staged loading: never download 46MB of outdoor worlds at mount!
+      // Only load Bizarre Corridor if selected; outdoor assets load sequentially in background once gameplay starts.
+      if (circusVariantRef.current === 'bizarre-corridor') {
+        void loadBizarreStage();
+      }
+      setAllAssetsSettled(true);
+    } else {
+      // Desktop / YouTube Ultra 4K: preload all 5 worlds in parallel for zero-stutter recording
+      outdoorLoading = true;
+      void Promise.allSettled([
+        loadCoasterStage(),
+        loadKnifeStage(),
+        loadBizarreStage(),
+        loadFruzerStage(),
+        loadSkyStage(),
+      ]).then(() => {
+        if (disposed || assetsAbort.signal.aborted) return;
+        initObjectTextures(giantClownRig.root);
+        initObjectTextures(world.root);
+        initObjectTextures(outdoor.pieBattle.root);
+        initObjectTextures(outdoor.outdoorRoot);
         try {
           renderer.compile(scene, camera);
         } catch {
-          // Ignore compile warning on older WebGL drivers
+          // Ignore
         }
-        if (currentEnvMode === 'outdoor') {
-          setEnvironmentMode('outdoor');
-        } else {
-          fruzerRig.root.visible = false;
-          scene.background = prevBg;
-          sceneFog.near = prevFogNear;
-          sceneFog.far = prevFogFar;
-        }
-        setFruzerReady(true);
-      })
-      .catch(() => {
-        // Graceful procedural fallback if Fruzer FBX fails
+        setAllAssetsSettled(true);
       });
-
-    const skyPromise = loadSkyDomeEnvironment({
-      lowMemoryMode: lowMemoryTv,
-      anisotropy: maxAnisotropy,
-      signal: assetsAbort.signal,
-    })
-      .then((sky) => {
-        if (disposed || assetsAbort.signal.aborted) {
-          sky.dispose();
-          return;
-        }
-        skyDomeRig = sky;
-        scene.add(skyDomeRig.root);
-        initObjectTextures(skyDomeRig.root);
-        skyDomeRig.root.visible =
-          currentEnvMode === 'outdoor' ||
-          currentEnvMode === 'bizarre-corridor' ||
-          currentEnvMode === 'tent';
-      })
-      .catch(() => {
-        // Keep solid sky color fallback if sky GLB fails
-      });
-
-    void Promise.allSettled([
-      coasterPromise,
-      knifePromise,
-      bizarrePromise,
-      fruzerPromise,
-      skyPromise,
-    ]).then(() => {
-      if (disposed || assetsAbort.signal.aborted) return;
-      initObjectTextures(giantClownRig.root);
-      initObjectTextures(world.root);
-      initObjectTextures(outdoor.pieBattle.root);
-      initObjectTextures(outdoor.outdoorRoot);
-      try {
-        renderer.compile(scene, camera);
-      } catch {
-        // Ignore
-      }
-      setAllAssetsSettled(true);
-    });
+    }
 
     const applyResize = (w: number, h: number) => {
       const sw = Math.max(w, 320);
@@ -1501,6 +1622,17 @@ export function CircusRun3DGame({
 
     const setEnvironmentMode = (mode: 'tent' | 'bizarre-corridor' | 'outdoor' | 'bizarre') => {
       currentEnvMode = mode;
+      if (lowMemoryTv) {
+        if (mode === 'bizarre-corridor' && !bizarreRig) {
+          void loadBizarreStage();
+        } else if (mode === 'outdoor') {
+          ensureOutdoorLoaded();
+          // Free Bizarre Circus GPU VRAM once we enter the outdoor fairground on Smart TV
+          if (bizarreRig && fruzerRig) {
+            releaseBizarreVram();
+          }
+        }
+      }
       const useCorridor = mode === 'bizarre-corridor' && Boolean(bizarreRig);
       const showTent = mode === 'tent' || (mode === 'bizarre-corridor' && !bizarreRig);
       const showOutdoor = mode === 'outdoor';
@@ -1555,28 +1687,28 @@ export function CircusRun3DGame({
       if (useCorridor) {
         (scene.background as THREE.Color).copy(corridorSkyColor);
         sceneFog.color.copy(corridorFogColor);
-        sceneFog.near = 115;
-        sceneFog.far = 290;
+        sceneFog.near = lowMemoryTv ? 58 : 115;
+        sceneFog.far = lowMemoryTv ? 132 : 290;
       } else if (showTent) {
         (scene.background as THREE.Color).copy(tentBgColor);
         sceneFog.color.copy(tentFogColor);
-        sceneFog.near = 90;
-        sceneFog.far = 240;
+        sceneFog.near = lowMemoryTv ? 55 : 90;
+        sceneFog.far = lowMemoryTv ? 135 : 240;
       } else if (useFruzerOutdoor) {
         (scene.background as THREE.Color).copy(fruzerSkyColor);
         sceneFog.color.copy(fruzerFogColor);
-        sceneFog.near = 155;
-        sceneFog.far = 420;
+        sceneFog.near = lowMemoryTv ? 78 : 155;
+        sceneFog.far = lowMemoryTv ? 185 : 420;
       } else if (showOutdoor) {
         (scene.background as THREE.Color).copy(outdoorSkyColor);
         sceneFog.color.copy(outdoorFogColor);
-        sceneFog.near = 62;
-        sceneFog.far = 195;
+        sceneFog.near = lowMemoryTv ? 48 : 62;
+        sceneFog.far = lowMemoryTv ? 155 : 195;
       } else {
         (scene.background as THREE.Color).copy(bizarreSkyColor);
         sceneFog.color.copy(bizarreFogColor);
-        sceneFog.near = 125;
-        sceneFog.far = 320;
+        sceneFog.near = lowMemoryTv ? 62 : 125;
+        sceneFog.far = lowMemoryTv ? 150 : 320;
       }
     };
 
@@ -1739,8 +1871,12 @@ export function CircusRun3DGame({
       if (disposed) return;
 
       const now = performance.now();
-      const dt = Math.min(Math.max((now - prevPerf) / 1000, 0.001), 0.05);
+      const rawDtMs = now - prevPerf;
+      const dt = Math.min(Math.max(rawDtMs / 1000, 0.001), 0.05);
       prevPerf = now;
+      if (phaseRef.current === 'PLAYING' && !externalPausedRef.current) {
+        tvResScaler.recordFrame(rawDtMs);
+      }
 
       // YouTube intro sequence (2s MOKO showcase -> 2s "¿ESTÁS PREPARADO?!" -> Countdown)
       if (
@@ -4703,7 +4839,7 @@ export function CircusRun3DGame({
         c.mesh.rotation.y += c.ry * dt;
       }
 
-      // Sync exact 60 FPS HUD snapshot for YouTube video compositor (zero React lag!)
+      // Compute live progress meters; sync 60 FPS HUD snapshot ONLY when YouTube compositor is actively recording
       const [liveBandStart, liveBandEnd] = ACT_PROGRESS_BANDS[actRef.current];
       const liveActFrac =
         actRef.current === 'BOSS_PIE_BATTLE'
@@ -4715,19 +4851,22 @@ export function CircusRun3DGame({
         CIRCUS_TOTAL_METERS,
         THREE.MathUtils.lerp(liveBandStart, liveBandEnd, liveActFrac),
       );
-      const snap = hudSnapshotRef.current;
-      snap.phase = phaseRef.current;
-      snap.currentAct = actRef.current;
-      snap.activeCue = nextCue;
-      snap.progressPct = Math.min(100, (liveMeters / CIRCUS_TOTAL_METERS) * 100);
-      snap.bossHp = bossHpRef.current;
-      snap.cannonCountdown = actRef.current === 'CANNON_LOAD' && lastCannonBeep <= 3 ? lastCannonBeep : null;
-      snap.canBallsUsed = canBoothRig.ballsFired;
-      snap.trampolineChargePct = Math.round(trampCharge * 100);
-      snap.trampolineJumps = trampJumps;
-      snap.balanceMeter = balanceVal;
-      snap.armsCrossOk = armsCrossNow;
-      snap.timeSec = now / 1000;
+      if (compositorRef.current) {
+        const snap = hudSnapshotRef.current;
+        snap.phase = phaseRef.current;
+        snap.currentAct = actRef.current;
+        snap.activeCue = nextCue;
+        snap.progressPct = Math.min(100, (liveMeters / CIRCUS_TOTAL_METERS) * 100);
+        snap.bossHp = bossHpRef.current;
+        snap.cannonCountdown =
+          actRef.current === 'CANNON_LOAD' && lastCannonBeep <= 3 ? lastCannonBeep : null;
+        snap.canBallsUsed = canBoothRig.ballsFired;
+        snap.trampolineChargePct = Math.round(trampCharge * 100);
+        snap.trampolineJumps = trampJumps;
+        snap.balanceMeter = balanceVal;
+        snap.armsCrossOk = armsCrossNow;
+        snap.timeSec = now / 1000;
+      }
 
       // Push React HUD updates at ~12Hz
       if (now - lastHudPushPerf > 85) {
@@ -4754,6 +4893,7 @@ export function CircusRun3DGame({
     const disposeAll = () => {
       if (disposed) return;
       disposed = true;
+      tvStageHooksRef.current = null;
       assetsAbort.abort();
       cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
@@ -4903,8 +5043,8 @@ export function CircusRun3DGame({
         </div>
       )}
 
-      {/* LIVE YOUTUBE VIDEO RECORDING BAR (static badge + early export button) */}
-      {isRecordingVideo && phase !== 'READY' && (
+      {/* LIVE YOUTUBE VIDEO RECORDING BAR (Desktop only — never rendered on Smart TV) */}
+      {!isAutoTvDevice && isRecordingVideo && phase !== 'READY' && (
         <div className="absolute top-3 right-3 z-40 flex items-center gap-2 rounded-xl bg-slate-950/90 border border-rose-500/80 px-3 py-1.5 shadow-xl">
           <Circle className="w-3 h-3 text-rose-500 fill-rose-500 shrink-0" />
           <span className="font-mono tabular-nums text-xs font-bold text-white whitespace-nowrap">
@@ -5561,10 +5701,19 @@ export function CircusRun3DGame({
                 <span>7 Actos · 1.000 Metros</span>
                 <span aria-hidden="true">·</span>
                 <span>Payaso Gigante 3D listo</span>
-                <span aria-hidden="true">·</span>
-                <span>{bizarreReady ? 'Carpa 3D lista' : 'Cargando Carpa 3D...'}</span>
-                <span aria-hidden="true">·</span>
-                <span>{fruzerReady ? 'Feria 3D lista' : 'Cargando Feria 3D...'}</span>
+                {isAutoTvDevice ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Modo Smart TV Optimizado</span>
+                  </>
+                ) : (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{bizarreReady ? 'Carpa 3D lista' : 'Cargando Carpa 3D...'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{fruzerReady ? 'Feria 3D lista' : 'Cargando Feria 3D...'}</span>
+                  </>
+                )}
               </div>
               <h1 className="font-display text-2xl sm:text-4xl font-black text-white [text-wrap:balance]">
                 {circusVariant === 'bizarre-corridor'
@@ -5598,7 +5747,10 @@ export function CircusRun3DGame({
 
               <button
                 type="button"
-                onClick={() => setCircusVariant('bizarre-corridor')}
+                onClick={() => {
+                  setCircusVariant('bizarre-corridor');
+                  tvStageHooksRef.current?.ensureBizarreLoaded();
+                }}
                 className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                   circusVariant === 'bizarre-corridor'
                     ? 'bg-fuchsia-500/20 border-fuchsia-400 text-white'
@@ -5613,83 +5765,87 @@ export function CircusRun3DGame({
               </button>
             </div>
 
-            {/* Dual Quality Mode Selector: YouTube Ultra 4K vs Smart TV Ligero */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleSelectQuality('ultra-pbr')}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                  graphicsQuality === 'ultra-pbr'
-                    ? 'bg-emerald-500/20 border-emerald-400 text-white'
-                    : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Monitor className="w-5 h-5 text-emerald-400 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-bold whitespace-nowrap">
-                    🎬 Calidad YouTube Ultra 4K {!isAutoTvDevice ? '(Auto PC)' : ''}
-                  </div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    MSAA 2x, texturas 100%, 16x, ACES + Bloom
-                  </div>
-                </div>
-              </button>
+            {/* Dual Quality Mode & YouTube Studio Selectors (Desktop / PC only — hidden on Smart TV) */}
+            {!isAutoTvDevice && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectQuality('ultra-pbr')}
+                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      graphicsQuality === 'ultra-pbr'
+                        ? 'bg-emerald-500/20 border-emerald-400 text-white'
+                        : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <Monitor className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold whitespace-nowrap">
+                        🎬 Calidad YouTube Ultra 4K (Auto PC)
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        MSAA 2x, texturas 100%, 16x, ACES + Bloom
+                      </div>
+                    </div>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => handleSelectQuality('toon-ink')}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                  graphicsQuality === 'toon-ink'
-                    ? 'bg-amber-500/20 border-amber-400 text-white'
-                    : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Tv className="w-5 h-5 text-amber-400 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-bold whitespace-nowrap">
-                    📺 Modo Smart TV (Ligero) {isAutoTvDevice ? '(Auto TV)' : ''}
-                  </div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    Fluido con todas las texturas nítidas · 1x
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectQuality('toon-ink')}
+                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      graphicsQuality === 'toon-ink'
+                        ? 'bg-amber-500/20 border-amber-400 text-white'
+                        : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <Tv className="w-5 h-5 text-amber-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold whitespace-nowrap">
+                        📺 Modo Smart TV (Ligero)
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        Fluido con todas las texturas nítidas · 1x
+                      </div>
+                    </div>
+                  </button>
                 </div>
-              </button>
-            </div>
 
-            {/* Interactive vs YouTube Video Auto-Pilot Mode */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setPlayMode('youtube-auto')}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                  playMode === 'youtube-auto'
-                    ? 'bg-yellow-400/15 border-yellow-300 text-white'
-                    : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Video className="w-5 h-5 text-yellow-300 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-sm font-bold whitespace-nowrap">Modo Vídeo / YouTube</div>
-                  <div className="text-[11px] text-slate-400 truncate">Piloto automático completo los 7 actos</div>
-                </div>
-              </button>
+                {/* Interactive vs YouTube Video Auto-Pilot Mode */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPlayMode('youtube-auto')}
+                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      playMode === 'youtube-auto'
+                        ? 'bg-yellow-400/15 border-yellow-300 text-white'
+                        : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <Video className="w-5 h-5 text-yellow-300 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold whitespace-nowrap">Modo Vídeo / YouTube</div>
+                      <div className="text-[11px] text-slate-400 truncate">Piloto automático completo los 7 actos</div>
+                    </div>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setPlayMode('interactive')}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                  playMode === 'interactive'
-                    ? 'bg-cyan-500/15 border-cyan-400 text-white'
-                    : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Sparkles className="w-5 h-5 text-cyan-400 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-sm font-bold whitespace-nowrap">Interactivo (Cámara/Teclado)</div>
-                  <div className="text-[11px] text-slate-400 truncate">Esquiva, lanza tartas y brazos en cruz</div>
+                  <button
+                    type="button"
+                    onClick={() => setPlayMode('interactive')}
+                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      playMode === 'interactive'
+                        ? 'bg-cyan-500/15 border-cyan-400 text-white'
+                        : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <Sparkles className="w-5 h-5 text-cyan-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold whitespace-nowrap">Interactivo (Cámara/Teclado)</div>
+                      <div className="text-[11px] text-slate-400 truncate">Esquiva, lanza tartas y brazos en cruz</div>
+                    </div>
+                  </button>
                 </div>
-              </button>
-            </div>
+              </>
+            )}
 
             {/* Voice toggle + Direct Act Jump Buttons */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
@@ -5750,7 +5906,7 @@ export function CircusRun3DGame({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className={`grid grid-cols-1 ${isAutoTvDevice ? '' : 'sm:grid-cols-2'} gap-2.5`}>
               <button
                 type="button"
                 onClick={() => startCircusRun('TENT_RUN', 0)}
@@ -5760,28 +5916,30 @@ export function CircusRun3DGame({
                 <span>¡Empezar Aventura (1.000M)!</span>
               </button>
 
-              <button
-                type="button"
-                onClick={startYoutubeRecordAndPlay}
-                disabled={isPreparingExport}
-                className="w-full py-3.5 px-5 rounded-2xl bg-rose-600 hover:bg-rose-500 disabled:opacity-75 text-white font-display text-base sm:text-lg font-black flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg border border-rose-300/40"
-              >
-                <Video className="w-5 h-5 shrink-0" />
-                <span>
-                  {isPreparingExport
-                    ? 'Cargando 4K y texturas...'
-                    : 'Grabar y Exportar YouTube (Máx. Calidad)'}
-                </span>
-              </button>
+              {!isAutoTvDevice && (
+                <button
+                  type="button"
+                  onClick={startYoutubeRecordAndPlay}
+                  disabled={isPreparingExport}
+                  className="w-full py-3.5 px-5 rounded-2xl bg-rose-600 hover:bg-rose-500 disabled:opacity-75 text-white font-display text-base sm:text-lg font-black flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg border border-rose-300/40"
+                >
+                  <Video className="w-5 h-5 shrink-0" />
+                  <span>
+                    {isPreparingExport
+                      ? 'Cargando 4K y texturas...'
+                      : 'Grabar y Exportar YouTube (Máx. Calidad)'}
+                  </span>
+                </button>
+              )}
             </div>
 
-            {recordingError && (
+            {!isAutoTvDevice && recordingError && (
               <div className="rounded-xl bg-rose-950/80 border border-rose-400/50 px-3.5 py-2 text-xs text-rose-200">
                 {recordingError}
               </div>
             )}
 
-            {exportedVideo && (
+            {!isAutoTvDevice && exportedVideo && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-950/75 border border-emerald-400/50 px-3.5 py-2.5 text-xs">
                 <span className="font-semibold text-emerald-200 truncate">
                   Vídeo listo: {exportedVideo.filename} ({exportedVideo.sizeMb} MB)

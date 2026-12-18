@@ -38,9 +38,10 @@ import {
 } from '../../utils/mokoProgress';
 import {
   getGraphicsQuality,
+  isSmartTvBrowser,
   setGraphicsQuality,
   type GraphicsQualityMode,
-} from '../../utils/tvPerformance';
+} from '../../utils/deviceProfile';
 import { HandMenuCursorOverlay } from '../HandMenuCursorOverlay';
 
 const ART_W = 1672;
@@ -883,57 +884,61 @@ export function MokoTvMenu({
                 )}
               </button>
 
+              {!isSmartTvBrowser() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: GraphicsQualityMode =
+                      graphicsQuality === 'toon-ink' ? 'ultra-pbr' : 'toon-ink';
+                    setGraphicsQuality(next);
+                    setGraphicsQualityState(next);
+                  }}
+                  className={`sm:col-span-2 h-12 px-4 rounded-2xl border-2 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    graphicsQuality === 'toon-ink'
+                      ? 'border-amber-400 bg-amber-50 text-amber-950'
+                      : 'border-indigo-400 bg-indigo-50 text-indigo-950'
+                  }`}
+                >
+                  <Sparkles
+                    className={`w-4 h-4 ${
+                      graphicsQuality === 'toon-ink' ? 'text-amber-600' : 'text-indigo-600'
+                    }`}
+                  />
+                  {graphicsQuality === 'toon-ink'
+                    ? 'Calidad 3D: Modo Smart TV (Ligero)'
+                    : 'Calidad 3D: YouTube Ultra 4K (Máxima Calidad)'}
+                </button>
+              )}
+            </div>
+
+            {/* Design Lab & Engine Styles Showcase Entry (PC / desktop only) */}
+            {!isSmartTvBrowser() && (
               <button
                 type="button"
                 onClick={() => {
-                  const next: GraphicsQualityMode =
-                    graphicsQuality === 'toon-ink' ? 'ultra-pbr' : 'toon-ink';
-                  setGraphicsQuality(next);
-                  setGraphicsQualityState(next);
+                  setModal('none');
+                  setShowDesignLab(true);
                 }}
-                className={`sm:col-span-2 h-12 px-4 rounded-2xl border-2 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${
-                  graphicsQuality === 'toon-ink'
-                    ? 'border-amber-400 bg-amber-50 text-amber-950'
-                    : 'border-indigo-400 bg-indigo-50 text-indigo-950'
-                }`}
+                className="w-full rounded-2xl border-2 border-indigo-400 bg-gradient-to-r from-indigo-600 via-purple-600 to-sky-600 hover:brightness-110 text-white p-4 flex items-center justify-between gap-4 shadow-md cursor-pointer transition-all"
               >
-                <Sparkles
-                  className={`w-4 h-4 ${
-                    graphicsQuality === 'toon-ink' ? 'text-amber-600' : 'text-indigo-600'
-                  }`}
-                />
-                {graphicsQuality === 'toon-ink'
-                  ? 'Calidad 3D: Modo Smart TV (Ligero)'
-                  : 'Calidad 3D: YouTube Ultra 4K (Máxima Calidad)'}
+                <div className="flex items-center gap-3 text-left">
+                  <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                    <Palette className="w-6 h-6 text-amber-300" />
+                  </div>
+                  <div>
+                    <div className="font-display font-extrabold text-sm sm:text-base">
+                      🎨 Laboratorio de Diseño y Estilos (3D, Cartoon, Pixel, Paper Craft...)
+                    </div>
+                    <div className="text-xs text-indigo-100 leading-snug">
+                      Prueba 10 motores jugables en vivo, láminas conceptuales y límites reales en Smart TV.
+                    </div>
+                  </div>
+                </div>
+                <span className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-indigo-700 font-display font-extrabold text-xs">
+                  Abrir →
+                </span>
               </button>
-            </div>
-
-            {/* Design Lab & Engine Styles Showcase Entry */}
-            <button
-              type="button"
-              onClick={() => {
-                setModal('none');
-                setShowDesignLab(true);
-              }}
-              className="w-full rounded-2xl border-2 border-indigo-400 bg-gradient-to-r from-indigo-600 via-purple-600 to-sky-600 hover:brightness-110 text-white p-4 flex items-center justify-between gap-4 shadow-md cursor-pointer transition-all"
-            >
-              <div className="flex items-center gap-3 text-left">
-                <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                  <Palette className="w-6 h-6 text-amber-300" />
-                </div>
-                <div>
-                  <div className="font-display font-extrabold text-sm sm:text-base">
-                    🎨 Laboratorio de Diseño y Estilos (3D, Cartoon, Pixel, Paper Craft...)
-                  </div>
-                  <div className="text-xs text-indigo-100 leading-snug">
-                    Prueba 10 motores jugables en vivo, láminas conceptuales y límites reales en Smart TV.
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-indigo-900 font-display font-extrabold text-xs">
-                Abrir →
-              </span>
-            </button>
+            )}
 
             <div className="flex items-center justify-between gap-3 pt-1">
               {mirrorMode ? (

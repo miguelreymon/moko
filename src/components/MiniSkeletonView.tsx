@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { ACTION_META, type MiniSkeletonPoint, type TelemetryPacket } from '../types/game';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { isTvPerfMode } from '../utils/tvPerformance';
+import { isTvPerfMode } from '../utils/deviceProfile';
 
 interface MiniSkeletonViewProps {
   connected: boolean;

@@ -285,16 +285,13 @@ export function buildCircusWorld(lowMemory: boolean): CircusWorld {
     map: outerFloorTex ?? undefined,
     roughness: 0.9,
   });
-  const matTentWall = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: tentWallTex ?? undefined,
-      roughness: 0.88,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-      envMapIntensity: 0.1,
-    }),
-  );
+  const matTentWall = makeMatteMat({
+    color: 0xffffff,
+    map: tentWallTex ?? undefined,
+    roughness: 0.88,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
   const matTentRoof = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xffffff,

@@ -1,7 +1,10 @@
 /**
- * Procedural Cheerful Circus Web Audio Synth + Spanish Voice Callouts
- * Zero external MP3s — instant load on Smart TVs and browsers.
+ * Procedural Cheerful Circus Web Audio Synth + Soundtrack Engine
+ * Uses RAM-resident AudioBuffer on PC/YouTube export for zero-cut recording,
+ * and lightweight native streaming HTMLAudioElement on Smart TVs to save ~50MB RAM.
  */
+
+import { isSmartTvBrowser } from '../../utils/deviceProfile';
 
 const CIRCUS_MUSIC_TRACKS = [
   '/assets/aistudio/Ringmaster_Dash_1bfb03ff.mp3',
@@ -55,10 +58,12 @@ export class CircusAudioEngine {
   private crossfadeStartMs = 0;
   private duckUntilMs = 0;
   private useSynthFallback = false;
+  private readonly lightTvStreaming: boolean;
 
   constructor() {
-    if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
-      // Prefetch raw MP3 bytes immediately so decodeAudioData is near-instant on user gesture
+    this.lightTvStreaming = isSmartTvBrowser();
+    if (!this.lightTvStreaming && typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+      // Desktop / YouTube recording: prefetch raw MP3 bytes so decodeAudioData is near-instant
       void this.prefetchTrackBytes(0);
       void this.prefetchTrackBytes(1);
     }
@@ -147,7 +152,7 @@ export class CircusAudioEngine {
 
   public unlock(): void {
     const ctx = this.getCtx(true);
-    if (ctx) {
+    if (ctx && !this.lightTvStreaming) {
       void this.ensureTrackBuffer(0);
       void this.ensureTrackBuffer(1);
     }
@@ -439,7 +444,7 @@ export class CircusAudioEngine {
     const sessionId = ++this.musicSessionId;
 
     const ctx = this.getCtx(true);
-    if (!ctx) {
+    if (!ctx || this.lightTvStreaming) {
       this.startHtmlFallbackPlayback();
     } else {
       if (this.musicGain) {

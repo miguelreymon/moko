@@ -104,6 +104,15 @@ export default defineConfig(() => {
     },
     build: {
       target: ['es2019', 'chrome68', 'safari12'],
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('/node_modules/three/')) {
+              return 'three-vendor';
+            }
+          },
+        },
+      },
     },
     server: {
       allowedHosts: true,

@@ -7,7 +7,7 @@ import { recordMokoGameResult } from '../utils/mokoProgress';
 import { liveTelemetryBus } from '../utils/telemetryBus';
 import { useMokoCountdown } from '../hooks/useMokoCountdown';
 import { useRemoteGameCommands } from '../hooks/useRemoteGameCommands';
-import { getPerformanceTier } from '../utils/tvPerformance';
+import { getPerformanceTier } from '../utils/deviceProfile';
 import { GameCountdownOverlay } from './GameCountdownOverlay';
 
 interface QueNoTePilleGameProps {

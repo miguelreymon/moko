@@ -1,5 +1,5 @@
 import type { MiniSkeletonPoint } from '../../types/game';
-import { getPerformanceTier } from '../../utils/tvPerformance';
+import { getPerformanceTier } from '../../utils/deviceProfile';
 
 export interface DiscoDancerInput {
   skeleton?: MiniSkeletonPoint[];

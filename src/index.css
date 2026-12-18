@@ -705,3 +705,35 @@ button[data-hand-hover="true"]:not(.moko-item) {
   will-change: transform, opacity;
   animation: circus-intro-ready-text 2s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+
+/* Smart TV lightweight CSS profile: eliminate heavy box-shadow repaints and excess GPU layers */
+body.is-smart-tv .moko-item {
+  will-change: auto;
+  transition: transform 0.14s ease-out;
+}
+
+body.is-smart-tv .moko-item.is-sel {
+  filter: none;
+}
+
+body.is-smart-tv .moko-item.is-sel::before {
+  box-shadow: 0 0 0 0.55em #ffffff, 0 0 0 1.05em rgba(255, 224, 66, 0.92);
+  will-change: auto;
+  animation: none !important;
+}
+
+body.is-smart-tv .moko-tile.is-sel::after {
+  display: none !important;
+  animation: none !important;
+}
+
+body.is-smart-tv .moko-btn,
+body.is-smart-tv .moko-cloud,
+body.is-smart-tv .moko-eye-pupil-anim,
+body.is-smart-tv .moko-eyelid-anim,
+body.is-smart-tv .moko-load-stripes,
+body.is-smart-tv .circus-smoke-puff {
+  animation: none !important;
+  will-change: auto;
+}
+

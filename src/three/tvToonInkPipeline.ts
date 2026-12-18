@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { getSharedToonGradient, isToonInkQuality } from '../utils/tvPerformance';
+import { isSmartTvBrowser, isToonInkQuality } from '../utils/deviceProfile';
 
-const MAX_OUTLINES_PER_SCENE = 240;
+const MAX_OUTLINES_DESKTOP = 120;
 const FLAT_GEOMETRY_TYPES = new Set([
   'PlaneGeometry',
   'CircleGeometry',
@@ -12,6 +12,8 @@ const FLAT_GEOMETRY_TYPES = new Set([
 let installed = false;
 let designLabHostEl: HTMLElement | null = null;
 let sharedOutlineMat: THREE.MeshBasicMaterial | null = null;
+let cachedGradProvider: (() => THREE.DataTexture) | null = null;
+let fallbackToonGrad: THREE.DataTexture | null = null;
 
 const processedMeshes = new WeakSet<THREE.Mesh>();
 const convertedMats = new WeakMap<THREE.Material, THREE.MeshToonMaterial>();
@@ -22,6 +24,20 @@ const sceneScanMeta = new WeakMap<
 
 export function setDesignLabHostElement(host: HTMLElement | null): void {
   designLabHostEl = host;
+}
+
+function getToonGradient(): THREE.DataTexture {
+  if (cachedGradProvider) return cachedGradProvider();
+  if (fallbackToonGrad) return fallbackToonGrad;
+  const gradColors = new Uint8Array([95, 185, 255]);
+  const tex = new THREE.DataTexture(gradColors, 3, 1, THREE.RedFormat);
+  tex.unpackAlignment = 1;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  fallbackToonGrad = tex;
+  return tex;
 }
 
 function getOutlineMaterial(): THREE.MeshBasicMaterial {
@@ -35,8 +51,10 @@ function getOutlineMaterial(): THREE.MeshBasicMaterial {
 }
 
 function upgradeToToonMaterial(mat: THREE.Material): THREE.Material {
+  // Keep fast unlit / Lambert / Toon / special shaders untouched (Lambert is already optimal on Smart TVs)
   if (
     mat instanceof THREE.MeshToonMaterial ||
+    mat instanceof THREE.MeshLambertMaterial ||
     mat instanceof THREE.MeshBasicMaterial ||
     mat instanceof THREE.ShaderMaterial ||
     mat instanceof THREE.PointsMaterial ||
@@ -53,7 +71,7 @@ function upgradeToToonMaterial(mat: THREE.Material): THREE.Material {
   const toon = new THREE.MeshToonMaterial({
     color: anyMat.color ? anyMat.color.clone() : new THREE.Color(0xffffff),
     map: anyMat.map ?? undefined,
-    gradientMap: getSharedToonGradient(),
+    gradientMap: getToonGradient(),
     emissive: anyMat.emissive ? anyMat.emissive.clone() : new THREE.Color(0x000000),
     emissiveMap: anyMat.emissiveMap ?? undefined,
     emissiveIntensity: anyMat.emissiveIntensity ?? 0,
@@ -113,16 +131,18 @@ function shouldOutlineMesh(mesh: THREE.Mesh): boolean {
   return true;
 }
 
-function applyToonInkPass(scene: THREE.Scene, nowMs: number): void {
+function applyToonInkPass(scene: THREE.Scene, nowMs: number, isTv: boolean): void {
   const meta = sceneScanMeta.get(scene) ?? {
     childCount: -1,
     lastScanMs: 0,
     outlineCount: 0,
   };
 
+  // On Smart TVs avoid frequent full-scene traversals unless top-level children changed
+  const rescanIntervalMs = isTv ? 2600 : 850;
   if (
     meta.childCount === scene.children.length &&
-    nowMs - meta.lastScanMs < 450
+    nowMs - meta.lastScanMs < rescanIntervalMs
   ) {
     return;
   }
@@ -130,7 +150,9 @@ function applyToonInkPass(scene: THREE.Scene, nowMs: number): void {
   meta.childCount = scene.children.length;
   meta.lastScanMs = nowMs;
 
-  const outlineMat = getOutlineMaterial();
+  // Smart TV GPUs skip BackSide outline clone meshes completely (saves up to 240 extra draw calls & 2x vertices!)
+  const maxOutlines = isTv ? 0 : MAX_OUTLINES_DESKTOP;
+  const outlineMat = maxOutlines > 0 ? getOutlineMaterial() : null;
 
   scene.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -148,8 +170,9 @@ function applyToonInkPass(scene: THREE.Scene, nowMs: number): void {
     }
 
     if (
-      meta.outlineCount < MAX_OUTLINES_PER_SCENE &&
-      (meta.outlineCount < 110 || obj.matrixAutoUpdate) &&
+      outlineMat &&
+      meta.outlineCount < maxOutlines &&
+      (meta.outlineCount < 80 || obj.matrixAutoUpdate) &&
       !obj.userData.__mokoTvOutline &&
       shouldOutlineMesh(obj)
     ) {
@@ -168,14 +191,20 @@ function applyToonInkPass(scene: THREE.Scene, nowMs: number): void {
 }
 
 /**
- * Installs a lightweight global WebGL render hook that enforces Toon + Ink
- * styling across all 3D games when GraphicsQualityMode is 'toon-ink'
- * (automatically yielding to DesignLabRenderBridge when inside the Design Lab).
+ * Installs a lightweight global WebGL render hook when a 3D game initializes WebGLRenderer.
+ * Enforces fast Toon/Lambert shading when GraphicsQualityMode is 'toon-ink',
+ * while skipping expensive outline duplication and frequent CPU scene traversals on Smart TVs.
  */
-export function installGlobalToonInkPipeline(): void {
+export function installGlobalToonInkPipeline(
+  gradientProvider?: () => THREE.DataTexture,
+): void {
+  if (gradientProvider) {
+    cachedGradProvider = gradientProvider;
+  }
   if (installed || typeof window === 'undefined') return;
   installed = true;
 
+  const isTv = isSmartTvBrowser();
   const proto = THREE.WebGLRenderer.prototype;
   const origRender = proto.render;
 
@@ -192,7 +221,7 @@ export function installGlobalToonInkPipeline(): void {
       if (this.toneMapping !== THREE.NoToneMapping) {
         this.toneMapping = THREE.NoToneMapping;
       }
-      applyToonInkPass(scene, performance.now());
+      applyToonInkPass(scene, performance.now(), isTv);
     }
 
     return origRender.call(this, scene, camera);

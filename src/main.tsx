@@ -1,12 +1,9 @@
 import './utils/tvCompatPolyfills';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { installGlobalToonInkPipeline } from './three/tvToonInkPipeline';
 import { isDynamicImportError, tryRecoverWithSingleReload } from './utils/lazyWithRetry';
 import App from './App.tsx';
 import './index.css';
-
-installGlobalToonInkPipeline();
 
 interface ErrorBoundaryState {
   hasError: boolean;

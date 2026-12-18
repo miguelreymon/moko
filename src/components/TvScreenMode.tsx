@@ -53,14 +53,14 @@ import {
 import { loadMokoProgress, recordMokoGameResult } from '../utils/mokoProgress';
 import { remoteCommandBus } from '../utils/remoteCommandBus';
 import { liveTelemetryBus } from '../utils/telemetryBus';
-import { applySmartTvOptimizations } from '../utils/tvPerformance';
+import { applySmartTvOptimizations } from '../utils/deviceProfile';
 import { useRealLoadProgress } from '../utils/loadingProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
 import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
 import { MokoPlayAgainModal, preloadMokoVictoryArt } from './MokoPlayAgainModal';
-import { MOKO_CUPS, type TournamentCup } from './TorneosHubGame';
+import { MOKO_CUPS, type TournamentCup } from '../data/mokoCups';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 
 const MokoTvMenu = lazyWithRetry(() =>

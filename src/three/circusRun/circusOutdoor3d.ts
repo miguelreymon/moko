@@ -1292,9 +1292,12 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
   podiumGroup.add(heroRig.root);
 
   // Dedicated warm celebration spotlight lighting hero + trophy crisply against twilight!
+  // On Smart TV (lowMemory) omit from scene graph to avoid extra per-pixel PointLight cost.
   const podiumLight = new THREE.PointLight(0xfff4d4, 0, 22, 1.4);
   podiumLight.position.set(0, 5.2, 3.5);
-  podiumGroup.add(podiumLight);
+  if (!lowMemory) {
+    podiumGroup.add(podiumLight);
+  }
 
   // 3D HDR Fireworks Particle Pool (8 bursts x 18 sparks = 144 pre-allocated spheres -> zero GC!)
   const fireworkMatPalette = [
@@ -1421,7 +1424,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
   const zipBirdTipGeo = trackGeo(new THREE.ConeGeometry(0.13, 0.26, 6));
 
   const zipBirdBellyMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xfef9c3,
       emissive: 0xfef08a,
       emissiveIntensity: 0.25,
@@ -1429,7 +1432,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
     }),
   );
   const zipBirdBeakMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    createCartoonMaterial({
       color: 0xf97316,
       emissive: 0xea580c,
       emissiveIntensity: 0.28,
@@ -1451,7 +1454,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
       bRoot.visible = false;
 
       const bBodyMat = trackMat(
-        new THREE.MeshStandardMaterial({
+        createCartoonMaterial({
           color: bodyHex,
           emissive: bodyHex,
           emissiveIntensity: 0.32,
@@ -1459,7 +1462,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
         }),
       );
       const bWingMat = trackMat(
-        new THREE.MeshStandardMaterial({
+        createCartoonMaterial({
           color: wingHex,
           emissive: wingHex,
           emissiveIntensity: 0.3,
@@ -1467,7 +1470,7 @@ export function buildCircusOutdoorExtensions(lowMemory: boolean): CircusOutdoorE
         }),
       );
       const bCrestMat = trackMat(
-        new THREE.MeshStandardMaterial({
+        createCartoonMaterial({
           color: crestHex,
           emissive: crestHex,
           emissiveIntensity: 0.32,

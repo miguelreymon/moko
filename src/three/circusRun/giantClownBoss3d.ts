@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCartoonMaterial } from '../../utils/tvPerformance';
 
 export interface GiantClownBossOptions {
   lowMemoryMode?: boolean;
@@ -178,8 +179,11 @@ export function buildGiantClownBoss3D(
   const hatTex = trackTex(makeStripedTexture('#7e22ce', '#facc15', 6, true, aniso));
   const bowTex = trackTex(makeBowtieTexture(aniso));
 
-  // Varied PBR materials for unmistakable silhouettes & cartoon polish
+  // Varied PBR materials on PC/Ultra 4K, lightweight Toon/Lambert on Smart TV
   const makeMat = (params: THREE.MeshStandardMaterialParameters) => {
+    if (lowMem) {
+      return trackMat(createCartoonMaterial(params));
+    }
     const m = new THREE.MeshStandardMaterial(params);
     m.envMapIntensity = 0.25;
     return trackMat(m);

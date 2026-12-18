@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createCartoonMaterial } from '../../utils/tvPerformance';
 
 export interface RollerCoasterRig {
   root: THREE.Group;
@@ -55,27 +56,27 @@ function createCircusBird(
   const root = new THREE.Group();
   root.visible = false;
 
-  const bodyMat = new THREE.MeshStandardMaterial({
+  const bodyMat = createCartoonMaterial({
     color: bodyHex,
     roughness: 0.42,
     metalness: 0.08,
   });
-  const bellyMat = new THREE.MeshStandardMaterial({
+  const bellyMat = createCartoonMaterial({
     color: 0xfef9c3,
     roughness: 0.55,
     metalness: 0.04,
   });
-  const wingMat = new THREE.MeshStandardMaterial({
+  const wingMat = createCartoonMaterial({
     color: wingHex,
     roughness: 0.4,
     metalness: 0.1,
   });
-  const crestMat = new THREE.MeshStandardMaterial({
+  const crestMat = createCartoonMaterial({
     color: crestHex,
     roughness: 0.35,
     metalness: 0.08,
   });
-  const beakMat = new THREE.MeshStandardMaterial({
+  const beakMat = createCartoonMaterial({
     color: 0xf97316,
     roughness: 0.32,
     metalness: 0.12,
@@ -191,8 +192,34 @@ export async function loadRollerCoasterRig(
     obj.receiveShadow = false;
     obj.userData.__noOutline = true;
 
+    const convertedMats: THREE.Material[] = [];
     for (const m of mats) {
-      if (!m || seenMats.has(m)) continue;
+      if (!m) continue;
+      if (lowMemoryMode && m instanceof THREE.MeshStandardMaterial) {
+        const cached = m.userData.__tvLambert as THREE.MeshLambertMaterial | undefined;
+        if (cached) {
+          convertedMats.push(cached);
+          continue;
+        }
+        const matName = (m.name || '').toLowerCase();
+        const isSign = matName.includes('texos') || matName.includes('cartel_fondo');
+        const lam = new THREE.MeshLambertMaterial({
+          name: m.name,
+          color: m.color ? m.color.clone() : 0xffffff,
+          map: m.map ?? null,
+          emissive: isSign && m.color ? m.color.clone().multiplyScalar(0.35) : m.emissive ? m.emissive.clone() : 0x000000,
+          emissiveMap: m.emissiveMap ?? null,
+          transparent: m.transparent,
+          opacity: m.opacity,
+          alphaTest: m.alphaTest,
+          side: m.side,
+        });
+        m.userData.__tvLambert = lam;
+        convertedMats.push(lam);
+        continue;
+      }
+
+      if (seenMats.has(m)) continue;
       seenMats.add(m);
       const std = m as THREE.MeshStandardMaterial;
       const matName = (std.name || '').toLowerCase();
@@ -210,6 +237,10 @@ export async function loadRollerCoasterRig(
         }
       }
       std.needsUpdate = true;
+    }
+
+    if (lowMemoryMode && convertedMats.length > 0) {
+      obj.material = Array.isArray(obj.material) ? convertedMats : convertedMats[0];
     }
   });
 
