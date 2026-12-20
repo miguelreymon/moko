@@ -629,6 +629,7 @@ export function MokoTvMenu({
             item.gameId === 'speed-run-3d'
               ? Math.max(
                   progress.records['speed-run-3d']?.bestScore ?? 0,
+                  progress.records['wild-west-run-3d']?.bestScore ?? 0,
                   progress.records['speed-run-ciudad']?.bestScore ?? 0,
                   progress.records['huida-jurasica']?.bestScore ?? 0,
                   progress.records['huida-jurasica-jungla']?.bestScore ?? 0,
@@ -1450,6 +1451,28 @@ export function MokoTvMenu({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal('none');
+                  onLaunchGame('wild-west-run-3d');
+                }}
+                className="text-left rounded-3xl border-4 border-[#B45309] bg-gradient-to-b from-amber-100 via-orange-100 to-yellow-100 hover:brightness-105 p-5 shadow-[0_6px_0_#78350F] transition-transform hover:scale-[1.02] cursor-pointer space-y-2"
+              >
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#B45309] text-white text-[11px] font-extrabold">
+                  NUEVO MVP · 1ª Y 3ª PERSONA · 1 MIN
+                </span>
+                <div className="font-display text-xl font-extrabold text-amber-950">
+                  🤠 Lejano Oeste 3D
+                </div>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  Salta cactus y dinamita TNT, agáchate bajo carteles de Saloon, esquiva carretas y plantas rodadoras.
+                </p>
+                <div className="pt-1 font-display font-extrabold text-sm text-[#92400E]">
+                  ¡Cabalgar por el Oeste! →
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {

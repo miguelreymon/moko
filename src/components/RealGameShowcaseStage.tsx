@@ -9,6 +9,9 @@ const SpeedRun3DGame = lazy(() =>
 const CitySpeedRun3DGame = lazy(() =>
   import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
 );
+const WildWestRun3DGame = lazy(() =>
+  import('./WildWestRun3DGame').then((m) => ({ default: m.WildWestRun3DGame })),
+);
 const ActionFitCityGame = lazy(() =>
   import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
 );
@@ -244,6 +247,16 @@ export function RealGameShowcaseStage({
       case 'speed-run-ciudad':
         return (
           <CitySpeedRun3DGame
+            telemetryP1={demoTelemetry}
+            telemetryP2={null}
+            playerCount={playerCount}
+            onPlayerCountChange={setPlayerCount}
+            fullscreenLayout
+          />
+        );
+      case 'wild-west-run-3d':
+        return (
+          <WildWestRun3DGame
             telemetryP1={demoTelemetry}
             telemetryP2={null}
             playerCount={playerCount}

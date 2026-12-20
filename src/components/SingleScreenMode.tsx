@@ -53,6 +53,9 @@ const SpeedRun3DGame = lazyWithRetry(() =>
 const CitySpeedRun3DGame = lazyWithRetry(() =>
   import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
 );
+const WildWestRun3DGame = lazyWithRetry(() =>
+  import('./WildWestRun3DGame').then((m) => ({ default: m.WildWestRun3DGame })),
+);
 const ActionFitCityGame = lazyWithRetry(() =>
   import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
 );
@@ -231,6 +234,7 @@ export function SingleScreenMode({
         if (
           snapshot.game === 'speed-run-3d' ||
           snapshot.game === 'speed-run-ciudad' ||
+          snapshot.game === 'wild-west-run-3d' ||
           snapshot.game === 'floor-is-lava-3d' ||
           snapshot.game === 'monky-jump' ||
           snapshot.game === 'jump-contest' ||
@@ -305,6 +309,7 @@ export function SingleScreenMode({
       activeGame === 'ar-blocks' ||
       activeGame === 'speed-run-3d' ||
       activeGame === 'speed-run-ciudad' ||
+      activeGame === 'wild-west-run-3d' ||
       activeGame === 'huida-jurasica' ||
       activeGame === 'huida-jurasica-jungla') &&
     playerCount === 2
@@ -531,6 +536,17 @@ export function SingleScreenMode({
               }`}
             >
               🏙️ Ciudad 30s
+            </button>
+            <button
+              type="button"
+              onClick={() => switchGameClean('wild-west-run-3d')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGame === 'wild-west-run-3d'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🤠 Oeste 1m
             </button>
             <button
               type="button"
@@ -938,9 +954,11 @@ export function SingleScreenMode({
                     : activeGame === 'jump-contest'
                       ? 'speed-run-3d'
                       : activeGame === 'speed-run-3d'
-                        ? 'speed-run-ciudad'
-                        : activeGame === 'speed-run-ciudad'
-                          ? 'huida-jurasica'
+                        ? 'wild-west-run-3d'
+                        : activeGame === 'wild-west-run-3d'
+                          ? 'speed-run-ciudad'
+                          : activeGame === 'speed-run-ciudad'
+                            ? 'huida-jurasica'
                           : activeGame === 'huida-jurasica'
                           ? 'huida-jurasica-jungla'
                           : activeGame === 'huida-jurasica-jungla'
@@ -1202,6 +1220,14 @@ export function SingleScreenMode({
                 />
               ) : activeGame === 'speed-run-ciudad' ? (
                 <CitySpeedRun3DGame
+                  telemetryP1={null}
+                  playerCount={playerCount}
+                  onPlayerCountChange={setPlayerCount}
+                  onGameStateChange={handleGameStateChange}
+                  fullscreenLayout={isFullscreenPlay}
+                />
+              ) : activeGame === 'wild-west-run-3d' ? (
+                <WildWestRun3DGame
                   telemetryP1={null}
                   playerCount={playerCount}
                   onPlayerCountChange={setPlayerCount}

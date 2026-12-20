@@ -214,10 +214,12 @@ const CATEGORY_QUICK_GAMES: Record<
     { id: 'super-goalkeeper', label: 'Portero 3D' },
     { id: 'floor-is-lava-3d', label: 'Suelo es Lava' },
     { id: 'speed-run-3d', label: 'Speed Run 3D' },
+    { id: 'wild-west-run-3d', label: 'Lejano Oeste 3D' },
     { id: 'speed-run-ciudad', label: 'Ciudad 3D (30s)' },
     { id: 'jump-contest', label: 'Concurso Saltos' },
   ],
   aventuras: [
+    { id: 'wild-west-run-3d', label: 'Lejano Oeste 3D' },
     { id: 'circus-bizarre-3d', label: 'Circo Bizarro 3D' },
     { id: 'circus-run-3d', label: 'Gran Circo 3D' },
     { id: 'moko-remo', label: 'Moko Remo Canoas' },

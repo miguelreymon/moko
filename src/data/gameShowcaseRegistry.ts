@@ -43,6 +43,17 @@ const ARCHETYPE_BY_GAME: Partial<Record<GameId, Omit<ShowcaseGamePreset, 'id' | 
     secondaryActionLabel: '⬇️ Deslizarse',
     summary: 'Carrera infinita sobre pasarelas doradas entre nubes y monedas giratorias.',
   },
+  'wild-west-run-3d': {
+    archetype: 'runner-clouds',
+    primaryHex: '#B45309',
+    secondaryHex: '#FACC15',
+    skyHex: '#ECA86B',
+    floorHex: '#C88A4B',
+    accentHex: '#DC2626',
+    actionLabel: '⬆️ ¡Saltar Cactus / TNT!',
+    secondaryActionLabel: '⬇️ Cartel Saloon',
+    summary: 'Carrera en línea recta de 1 minuto por el Lejano Oeste en 1ª y 3ª persona esquivando carretas, cactus y barriles TNT.',
+  },
   'speed-run-ciudad': {
     archetype: 'runner-clouds',
     primaryHex: '#0284C7',

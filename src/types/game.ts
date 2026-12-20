@@ -82,6 +82,7 @@ export type ClientRole = 'tv' | 'mobile';
 export type GameId =
   | 'speed-run-3d'
   | 'speed-run-ciudad'
+  | 'wild-west-run-3d'
   | 'action-fit-city'
   | 'circus-run-3d'
   | 'circus-bizarre-3d'

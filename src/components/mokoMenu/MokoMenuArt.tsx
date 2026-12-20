@@ -340,6 +340,57 @@ export function MokoCardIllustration({ gameId }: { gameId: GameId }) {
     );
   }
 
+  if (gameId === 'wild-west-run-3d') {
+    return (
+      <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">
+        <defs>
+          <linearGradient id="westSkyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#D97706" />
+            <stop offset="55%" stopColor="#F59E0B" />
+            <stop offset="100%" stopColor="#FDE68A" />
+          </linearGradient>
+        </defs>
+        <rect width="320" height="180" fill="url(#westSkyGrad)" />
+        {/* Desert sun */}
+        <circle cx="160" cy="64" r="28" fill="#FEF3C7" opacity="0.9" />
+        {/* Sandstone mesas */}
+        <path d="M0,115 L36,78 L78,78 L98,115 Z" fill="#9A3412" />
+        <path d="M222,115 L246,72 L292,72 L320,115 Z" fill="#9A3412" />
+        {/* Desert floor */}
+        <rect x="0" y="108" width="320" height="72" fill="#D99B52" />
+        {/* Straight dusty 3-lane road */}
+        <polygon points="74,180 132,104 188,104 246,180" fill="#B47238" />
+        {/* Saloon silhouette left */}
+        <rect x="16" y="64" width="54" height="58" rx="3" fill="#7C2D12" />
+        <rect x="12" y="54" width="62" height="14" rx="2" fill="#451A03" />
+        <text x="43" y="64" textAnchor="middle" fill="#FACC15" fontSize="8" fontWeight="900">SALOON</text>
+        {/* Saguaro cactus right */}
+        <rect x="266" y="76" width="12" height="46" rx="6" fill="#15803D" />
+        <rect x="254" y="88" width="14" height="8" rx="4" fill="#15803D" />
+        <rect x="254" y="78" width="8" height="16" rx="4" fill="#15803D" />
+        <rect x="276" y="92" width="14" height="8" rx="4" fill="#15803D" />
+        <rect x="282" y="82" width="8" height="16" rx="4" fill="#15803D" />
+        {/* TNT barrel */}
+        <rect x="188" y="128" width="24" height="28" rx="4" fill="#DC2626" />
+        <rect x="188" y="137" width="24" height="10" fill="#FACC15" />
+        <text x="200" y="145" textAnchor="middle" fill="#111827" fontSize="8" fontWeight="900">TNT</text>
+        {/* Running Blue Moko with Cowboy Hat */}
+        <g transform="translate(132, 126)">
+          <circle cx="0" cy="0" r="22" fill="#1166FF" />
+          <ellipse cx="-6" cy="-2" rx="5.5" ry="6.5" fill="#FFFFFF" />
+          <ellipse cx="7" cy="-2" rx="5.5" ry="6.5" fill="#FFFFFF" />
+          <circle cx="-5" cy="-1" r="3" fill="#0F172A" />
+          <circle cx="8" cy="-1" r="3" fill="#0F172A" />
+          <ellipse cx="0" cy="-20" rx="26" ry="5.5" fill="#78350F" />
+          <rect x="-13" y="-33" width="26" height="14" rx="5" fill="#92400E" />
+          <rect x="-13" y="-23" width="26" height="4" fill="#FACC15" />
+        </g>
+        <rect x="12" y="12" width="88" height="22" rx="11" fill="#451A03" />
+        <text x="56" y="27" textAnchor="middle" fill="#FACC15" fontSize="10" fontWeight="900">OESTE 1 MIN</text>
+      </svg>
+    );
+  }
+
   if (gameId === 'speed-run-ciudad') {
     return (
       <svg viewBox="0 0 320 180" className="w-full h-full object-cover" aria-hidden="true">

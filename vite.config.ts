@@ -89,6 +89,7 @@ export default defineConfig(() => {
         'three/addons/loaders/FBXLoader.js',
         'three/addons/loaders/GLTFLoader.js',
         'three/addons/loaders/OBJLoader.js',
+        'three/addons/loaders/TDSLoader.js',
         'three/addons/postprocessing/EffectComposer.js',
         'three/addons/postprocessing/RenderPass.js',
         'three/addons/postprocessing/UnrealBloomPass.js',

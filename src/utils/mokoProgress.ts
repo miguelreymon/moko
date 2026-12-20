@@ -30,6 +30,7 @@ const STORAGE_KEY = 'moko_tv_progress_v1';
 export const MOKO_GAME_LABELS: Record<GameId, { title: string; unit: string }> = {
   'speed-run-3d': { title: 'Speed Run', unit: 'pts' },
   'speed-run-ciudad': { title: 'Speed Run Ciudad 3D', unit: 'pts' },
+  'wild-west-run-3d': { title: 'Lejano Oeste 3D', unit: 'estrellas' },
   'action-fit-city': { title: 'Action Fit · Misión Ciudad HIIT', unit: 'pts' },
   'circus-run-3d': { title: 'El Gran Circo Loco 3D', unit: 'pts' },
   'circus-bizarre-3d': { title: 'Circo Bizarro 3D · Recorrido', unit: 'pts' },

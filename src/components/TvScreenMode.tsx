@@ -1,7 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import {
-  ArrowLeft,
   Camera,
   CheckCircle2,
   Home,
@@ -13,7 +11,6 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
-  SlidersHorizontal,
   Trophy,
   Users,
   Volume2,
@@ -21,19 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import { soundFx } from '../audio/soundEffects';
-import { PRESET_VIDEOS } from '../data/presets';
-import { useCueSyncEngine } from '../hooks/useCueSyncEngine';
 import type {
-  AnalyzeYouTubeResponse,
   GameId,
   GameStateSnapshot,
-  MotionAction,
   RemoteCommand,
   RoomPresence,
   UiSyncState,
-  VideoCue,
 } from '../types/game';
-import { ACTION_META } from '../types/game';
 import {
   buildTvUrl,
   getStoredCameraPreview,
@@ -56,7 +47,6 @@ import { liveTelemetryBus } from '../utils/telemetryBus';
 import { applySmartTvOptimizations } from '../utils/deviceProfile';
 import { useRealLoadProgress } from '../utils/loadingProgress';
 import { RoomWebSocketClient } from '../utils/wsClient';
-import { loadSavedCues, saveCuesToStorage, type YTPlayerInstance } from '../utils/youtube';
 import { MiniSkeletonView } from './MiniSkeletonView';
 import { MokoLoadingScreen, MountReadyBeacon } from './MokoLoadingScreen';
 import { MokoPlayAgainModal, preloadMokoVictoryArt } from './MokoPlayAgainModal';
@@ -71,6 +61,9 @@ const SpeedRun3DGame = lazyWithRetry(() =>
 );
 const CitySpeedRun3DGame = lazyWithRetry(() =>
   import('./CitySpeedRun3DGame').then((m) => ({ default: m.CitySpeedRun3DGame })),
+);
+const WildWestRun3DGame = lazyWithRetry(() =>
+  import('./WildWestRun3DGame').then((m) => ({ default: m.WildWestRun3DGame })),
 );
 const ActionFitCityGame = lazyWithRetry(() =>
   import('./ActionFitCityGame').then((m) => ({ default: m.ActionFitCityGame })),
@@ -149,17 +142,8 @@ const EspejoLocoGame = lazyWithRetry(() =>
 const TorneosHubGame = lazyWithRetry(() =>
   import('./TorneosHubGame').then((m) => ({ default: m.TorneosHubGame })),
 );
-const VideoLoaderBar = lazyWithRetry(() =>
-  import('./VideoLoaderBar').then((m) => ({ default: m.VideoLoaderBar })),
-);
-const YouTubePlayerBox = lazyWithRetry(() =>
-  import('./YouTubePlayerBox').then((m) => ({ default: m.YouTubePlayerBox })),
-);
-const PauseChallengeOverlay = lazyWithRetry(() =>
-  import('./PauseChallengeOverlay').then((m) => ({ default: m.PauseChallengeOverlay })),
-);
-const QuickCueEditor = lazyWithRetry(() =>
-  import('./QuickCueEditor').then((m) => ({ default: m.QuickCueEditor })),
+const YouTubeRunnerScreen = lazyWithRetry(() =>
+  import('./YouTubeRunnerScreen').then((m) => ({ default: m.YouTubeRunnerScreen })),
 );
 
 interface TvScreenModeProps {
@@ -207,19 +191,8 @@ export function TvScreenMode({
     startInMenu ? null : loadStoredCupSession<ActiveCupSession>(),
   );
 
-  const initialPreset = PRESET_VIDEOS[0];
-  const [videoId, setVideoId] = useState(initialPreset.videoId);
-  const [videoTitle, setVideoTitle] = useState(initialPreset.title);
-  const [analysisSource, setAnalysisSource] = useState<string>('preset');
-  const [cues, setCues] = useState<VideoCue[]>(
-    () => loadSavedCues(initialPreset.videoId) ?? initialPreset.cues,
-  );
-  const [defaultCues, setDefaultCues] = useState<VideoCue[]>(initialPreset.cues);
-
-  const [isPlaying, setIsPlaying] = useState(false);
   const [muted, setMuted] = useState(() => initialMuted ?? getStoredMuted());
   const [showCameraPreview, setShowCameraPreview] = useState(() => getStoredCameraPreview());
-  const [showEditor, setShowEditor] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
   const [showStartupQr, setShowStartupQr] = useState(() => {
     if (!startInMenu) return false;
@@ -342,7 +315,7 @@ export function TvScreenMode({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [mobileJoinUrl, setMobileJoinUrl] = useState<string>('');
 
-  const playerRef = useRef<YTPlayerInstance | null>(null);
+  const qrGeneratedForUrlRef = useRef<string>('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   const wsClientRef = useRef<RoomWebSocketClient | null>(null);
   const recordedSnapshotKeyRef = useRef<string>('');
@@ -472,13 +445,6 @@ export function TvScreenMode({
     lastSnapshotRef.current = nextSnap;
     wsClientRef.current?.sendGameState(nextSnap);
   }, []);
-
-  const sync = useCueSyncEngine({
-    playerRef,
-    cues,
-    telemetry: null,
-    isPlaying: tvView === 'playing' && activeGame === 'youtube-runner' && isPlaying,
-  });
 
   // Connect WebSocket (or automatic PeerJS P2P fallback) as TV AFTER initial splash & menu images are painted
   useEffect(() => {
@@ -680,7 +646,7 @@ export function TvScreenMode({
     };
   }, [initialRoom, bgProcessesReady]);
 
-  // Build QR code URL (substituting LAN IP when accessed from localhost on PC) after visuals are up
+  // Resolve mobile join URL (substituting LAN IP when accessed from localhost on PC) after visuals are up
   useEffect(() => {
     if (!bgProcessesReady || !roomCode || roomCode === '----') return;
     let active = true;
@@ -703,14 +669,41 @@ export function TvScreenMode({
       const joinUrl = `${baseUrl}/?mode=mobile&room=${roomCode}`;
       if (!active) return;
       setMobileJoinUrl(joinUrl);
+      if (qrGeneratedForUrlRef.current !== joinUrl) {
+        setQrDataUrl('');
+      }
+    })();
 
+    return () => {
+      active = false;
+    };
+  }, [roomCode, bgProcessesReady]);
+
+  // Dynamically load qrcode library ONLY when a QR code actually needs to be rendered
+  const shouldGenerateQr =
+    Boolean(mobileJoinUrl) &&
+    (showPairingModal ||
+      (showStartupQr && !presence.mobileConnected) ||
+      uiSync.menuModal !== 'none' ||
+      (tvView === 'menu' && !presence.mobileConnected));
+
+  useEffect(() => {
+    if (!shouldGenerateQr || !mobileJoinUrl) return;
+    if (qrGeneratedForUrlRef.current === mobileJoinUrl) return;
+    let active = true;
+
+    (async () => {
       try {
-        const qr = await QRCode.toDataURL(joinUrl, {
+        const { default: QRCode } = await import('qrcode');
+        const qr = await QRCode.toDataURL(mobileJoinUrl, {
           width: 240,
           margin: 1,
           color: { dark: '#0f172a', light: '#ffffff' },
         });
-        if (active) setQrDataUrl(qr);
+        if (active) {
+          qrGeneratedForUrlRef.current = mobileJoinUrl;
+          setQrDataUrl(qr);
+        }
       } catch {
         // Ignore QR generation errors
       }
@@ -719,7 +712,7 @@ export function TvScreenMode({
     return () => {
       active = false;
     };
-  }, [roomCode]);
+  }, [shouldGenerateQr, mobileJoinUrl]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -1014,49 +1007,6 @@ export function TvScreenMode({
     }
   };
 
-  const handleSelectVideo = useCallback(
-    (data: AnalyzeYouTubeResponse) => {
-      setVideoId(data.videoId);
-      setVideoTitle(data.title);
-      setAnalysisSource(data.source);
-      setCues(data.cues);
-      setDefaultCues(data.cues);
-      saveCuesToStorage(data.videoId, data.cues);
-      sync.resetProgress();
-    },
-    [sync],
-  );
-
-  const handleAddCueAtNow = (action: MotionAction) => {
-    const triggerMs = Math.max(1500, sync.currentMs);
-    const meta = ACTION_META[action];
-    const newCue: VideoCue = {
-      id: `custom-${Date.now()}`,
-      triggerMs,
-      action,
-      title: meta.label,
-    };
-    const updated = [...cues, newCue].sort((a, b) => a.triggerMs - b.triggerMs);
-    setCues(updated);
-    saveCuesToStorage(videoId, updated);
-  };
-
-  const handleDeleteCue = (id: string) => {
-    const updated = cues.filter((c) => c.id !== id);
-    setCues(updated);
-    saveCuesToStorage(videoId, updated);
-  };
-
-  const handleResetToAuto = () => {
-    setCues(defaultCues);
-    saveCuesToStorage(videoId, defaultCues);
-    sync.resetProgress();
-  };
-
-  const handleSeekTo = (ms: number) => {
-    playerRef.current?.seekTo(ms / 1000, true);
-  };
-
   const handleGameStateChange = useCallback(
     (snapshot: GameStateSnapshot) => {
       if (snapshot.status === 'COUNTDOWN' || snapshot.status === 'PLAYING') {
@@ -1136,6 +1086,7 @@ export function TvScreenMode({
           if (
             snapshot.game === 'speed-run-3d' ||
             snapshot.game === 'speed-run-ciudad' ||
+            snapshot.game === 'wild-west-run-3d' ||
             snapshot.game === 'floor-is-lava-3d' ||
             snapshot.game === 'monky-jump' ||
             snapshot.game === 'jump-contest' ||
@@ -1338,6 +1289,16 @@ export function TvScreenMode({
               />
             ) : activeGame === 'speed-run-ciudad' ? (
               <CitySpeedRun3DGame
+                telemetryP1={null}
+                telemetryP2={null}
+                playerCount={playerCount}
+                onPlayerCountChange={setPlayerCount}
+                onGameStateChange={handleGameStateChange}
+                externalPaused={effectivePaused}
+                fullscreenLayout
+              />
+            ) : activeGame === 'wild-west-run-3d' ? (
+              <WildWestRun3DGame
                 telemetryP1={null}
                 telemetryP2={null}
                 playerCount={playerCount}
@@ -2008,166 +1969,23 @@ export function TvScreenMode({
     );
   }
 
-  // YouTube Brain Break Mode inside TV
+  // YouTube Brain Break Mode inside TV (lazy-loaded on demand)
   return (
-    <div ref={stageRef} className="min-h-screen bg-slate-950 text-slate-50 flex flex-col">
-      <header className="border-b border-slate-800/80 bg-slate-950/90 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={navigateCleanMenu}
-            className="h-10 px-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Menú Moko
-          </button>
-          <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
-            Moko TV · YouTube Brain Break
-          </span>
-        </div>
-
-        <div className="flex items-center gap-4 text-xs sm:text-sm">
-          <div>
-            <span className="text-slate-400 mr-1.5">Puntos</span>
-            <span className="font-mono tabular-nums font-bold text-emerald-400 text-base">
-              {sync.score}
-            </span>
-          </div>
-          <div>
-            <span className="text-slate-400 mr-1.5">Racha</span>
-            <span className="font-mono tabular-nums font-bold text-amber-300 text-base">
-              x{sync.streak}
-            </span>
-          </div>
-          <div>
-            <span className="text-slate-400 mr-1.5">Retos</span>
-            <span className="font-mono tabular-nums font-semibold text-white">
-              {sync.completedCount}/{sync.totalCount}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setShowPairingModal((v) => !v)}
-            className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-              presence.mobileConnected
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-purple-600 text-white border-purple-400'
-            }`}
-          >
-            <QrCode className="w-4 h-4" />
-            Sala <span className="font-mono tabular-nums font-bold">{roomCode}</span>
-          </button>
-
-          {presence.mobileConnected && (
-            <button
-              type="button"
-              onClick={() => wsClientRef.current?.sendRecalibrate()}
-              className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Recalibrar
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowEditor((v) => !v)}
-            className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-              showEditor
-                ? 'bg-slate-100 text-slate-950 border-white'
-                : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-800'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Editor
-          </button>
-
-          <button
-            type="button"
-            onClick={() => sync.resetProgress()}
-            title="Reiniciar puntuación y retos"
-            className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={muted ? 'Activar sonido' : 'Silenciar efectos'}
-            className="h-10 w-10 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            aria-label="Pantalla completa"
-            className="h-10 w-10 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
-            ) : (
-              <Maximize2 className="w-4 h-4" />
-            )}
-          </button>
-        </div>
-      </header>
-
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-4 space-y-4">
-        <Suspense fallback={<MokoLoadingScreen variant="contained" className="min-h-[420px] rounded-3xl" />}>
-          <VideoLoaderBar
-            activeVideoId={videoId}
-            activeTitle={videoTitle}
-            analysisSource={analysisSource}
-            onSelectVideo={handleSelectVideo}
-          />
-
-          <div className="relative w-full min-h-[420px] rounded-3xl overflow-hidden shadow-2xl">
-            <div className="relative w-full aspect-video max-h-[76vh] bg-black rounded-2xl overflow-hidden border border-slate-800">
-              <YouTubePlayerBox
-                videoId={videoId}
-                playerRef={playerRef}
-                onPlayingChange={setIsPlaying}
-              />
-
-              <PauseChallengeOverlay
-                upcomingCue={sync.upcomingCue}
-                waitingCue={sync.waitingCue}
-                feedbackBanner={sync.feedbackBanner}
-                onSkip={sync.skipWaitingCue}
-              />
-            </div>
-
-            {showCameraPreview && (
-              <div className="pointer-events-none absolute bottom-3 right-3 z-20">
-                <MiniSkeletonView
-                  connected={presence.mobileConnected}
-                  label="Móvil"
-                />
-              </div>
-            )}
-          </div>
-
-          {showEditor && (
-            <QuickCueEditor
-              cues={cues}
-              cueStatuses={sync.cueStatuses}
-              currentMs={sync.currentMs}
-              onAddCueAtNow={handleAddCueAtNow}
-              onDeleteCue={handleDeleteCue}
-              onSeekTo={handleSeekTo}
-              onResetToAuto={handleResetToAuto}
-            />
-          )}
-        </Suspense>
-      </main>
-
-      {pairingModal}
-    </div>
+    <Suspense fallback={<MokoLoadingScreen />}>
+      <YouTubeRunnerScreen
+        stageRef={stageRef}
+        roomCode={roomCode}
+        mobileConnected={presence.mobileConnected}
+        muted={muted}
+        isFullscreen={isFullscreen}
+        showCameraPreview={showCameraPreview}
+        pairingModal={pairingModal}
+        onNavigateMenu={navigateCleanMenu}
+        onTogglePairingModal={() => setShowPairingModal((v) => !v)}
+        onRecalibrateMobile={() => wsClientRef.current?.sendRecalibrate()}
+        onToggleMute={toggleMute}
+        onToggleFullscreen={toggleFullscreen}
+      />
+    </Suspense>
   );
 }
